@@ -47,9 +47,9 @@ jobs:
         run: node utils/determine-release.mjs
 
   binary:
-    if: github.repository == 'vercel/vercel' && false
     name: Binary release
     needs: determine
+    # Disabled in this fork; publishing jobs are restricted to the canonical upstream repository.
     # Temporarily disabled: skip binary publishing for now.
     # To re-enable, restore the original condition:
     # if: needs.determine.outputs.should-release-binary == 'true'
