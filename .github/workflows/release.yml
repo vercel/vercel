@@ -12,6 +12,7 @@ concurrency: ${{ github.workflow }}-${{ github.ref }}
 
 jobs:
   determine:
+    if: github.repository == 'vercel/vercel'
     name: Determine vercel publish
     runs-on: ubuntu-latest
     outputs:
@@ -46,6 +47,7 @@ jobs:
         run: node utils/determine-release.mjs
 
   binary:
+    if: github.repository == 'vercel/vercel' && false
     name: Binary release
     needs: determine
     # Temporarily disabled: skip binary publishing for now.
@@ -77,6 +79,7 @@ jobs:
     # attempted and failed, so vercel is not published without its natives.
     if: |
       always() &&
+      github.repository == 'vercel/vercel' &&
       needs.determine.result == 'success' &&
       (needs.binary.result == 'success' || needs.binary.result == 'skipped')
     runs-on: ubuntu-latest
@@ -178,7 +181,7 @@ jobs:
     name: Summary (release)
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: always()
+    if: always() && github.repository == 'vercel/vercel'
     needs:
       - determine
       - binary
