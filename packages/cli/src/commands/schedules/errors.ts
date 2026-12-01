@@ -59,6 +59,33 @@ function requestDescription(context: ScheduleErrorContext): string {
   return `${context.action} schedule ${context.namespace}/${context.name}`;
 }
 
+const READ_ACTIONS = new Set<ScheduleErrorContext['action']>([
+  'get',
+  'list',
+  'list-executions',
+]);
+
+const GENERIC_FORBIDDEN_MESSAGE = /^(?:forbidden|not authorized)\.?$/i;
+
+// Mirrors the Schedules ACL: deploy permissions never grant schedule access.
+function requiredScheduleAccess(context: ScheduleErrorContext): string {
+  return READ_ACTIONS.has(context.action)
+    ? "Reading schedules needs a team role other than Contributor, or a project role. Deploy access doesn't include it, and Vercel App tokens need `read:schedule`."
+    : "Changing production schedules needs the Owner or Member team role, or the Project Admin role; Developer also works on non-production tracks. Deploy access doesn't include it, and Vercel App tokens need `read-write:schedule`.";
+}
+
+function permissionDeniedMessage(
+  error: { serverMessage?: string },
+  context: ScheduleErrorContext
+): string {
+  const detail = apiErrorDetail(error);
+  const reason =
+    detail && !GENERIC_FORBIDDEN_MESSAGE.test(detail)
+      ? detail
+      : `You don't have permission to ${requestDescription(context)}.`;
+  return `${reason} ${requiredScheduleAccess(context)} Check the token and selected team, or ask a team owner for access.`;
+}
+
 function ambiguousInvokeError(local?: boolean): ScheduleErrorDetails {
   return {
     reason: AGENT_REASON.API_ERROR,
@@ -340,8 +367,7 @@ function getSchedulesError(
   if (error.status === 403) {
     return {
       reason: AGENT_REASON.PERMISSION_DENIED,
-      message:
-        "Can't access Schedules with the current credentials and team. Check the token and selected team. If both are correct, ask a team owner for access.",
+      message: permissionDeniedMessage(error, context),
       retryable: false,
       userActionRequired: true,
     };

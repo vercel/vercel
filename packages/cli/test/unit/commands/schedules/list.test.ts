@@ -277,8 +277,49 @@ describe('schedules list', () => {
       'Contact Vercel Support to request access.'
     );
     expect(client.stderr.getFullOutput()).not.toContain(
-      "Can't access Schedules"
+      "You don't have permission"
     );
+  });
+
+  it('names the access needed when listing is forbidden', async () => {
+    useSchedulesError(
+      403,
+      'forbidden',
+      "You don't have permission to list the schedule."
+    );
+    client.setArgv('schedules', 'list');
+
+    await expect(schedules(client)).resolves.toBe(1);
+    const stderr = client.stderr.getFullOutput();
+    expect(stderr).toContain("You don't have permission to list the schedule.");
+    expect(stderr).toContain(
+      'Reading schedules needs a team role other than Contributor, or a project role.'
+    );
+    expect(stderr).toContain("Deploy access doesn't include it");
+    expect(stderr).toContain('`read:schedule`');
+  });
+
+  it('reports permission_denied with the needed access in non-interactive mode', async () => {
+    useSchedulesError(403, 'forbidden', 'Forbidden');
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit called');
+    }) as never);
+    client.nonInteractive = true;
+    client.setArgv('schedules', 'list');
+
+    await expect(schedules(client)).rejects.toThrow('process.exit called');
+    const payload = JSON.parse(client.stdout.getFullOutput());
+    expect(payload).toMatchObject({
+      status: 'error',
+      reason: 'permission_denied',
+      retryable: false,
+      userActionRequired: true,
+    });
+    expect(payload.message).toContain(
+      "You don't have permission to list schedules in namespace default."
+    );
+    expect(payload.message).toContain('`read:schedule`');
+    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
   it('reports VSS service errors without exposing raw responses', async () => {

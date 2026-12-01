@@ -259,7 +259,7 @@ describe('schedules get', () => {
     );
     expect(client.stderr.getFullOutput()).not.toContain('Schedule not found');
     expect(client.stderr.getFullOutput()).not.toContain(
-      "Can't access Schedules"
+      "You don't have permission"
     );
   });
 
@@ -307,7 +307,14 @@ describe('schedules get', () => {
       code: 'forbidden',
       apiMessage: 'Forbidden',
       cliMessage:
-        "Can't access Schedules with the current credentials and team. Check the token and selected team. If both are correct, ask a team owner for access.",
+        "You don't have permission to get schedule default/daily-cleanup. Reading schedules needs a team role other than Contributor, or a project role. Deploy access doesn't include it, and Vercel App tokens need `read:schedule`. Check the token and selected team, or ask a team owner for access.",
+    },
+    {
+      status: 403,
+      code: 'forbidden',
+      apiMessage: "You don't have permission to read the schedule.",
+      cliMessage:
+        "You don't have permission to read the schedule. Reading schedules needs a team role other than Contributor, or a project role.",
     },
     {
       status: 429,
