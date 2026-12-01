@@ -72,6 +72,24 @@ function ambiguousInvokeError(local?: boolean): ScheduleErrorDetails {
   };
 }
 
+// The local server answers an invoke only after the dispatch settles, so any
+// HTTP error it returns is a definitive outcome rather than a lost response.
+function localInvokeError(
+  error: { code?: string; serverMessage?: string },
+  context: ScheduleErrorContext
+): ScheduleErrorDetails {
+  const detail = apiErrorDetail(error);
+  return {
+    reason:
+      error.code === 'schedule_dispatch_failed'
+        ? AGENT_REASON.SCHEDULE_DISPATCH_FAILED
+        : AGENT_REASON.API_ERROR,
+    message: `Local invocation of schedule ${context.namespace}/${context.name} failed.${detail ? ` ${detail}` : ''} Inspect the ${getCommandName('dev')} output for details.`,
+    retryable: false,
+    userActionRequired: true,
+  };
+}
+
 function getSchedulesError(
   client: Client,
   error: unknown,
@@ -100,7 +118,7 @@ function getSchedulesError(
   const serverMessage = error.serverMessage?.trim().toLowerCase();
 
   if (context.local && context.action === 'invoke' && error.status >= 500) {
-    return ambiguousInvokeError(true);
+    return localInvokeError(error, context);
   }
 
   if (

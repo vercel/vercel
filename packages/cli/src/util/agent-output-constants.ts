@@ -143,6 +143,7 @@ export const AGENT_REASON = {
   SCHEDULE_PAYLOAD_STORE_FAILED: 'payload_store_failed',
   SCHEDULE_SERVICE_UNAVAILABLE: 'service_unavailable',
   SCHEDULE_SERVICE_ERROR: 'service_error',
+  SCHEDULE_DISPATCH_FAILED: 'schedule_dispatch_failed',
   // Redirects
   REDIRECT_NOT_FOUND: 'redirect_not_found',
   VERSION_NOT_FOUND: 'version_not_found',
