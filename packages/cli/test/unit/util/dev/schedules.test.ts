@@ -22,6 +22,9 @@ import {
   type DevResourceEndpoints,
 } from '../../../../src/util/dev/resource-servers';
 import output from '../../../../src/output-manager';
+import type Client from '../../../../src/util/client';
+import { SchedulesClient } from '../../../../src/util/schedules/client';
+import { handleSchedulesApiError } from '../../../../src/commands/schedules/errors';
 import * as resourceServers from '../../../../src/util/dev/resource-servers';
 import * as schedulesSessions from '../../../../src/util/dev/schedules-session';
 import {
@@ -38,6 +41,7 @@ vi.mock('../../../../src/output-manager', () => ({
     ready: vi.fn(),
     warn: vi.fn(),
     error: vi.fn(),
+    fatal: vi.fn(),
     prettyError: vi.fn(),
     time: vi.fn((_label: string, promise: Promise<unknown>) => promise),
   },
@@ -659,6 +663,40 @@ describe('local Schedules HTTP API', () => {
         message: 'Schedule function "api/missing" is missing or not ready',
       },
     });
+  });
+
+  it('reports local invoke dispatch failures to the CLI instead of an ambiguous result', async () => {
+    await call('', 'POST', definition);
+    enqueue.mockImplementationOnce(() => {
+      throw new Error('Local Queue is unavailable');
+    });
+    const cli = { nonInteractive: false } as unknown as Client;
+    const schedules = new SchedulesClient(cli, {
+      local: host.schedulesSession!.session,
+    });
+    const error = await schedules
+      .invoke({ name: definition.name })
+      .catch((err: unknown) => err);
+    expect(error).toMatchObject({
+      status: 500,
+      code: 'schedule_dispatch_failed',
+      serverMessage: 'Local Queue is unavailable',
+    });
+    expect(
+      handleSchedulesApiError(cli, error, {
+        action: 'invoke',
+        local: true,
+        name: definition.name,
+        namespace: 'default',
+      })
+    ).toBe(1);
+    expect(output.fatal).toHaveBeenCalledWith(
+      'Local invocation of schedule default/daily.job failed. Local Queue is unavailable. Inspect the `vercel dev` output for details.'
+    );
+    await expect(
+      schedules.invoke({ name: definition.name })
+    ).resolves.toBeUndefined();
+    expect(enqueue).toHaveBeenCalledTimes(2);
   });
 
   it('authenticates direct and prefixed routes before app readiness and validates Hosts', async () => {

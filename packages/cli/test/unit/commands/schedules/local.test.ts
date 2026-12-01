@@ -567,4 +567,48 @@ describe('local schedules command wiring', () => {
     });
     expect(requireProjectContext).not.toHaveBeenCalled();
   });
+
+  it('reports the local dispatch failure instead of an ambiguous invocation', async () => {
+    client.nonInteractive = true;
+    local.invoke.mockRejectedValue(
+      Object.assign(
+        new Error('Schedule function "api/cleanup" returned HTTP 500'),
+        {
+          status: 500,
+          code: 'schedule_dispatch_failed',
+          serverMessage: 'Schedule function "api/cleanup" returned HTTP 500',
+        }
+      )
+    );
+    client.setArgv('schedules', 'invoke', 'daily-cleanup', '--local');
+    await expect(schedules(client)).resolves.toBe(1);
+    expect(local.invoke).toHaveBeenCalledOnce();
+    const result = JSON.parse(client.stdout.getFullOutput());
+    expect(result).toMatchObject({
+      reason: 'schedule_dispatch_failed',
+      retryable: false,
+      message:
+        'Local invocation of schedule default/daily-cleanup failed. Schedule function "api/cleanup" returned HTTP 500. Inspect the `vercel dev` output for details.',
+    });
+    expect(result.message).not.toContain('may have been accepted');
+  });
+
+  it('reports other local server errors for invoke as definitive', async () => {
+    client.nonInteractive = true;
+    local.invoke.mockRejectedValue(
+      Object.assign(new Error('Local Schedules is not ready or is stopping.'), {
+        status: 503,
+        code: 'local_session_unavailable',
+        serverMessage: 'Local Schedules is not ready or is stopping.',
+      })
+    );
+    client.setArgv('schedules', 'invoke', 'daily-cleanup', '--local');
+    await expect(schedules(client)).resolves.toBe(1);
+    const result = JSON.parse(client.stdout.getFullOutput());
+    expect(result).toMatchObject({ reason: 'api_error', retryable: false });
+    expect(result.message).toContain(
+      'Local Schedules is not ready or is stopping.'
+    );
+    expect(result.message).not.toContain('may have been accepted');
+  });
 });

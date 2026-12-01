@@ -56,6 +56,7 @@ The local scheduler follows the deployed service's rules: one-time schedules use
 - **Missing, stale, or incompatible session:** Start or restart `vc dev` in the intended project directory, then run the command from that exact root or use `--cwd`. If an error identifies an invalid metadata file, stop `vc dev`, remove the identified file, and restart.
 - **Multiple active instances:** Stop the extra `vc dev` instances in that directory. The CLI reports an error rather than choosing one; there is no port selector.
 - **Cloud options:** Explicit `--scope`, `--team`, and `--token` flags are incompatible with `--local`. Local commands ignore ambient cloud credentials and `VERCEL_SCHEDULE_BASE_URL`.
+- **Failed invocations:** `invoke --local` waits for the local dispatch to finish. If the target fails, for example because a function isn't ready or returns an error status, the command exits with code `1` and reports the target's error (reason `schedule_dispatch_failed` with `--json`). Only a request that gets no response, such as a dropped connection or a timeout, is reported as possibly accepted.
 - **Execution history:** `vc schedules executions list --local` is deliberately unsupported. Use the `vc dev` output instead; the command never falls through to cloud history.
 
 Local requests check the session identity on every request. They don't follow redirects or fall back to the cloud if discovery or a request fails.
