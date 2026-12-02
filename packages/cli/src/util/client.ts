@@ -24,7 +24,14 @@ import ua from './ua';
 import responseError from './response-error';
 import printIndications from './print-indications';
 import type { SAMLError } from './login/types';
-import { persistAuthConfig, writeToConfigFile } from './config/files';
+import type { CredentialFingerprint } from '@vercel/cli-auth/credentials-store.js';
+import {
+  clearAuthConfigIfMatching,
+  persistAuthConfig,
+  tryReadAuthConfigFile,
+  withAuthConfigLock,
+  writeToConfigFile,
+} from './config/files';
 import type { TelemetryEventStore } from './telemetry';
 import type { Span } from '@vercel/build-utils';
 import type {
@@ -63,6 +70,19 @@ import {
 export const TEAM_NOT_CHOSEN = '';
 
 const DOMAINS_API_PATH = /^\/v\d+\/(?:domains|registrar)(?:\/|$)/;
+
+const PERMANENT_REFRESH_ERRORS = new Set([
+  'invalid_grant',
+  'invalid_client',
+  'unauthorized_client',
+]);
+
+function isPermanentRefreshError(error: unknown, status: number): boolean {
+  if (isOAuthError(error) && PERMANENT_REFRESH_ERRORS.has(error.code)) {
+    return true;
+  }
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
 
 const isSAMLError = (v: any): v is SAMLError => {
   return v && v.saml;
@@ -410,76 +430,158 @@ export default class Client extends EventEmitter implements Stdio {
       return;
     }
 
-    // If we don't have a refresh token, empty the auth config
-    // to force the user to re-authenticate
-    if (!hasRefreshToken(authConfig)) {
-      output.debug('No refresh token found, emptying auth config.');
-      this.emptyAuthConfig();
+    // Explicit tokens (`--token`, `VERCEL_TOKEN`) are never refreshed or cleared.
+    if (authConfig.tokenSource) {
+      return;
+    }
+
+    return this.refreshAuthorization();
+  }
+
+  private refreshAuthorization = sharedPromise(async function (this: Client) {
+    let recoveryTarget: CredentialFingerprint | undefined;
+
+    await this.withAuthConfigLock(async () => {
+      // Reload credentials from disk/keyring inside the lock in case another
+      // process already refreshed them or completed a new `vercel login`.
+      const stored = this.tryReadStoredAuthConfig();
+      if (stored) {
+        if (
+          stored.token !== this.authConfig.token ||
+          stored.refreshToken !== this.authConfig.refreshToken
+        ) {
+          this.updateAuthConfig(stored);
+        }
+        if (isValidAccessToken(this.authConfig)) {
+          output.debug(
+            'Adopted refreshed access token from credentials store.'
+          );
+          return;
+        }
+      }
+
+      // Already logged out in memory: never delete the credentials store.
+      if (!this.authConfig.token && !hasRefreshToken(this.authConfig)) {
+        return;
+      }
+
+      const attempted: CredentialFingerprint = {
+        token: this.authConfig.token,
+        refreshToken: this.authConfig.refreshToken,
+      };
+
+      // If we don't have a refresh token, empty the auth config
+      // to force the user to re-authenticate
+      if (!hasRefreshToken(this.authConfig)) {
+        output.debug('No refresh token found, emptying auth config.');
+        this.clearAuthConfigIfUnchanged(attempted);
+        return;
+      }
+
+      const tokenResponse = await refreshTokenRequest({
+        refresh_token: this.authConfig.refreshToken,
+      });
+
+      const [tokensError, tokens] = await processTokenResponse(tokenResponse);
+
+      if (!tokensError) {
+        // Token refresh does not change the authenticated user, so the cached
+        // userId is intentionally preserved here.
+        this.updateAuthConfig({
+          token: tokens.access_token,
+          expiresAt: Math.floor(Date.now() / 1000) + tokens.expires_in,
+        });
+
+        if (tokens.refresh_token) {
+          this.updateAuthConfig({ refreshToken: tokens.refresh_token });
+        }
+
+        this.persistAuthConfig();
+        this.writeToConfigFile();
+
+        output.debug('Tokens refreshed successfully.');
+        return;
+      }
+
+      // Leave saved credentials intact on transient errors (5xx, 429, 408).
+      if (!isPermanentRefreshError(tokensError, tokenResponse.status)) {
+        output.debug(
+          `Transient token refresh error (${tokenResponse.status}), keeping saved credentials.`
+        );
+        throw tokensError;
+      }
+
+      // CLI versions before 56.4.1 could persist a rotated access token without
+      // its matching refresh token after step-up authentication. Once that
+      // access token expires, recover the interactive stored session here so
+      // commands such as `vercel link` do not fail before their first API call.
+      // Release the lock before prompting for interactive browser login.
+      if (
+        isOAuthError(tokensError) &&
+        tokensError.code === 'invalid_grant' &&
+        !this.authConfig.tokenSource &&
+        this.stdin.isTTY &&
+        !this.nonInteractive
+      ) {
+        output.debug(
+          `Stored session refresh failed: ${tokensError.cause.message}`
+        );
+        recoveryTarget = attempted;
+        return;
+      }
+
+      // Permanent error during refresh: only clear stored credentials if they
+      // still match the ones that failed.
+      output.debug('Error refreshing token, emptying auth config.');
+      this.clearAuthConfigIfUnchanged(attempted);
+    });
+
+    if (!recoveryTarget) {
+      return;
+    }
+
+    output.log("Couldn't refresh the saved login. Starting a new login.");
+    const { performDeviceCodeFlow } = await import('../commands/login/future');
+    const recoveredTokens = await performDeviceCodeFlow(this);
+    if (recoveredTokens) {
+      this.updateAuthConfig({
+        token: recoveredTokens.access_token,
+        userId: undefined,
+        expiresAt: Math.floor(Date.now() / 1000) + recoveredTokens.expires_in,
+        refreshToken: recoveredTokens.refresh_token,
+      });
       this.persistAuthConfig();
       return;
     }
 
-    const tokenResponse = await refreshTokenRequest({
-      refresh_token: authConfig.refreshToken,
+    await this.withAuthConfigLock(async () => {
+      this.clearAuthConfigIfUnchanged(recoveryTarget!);
     });
+  });
 
-    const [tokensError, tokens] = await processTokenResponse(tokenResponse);
+  private withAuthConfigLock<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.authConfig.skipWrite) {
+      return fn();
+    }
+    return withAuthConfigLock(fn);
+  }
 
-    // CLI versions before 56.4.1 could persist a rotated access token without
-    // its matching refresh token after step-up authentication. Once that
-    // access token expires, recover the interactive stored session here so
-    // commands such as `vercel link` do not fail before their first API call.
-    if (
-      isOAuthError(tokensError) &&
-      tokensError.code === 'invalid_grant' &&
-      !authConfig.tokenSource &&
-      this.stdin.isTTY &&
-      !this.nonInteractive
-    ) {
-      output.debug(
-        `Stored session refresh failed: ${tokensError.cause.message}`
-      );
-      output.log("Couldn't refresh the saved login. Starting a new login.");
-      const { performDeviceCodeFlow } = await import(
-        '../commands/login/future'
-      );
-      const recoveredTokens = await performDeviceCodeFlow(this);
-      if (recoveredTokens) {
-        this.updateAuthConfig({
-          token: recoveredTokens.access_token,
-          userId: undefined,
-          expiresAt: Math.floor(Date.now() / 1000) + recoveredTokens.expires_in,
-          refreshToken: recoveredTokens.refresh_token,
-        });
-        this.persistAuthConfig();
+  private tryReadStoredAuthConfig(): AuthConfig | null {
+    if (this.authConfig.skipWrite) {
+      return null;
+    }
+    return tryReadAuthConfigFile(this.config);
+  }
+
+  private clearAuthConfigIfUnchanged(expected: CredentialFingerprint): void {
+    if (!this.authConfig.skipWrite) {
+      const current = clearAuthConfigIfMatching(expected, this.config);
+      if (current) {
+        this.updateAuthConfig(current);
         return;
       }
     }
-
-    // If we had an error, during the refresh process, empty the auth config
-    // to force the user to re-authenticate
-    if (tokensError) {
-      output.debug('Error refreshing token, emptying auth config.');
-      this.emptyAuthConfig();
-      this.persistAuthConfig();
-      return;
-    }
-
-    // Token refresh does not change the authenticated user, so the cached
-    // userId is intentionally preserved here.
-    this.updateAuthConfig({
-      token: tokens.access_token,
-      expiresAt: Math.floor(Date.now() / 1000) + tokens.expires_in,
-    });
-
-    if (tokens.refresh_token) {
-      this.updateAuthConfig({ refreshToken: tokens.refresh_token });
-    }
-
-    this.persistAuthConfig();
-    this.writeToConfigFile();
-
-    output.debug('Tokens refreshed successfully.');
+    this.emptyAuthConfig();
   }
 
   getGlobalPathConfig(): string {

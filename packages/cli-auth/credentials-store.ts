@@ -1,5 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import assert from 'node:assert';
+import { constants } from 'node:fs';
+import { mkdir, open, readFile, stat, unlink } from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import * as cliConfig from '@vercel/cli-config';
 import type {
   AuthConfig as SharedAuthConfig,
@@ -47,6 +51,114 @@ type ResolvedCliAuthConfig = RuntimeFlags & {
 export type GlobalConfig = Pick<SharedGlobalConfig, 'credStorage'>;
 
 export type Credentials = Omit<SharedAuthConfig, 'tokenSource'>;
+
+export type CredentialFingerprint = Pick<Credentials, 'token' | 'refreshToken'>;
+
+const LOCK_FILENAME = '.auth.lock';
+const LOCK_STALE_MS = 30_000;
+const LOCK_WAIT_TIMEOUT_MS = 15_000;
+
+function sameCredentials(
+  a: CredentialFingerprint,
+  b: CredentialFingerprint
+): boolean {
+  return a.token === b.token && a.refreshToken === b.refreshToken;
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code !== 'ESRCH';
+  }
+}
+
+async function readLockOwner(
+  lockPath: string
+): Promise<{ pid?: number; nonce?: string } | null> {
+  try {
+    return JSON.parse(await readFile(lockPath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function tryReclaimStaleLock(lockPath: string): Promise<boolean> {
+  try {
+    const [info, owner] = await Promise.all([
+      stat(lockPath),
+      readLockOwner(lockPath),
+    ]);
+    const ownerDead =
+      typeof owner?.pid === 'number' && !isProcessAlive(owner.pid);
+    if (!ownerDead && Date.now() - info.mtimeMs <= LOCK_STALE_MS) {
+      return false;
+    }
+    await unlink(lockPath).catch(() => {});
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export async function withCredentialsLock<T>(
+  dir: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  const lockPath = path.join(dir, LOCK_FILENAME);
+  const nonce = randomUUID();
+  const payload = JSON.stringify({
+    pid: process.pid,
+    startedAt: Date.now(),
+    nonce,
+  });
+
+  try {
+    await mkdir(dir, { recursive: true });
+  } catch {
+    return fn();
+  }
+
+  const deadline = Date.now() + LOCK_WAIT_TIMEOUT_MS;
+  let acquired = false;
+
+  while (!acquired) {
+    try {
+      const handle = await open(
+        lockPath,
+        constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
+        0o600
+      );
+      try {
+        await handle.writeFile(payload, 'utf8');
+      } finally {
+        await handle.close();
+      }
+      acquired = true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') {
+        return fn();
+      }
+      if (await tryReclaimStaleLock(lockPath)) {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        return fn();
+      }
+      await delay(25 + Math.random() * 75);
+    }
+  }
+
+  try {
+    return await fn();
+  } finally {
+    const owner = await readLockOwner(lockPath);
+    if (owner?.nonce === nonce) {
+      await unlink(lockPath).catch(() => {});
+    }
+  }
+}
 
 type PersistableAuthConfig = SharedAuthConfig;
 
@@ -508,6 +620,33 @@ export function CredentialsStore(dir: string, config: GlobalConfig = {}) {
           break;
       }
     },
+    tryGet(): Credentials | null {
+      try {
+        const credentials = this.get();
+        return cliConfig.authConfigHasUsableTokenData(credentials)
+          ? credentials
+          : null;
+      } catch (err) {
+        if (isENOENTError(err)) {
+          return null;
+        }
+        throw err;
+      }
+    },
+    deleteIfMatching(expected: CredentialFingerprint): Credentials | null {
+      const current = this.tryGet();
+      if (!current) {
+        return null;
+      }
+      if (!sameCredentials(current, expected)) {
+        return current;
+      }
+      clearAllCredentialsStrict(dir);
+      return null;
+    },
+    withLock<T>(fn: () => Promise<T>): Promise<T> {
+      return withCredentialsLock(dir, fn);
+    },
   };
 }
 
@@ -517,6 +656,21 @@ export function readCredentials(dir: string, config: GlobalConfig = {}) {
 
 export function readCliAuthConfig(dir: string, config: GlobalConfig = {}) {
   return readCredentials(dir, config);
+}
+
+export function tryReadCliAuthConfig(
+  dir: string,
+  config: GlobalConfig = {}
+): Credentials | null {
+  return CredentialsStore(dir, config).tryGet();
+}
+
+export function clearCliAuthConfigIfMatching(
+  dir: string,
+  expected: CredentialFingerprint,
+  config: GlobalConfig = {}
+): Credentials | null {
+  return CredentialsStore(dir, config).deleteIfMatching(expected);
 }
 
 export function writeCredentials(

@@ -3,13 +3,16 @@ import { getAuthConfigFilePath, getConfigFilePath } from '@vercel/cli-config';
 import {
   clearAllCredentials,
   clearAllCredentialsStrict,
+  clearCliAuthConfigIfMatching,
   getCredStorage,
   persistCliAuthConfig,
   readCredentials,
+  tryReadCliAuthConfig,
   type Credentials,
   CredentialsStore,
   readGlobalConfig,
   setLoadKeyringModuleForTesting,
+  withCredentialsLock,
   writeCredentials,
 } from './credentials-store.ts';
 import {
@@ -18,6 +21,7 @@ import {
   existsSync,
   mkdtempSync,
   rmSync,
+  utimesSync,
 } from 'node:fs';
 import * as path from 'node:path';
 import { tmpdir } from 'node:os';
@@ -605,5 +609,85 @@ describe('CredentialsStore', () => {
       'keyring delete failed'
     );
     expect(existsSync(authPath)).toBe(false);
+  });
+
+  test('tryReadCliAuthConfig returns null when credentials are missing or empty', () => {
+    const configDir = createConfigDir();
+    expect(tryReadCliAuthConfig(configDir, { credStorage: 'file' })).toBeNull();
+
+    const authPath = getAuthConfigFilePath(configDir);
+    mkdirSync(path.dirname(authPath), { recursive: true });
+    writeFileSync(authPath, JSON.stringify({ expiresAt: 123 }));
+    expect(tryReadCliAuthConfig(configDir, { credStorage: 'file' })).toBeNull();
+  });
+
+  test('clearCliAuthConfigIfMatching deletes only when credentials still match', () => {
+    const configDir = createConfigDir();
+    const authPath = getAuthConfigFilePath(configDir);
+    const stale = {
+      token: 'stale-token',
+      refreshToken: 'stale-refresh',
+      expiresAt: 100,
+    };
+    const fresh = {
+      token: 'fresh-token',
+      refreshToken: 'fresh-refresh',
+      expiresAt: 999999,
+    };
+
+    writeCredentials(configDir, fresh, { credStorage: 'file' });
+
+    // Stale fingerprint must not wipe newer credentials; returns current instead.
+    expect(
+      clearCliAuthConfigIfMatching(configDir, stale, { credStorage: 'file' })
+    ).toEqual(fresh);
+    expect(existsSync(authPath)).toBe(true);
+
+    // Matching fingerprint deletes credentials and returns null.
+    expect(
+      clearCliAuthConfigIfMatching(configDir, fresh, { credStorage: 'file' })
+    ).toBeNull();
+    expect(existsSync(authPath)).toBe(false);
+
+    // Already empty returns null without throwing.
+    expect(
+      clearCliAuthConfigIfMatching(configDir, fresh, { credStorage: 'file' })
+    ).toBeNull();
+  });
+
+  test('withCredentialsLock serializes concurrent callers and removes the lockfile', async () => {
+    const configDir = createConfigDir();
+    const events: string[] = [];
+
+    await Promise.all([
+      withCredentialsLock(configDir, async () => {
+        events.push('start-1');
+        await new Promise(resolve => setTimeout(resolve, 60));
+        events.push('end-1');
+      }),
+      withCredentialsLock(configDir, async () => {
+        events.push('start-2');
+        await new Promise(resolve => setTimeout(resolve, 10));
+        events.push('end-2');
+      }),
+    ]);
+
+    expect(events).toEqual(['start-1', 'end-1', 'start-2', 'end-2']);
+    expect(existsSync(path.join(configDir, '.auth.lock'))).toBe(false);
+  });
+
+  test('withCredentialsLock reclaims stale lock files', async () => {
+    const configDir = createConfigDir();
+    const lockPath = path.join(configDir, '.auth.lock');
+    writeFileSync(
+      lockPath,
+      JSON.stringify({ pid: process.pid, startedAt: 0, nonce: 'stale' })
+    );
+    const past = new Date(Date.now() - 60_000);
+    utimesSync(lockPath, past, past);
+
+    const result = await withCredentialsLock(configDir, async () => 'acquired');
+    expect(result).toBe('acquired');
+    expect(existsSync(lockPath)).toBe(false);
   });
 });

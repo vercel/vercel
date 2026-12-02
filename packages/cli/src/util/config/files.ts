@@ -3,8 +3,12 @@ import loadJSON from 'load-json-file';
 import { accessSync, constants } from 'fs';
 import * as config from '@vercel/cli-config';
 import {
+  clearCliAuthConfigIfMatching,
+  type CredentialFingerprint,
   persistCliAuthConfig,
   readCliAuthConfig,
+  tryReadCliAuthConfig,
+  withCredentialsLock,
 } from '@vercel/cli-auth/credentials-store.js';
 import {
   errorToStringFriendly,
@@ -69,6 +73,47 @@ export const readAuthConfigFile = (_globalConfig: GlobalConfig): AuthConfig => {
     ...config.getDefaultAuthConfig(),
     ...readCliAuthConfig(getVercelDir()),
   };
+};
+
+export const tryReadAuthConfigFile = (
+  _globalConfig: GlobalConfig
+): AuthConfig | null => {
+  const credentials = tryReadCliAuthConfig(getVercelDir());
+  if (!credentials) {
+    return null;
+  }
+  return {
+    ...config.getDefaultAuthConfig(),
+    ...credentials,
+  };
+};
+
+export const clearAuthConfigIfMatching = (
+  expected: CredentialFingerprint,
+  _globalConfig: GlobalConfig
+): AuthConfig | null => {
+  try {
+    const current = clearCliAuthConfigIfMatching(getVercelDir(), expected);
+    if (!current) {
+      return null;
+    }
+    return {
+      ...config.getDefaultAuthConfig(),
+      ...current,
+    };
+  } catch (err: unknown) {
+    const wrappedError = new Error(
+      `Not able to create ${hp(getAuthConfigFilePath())} (${errorToStringFriendly(
+        err
+      )}).`
+    );
+    (wrappedError as Error & { cause?: unknown }).cause = err;
+    throw wrappedError;
+  }
+};
+
+export const withAuthConfigLock = <T>(fn: () => Promise<T>): Promise<T> => {
+  return withCredentialsLock(getVercelDir(), fn);
 };
 
 export const persistAuthConfig = (

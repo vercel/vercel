@@ -1,8 +1,17 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { client } from '../../../mocks/client';
 import { randomUUID } from 'node:crypto';
 import _fetch from '../../../../src/util/fetch';
 import { Request, Response } from '../../../../src/util/fetch-primitives';
+import { getAuthConfigFilePath } from '../../../../src/util/config/files';
 
 import whoami from '../../../../src/commands/whoami';
 import { Chance } from 'chance';
@@ -31,6 +40,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  rmSync(getAuthConfigFilePath(), { force: true });
 });
 
 describe('OAuth Token Refresh', () => {
@@ -255,6 +265,243 @@ describe('OAuth Token Refresh', () => {
     expect(performDeviceCodeFlow).not.toHaveBeenCalled();
     expect(client.authConfig.token).toBeUndefined();
     expect(client.authConfig.refreshToken).toBeUndefined();
+  });
+
+  it('adopts fresh credentials from disk instead of deleting auth.json when in-memory authConfig is empty', async () => {
+    const authPath = getAuthConfigFilePath();
+    const futureExpiry = Math.floor(Date.now() / 1000) + 3600;
+    mkdirSync(dirname(authPath), { recursive: true });
+    writeFileSync(
+      authPath,
+      JSON.stringify({
+        token: 'vca_fresh_login',
+        refreshToken: 'vcr_fresh_login',
+        expiresAt: futureExpiry,
+      })
+    );
+
+    client.authConfig = {};
+    fetch.mockReset();
+
+    await client.ensureAuthorized();
+
+    expect(existsSync(authPath)).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(client.authConfig).toMatchObject({
+      token: 'vca_fresh_login',
+      refreshToken: 'vcr_fresh_login',
+      expiresAt: futureExpiry,
+    });
+  });
+
+  it('does not persist or delete auth.json when both memory and disk are empty', async () => {
+    const authPath = getAuthConfigFilePath();
+    rmSync(authPath, { force: true });
+    client.authConfig = {};
+
+    await client.ensureAuthorized();
+
+    expect(client.persistAuthConfig).not.toHaveBeenCalled();
+    expect(existsSync(authPath)).toBe(false);
+  });
+
+  it('adopts valid credentials from disk instead of refreshing a stale in-memory token', async () => {
+    const authPath = getAuthConfigFilePath();
+    const futureExpiry = Math.floor(Date.now() / 1000) + 3600;
+    mkdirSync(dirname(authPath), { recursive: true });
+    writeFileSync(
+      authPath,
+      JSON.stringify({
+        token: 'vca_refreshed_elsewhere',
+        refreshToken: 'vcr_refreshed_elsewhere',
+        expiresAt: futureExpiry,
+      })
+    );
+
+    client.authConfig = {
+      token: 'vca_stale',
+      refreshToken: 'vcr_stale',
+      expiresAt: 0,
+    };
+    fetch.mockReset();
+
+    await client.ensureAuthorized();
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(client.authConfig).toMatchObject({
+      token: 'vca_refreshed_elsewhere',
+      refreshToken: 'vcr_refreshed_elsewhere',
+      expiresAt: futureExpiry,
+    });
+  });
+
+  it('does not delete newer auth.json written while a failing refresh was in flight', async () => {
+    const authPath = getAuthConfigFilePath();
+    const futureExpiry = Math.floor(Date.now() / 1000) + 3600;
+    mkdirSync(dirname(authPath), { recursive: true });
+    writeFileSync(
+      authPath,
+      JSON.stringify({
+        token: 'vca_expired',
+        refreshToken: 'vcr_stale',
+        expiresAt: 0,
+      })
+    );
+
+    client.authConfig = {
+      token: 'vca_expired',
+      refreshToken: 'vcr_stale',
+      expiresAt: 0,
+    };
+    client.nonInteractive = true;
+
+    const discovery = {
+      issuer: 'https://vercel.com/',
+      device_authorization_endpoint: 'https://device/',
+      token_endpoint: 'https://token/',
+      revocation_endpoint: 'https://revoke/',
+      jwks_uri: 'https://jwks/',
+      introspection_endpoint: 'https://introspection/',
+    };
+    fetch.mockImplementation(init => {
+      const url = init instanceof Request ? init.url : init.toString();
+      if (url.endsWith('.well-known/openid-configuration')) {
+        return json(discovery);
+      }
+      if (url === discovery.token_endpoint) {
+        // Simulate `vercel login` writing a fresh login while this refresh fails.
+        writeFileSync(
+          authPath,
+          JSON.stringify({
+            token: 'vca_new_login',
+            refreshToken: 'vcr_new_login',
+            expiresAt: futureExpiry,
+          })
+        );
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: 'invalid_grant',
+              error_description: 'Refresh token is invalid.',
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          )
+        );
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    await client.ensureAuthorized();
+
+    expect(existsSync(authPath)).toBe(true);
+    expect(JSON.parse(readFileSync(authPath, 'utf8'))).toMatchObject({
+      token: 'vca_new_login',
+      refreshToken: 'vcr_new_login',
+    });
+    expect(client.authConfig).toMatchObject({
+      token: 'vca_new_login',
+      refreshToken: 'vcr_new_login',
+    });
+  });
+
+  it.each([
+    429, 503,
+  ])('keeps saved credentials intact on transient %i token endpoint errors', async status => {
+    const authPath = getAuthConfigFilePath();
+    mkdirSync(dirname(authPath), { recursive: true });
+    writeFileSync(
+      authPath,
+      JSON.stringify({
+        token: 'vca_expired',
+        refreshToken: 'vcr_valid',
+        expiresAt: 0,
+      })
+    );
+
+    client.authConfig = {
+      token: 'vca_expired',
+      refreshToken: 'vcr_valid',
+      expiresAt: 0,
+    };
+    client.nonInteractive = true;
+
+    const discovery = {
+      issuer: 'https://vercel.com/',
+      device_authorization_endpoint: 'https://device/',
+      token_endpoint: 'https://token/',
+      revocation_endpoint: 'https://revoke/',
+      jwks_uri: 'https://jwks/',
+      introspection_endpoint: 'https://introspection/',
+    };
+    fetch.mockImplementation(init => {
+      const url = init instanceof Request ? init.url : init.toString();
+      if (url.endsWith('.well-known/openid-configuration')) {
+        return json(discovery);
+      }
+      if (url === discovery.token_endpoint) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: 'temporarily_unavailable',
+              error_description: 'Try again later.',
+            }),
+            { status, headers: { 'Content-Type': 'application/json' } }
+          )
+        );
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    await expect(client.ensureAuthorized()).rejects.toThrow();
+
+    expect(existsSync(authPath)).toBe(true);
+    expect(client.authConfig).toMatchObject({
+      token: 'vca_expired',
+      refreshToken: 'vcr_valid',
+    });
+  });
+
+  it('deduplicates concurrent ensureAuthorized calls within the same client', async () => {
+    client.authConfig = {
+      token: 'vca_expired',
+      refreshToken: 'vcr_valid',
+      expiresAt: 0,
+    };
+
+    const discovery = {
+      issuer: 'https://vercel.com/',
+      device_authorization_endpoint: 'https://device/',
+      token_endpoint: 'https://token/',
+      revocation_endpoint: 'https://revoke/',
+      jwks_uri: 'https://jwks/',
+      introspection_endpoint: 'https://introspection/',
+    };
+    let tokenRequests = 0;
+    fetch.mockImplementation(async init => {
+      const url = init instanceof Request ? init.url : init.toString();
+      if (url.endsWith('.well-known/openid-configuration')) {
+        return json(discovery);
+      }
+      if (url === discovery.token_endpoint) {
+        tokenRequests++;
+        await new Promise(resolve => setTimeout(resolve, 25));
+        return json({
+          access_token: 'vca_refreshed_once',
+          token_type: 'Bearer',
+          expires_in: 3600,
+          refresh_token: 'vcr_refreshed_once',
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    await Promise.all([client.ensureAuthorized(), client.ensureAuthorized()]);
+
+    expect(tokenRequests).toBe(1);
+    expect(client.authConfig).toMatchObject({
+      token: 'vca_refreshed_once',
+      refreshToken: 'vcr_refreshed_once',
+    });
   });
 });
 

@@ -14,8 +14,7 @@ export function sharedPromise<P extends any[], V, T>(
   let promise: Promise<V> | null = null;
   return function (this: T, ...args: P) {
     if (!promise) {
-      promise = fn.apply(this, args);
-      promise.finally(() => {
+      promise = fn.apply(this, args).finally(() => {
         promise = null;
       });
     }
