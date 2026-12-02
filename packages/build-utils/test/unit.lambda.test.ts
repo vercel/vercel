@@ -177,6 +177,37 @@ describe('Lambda', () => {
     });
   });
 
+  describe('cpu', () => {
+    const files: Files = {};
+
+    it.each([
+      'standard',
+      'performance',
+      'performance_xl',
+    ] as const)('accepts %s', cpu => {
+      const lambda = new Lambda({
+        files,
+        handler: 'index.handler',
+        runtime: 'nodejs22.x',
+        cpu,
+      });
+
+      expect(lambda.cpu).toBe(cpu);
+    });
+
+    it.each(['standard_legacy', 'xl', 4096])('rejects %s', cpu => {
+      expect(
+        () =>
+          new Lambda({
+            files,
+            handler: 'index.handler',
+            runtime: 'nodejs22.x',
+            cpu: cpu as any,
+          })
+      ).toThrow('"cpu" must be "standard", "performance", or "performance_xl"');
+    });
+  });
+
   describe('affinity', () => {
     const files: Files = {};
 
