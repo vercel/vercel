@@ -107,6 +107,10 @@ export const getFunctionsSchema = () => ({
           type: 'string',
           maxLength: 256,
         },
+        cpu: {
+          type: 'string',
+          enum: ['standard', 'performance', 'performance_xl'],
+        },
         memory: {
           minimum: 128,
           maximum: 10240,

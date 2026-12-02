@@ -77,6 +77,7 @@ const BUILD_OUTPUT_API_ENTRIES = [
  */
 interface FunctionConfiguration {
   architecture?: string;
+  cpu?: Lambda['cpu'];
   memory?: number;
   maxDuration?: number | 'max';
   affinity?: Lambda['affinity'];
@@ -776,6 +777,7 @@ async function writeContainerImage(
 
   const architecture =
     functionConfiguration?.architecture ?? containerImage.architecture;
+  const cpu = functionConfiguration?.cpu;
   const memory = functionConfiguration?.memory ?? containerImage.memory;
   const maxDuration =
     functionConfiguration?.maxDuration ?? containerImage.maxDuration;
@@ -802,6 +804,7 @@ async function writeContainerImage(
       environment: containerImage.environment ?? {},
       ...(containerImage.command ? { command: containerImage.command } : {}),
       ...(architecture !== undefined ? { architecture } : {}),
+      ...(cpu !== undefined ? { cpu } : {}),
       ...(memory !== undefined ? { memory } : {}),
       ...(maxDuration !== undefined ? { maxDuration } : {}),
       ...(affinity !== undefined ? { affinity } : {}),
@@ -913,6 +916,7 @@ async function writeLambda(
 
   const architecture =
     functionConfiguration?.architecture ?? lambda.architecture;
+  const cpu = functionConfiguration?.cpu ?? lambda.cpu;
   const memory = functionConfiguration?.memory ?? lambda.memory;
   const maxDuration = functionConfiguration?.maxDuration ?? lambda.maxDuration;
   const affinity = functionConfiguration?.affinity ?? lambda.affinity;
@@ -931,6 +935,7 @@ async function writeLambda(
     ...lambda,
     handler: normalizePath(lambda.handler),
     architecture,
+    cpu,
     memory,
     maxDuration,
     affinity,

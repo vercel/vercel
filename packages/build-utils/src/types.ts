@@ -1,7 +1,12 @@
 import type FileRef from './file-ref';
 import type FileFsRef from './file-fs-ref';
 import type FileBlob from './file-blob';
-import type { Lambda, LambdaAffinity, LambdaArchitecture } from './lambda';
+import type {
+  Lambda,
+  LambdaAffinity,
+  LambdaArchitecture,
+  LambdaCpu,
+} from './lambda';
 import type { Prerender } from './prerender';
 import type { EdgeFunction } from './edge-function';
 import type { ContainerImage } from './container-image';
@@ -535,6 +540,7 @@ export type MaxDuration = number | 'max';
 export interface BuilderFunctions {
   [key: string]: {
     architecture?: LambdaArchitecture;
+    cpu?: LambdaCpu;
     memory?: number;
     maxDuration?: MaxDuration;
     affinity?: LambdaAffinity;

@@ -37,6 +37,19 @@ describe('getLambdaOptionsFromFunction', () => {
     });
   });
 
+  it('returns the configured cpu', async () => {
+    const config: Pick<Config, 'functions'> = {
+      functions: { 'api/query.js': { cpu: 'performance_xl' } },
+    };
+
+    const options = await getLambdaOptionsFromFunction({
+      sourceFile: 'api/query.js',
+      config,
+    });
+
+    expect(options).toMatchObject({ cpu: 'performance_xl' });
+  });
+
   it('returns matching function options with maxDuration set to "max"', async () => {
     const config: Pick<Config, 'functions'> = {
       functions: {

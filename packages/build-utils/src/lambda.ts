@@ -58,6 +58,7 @@ export type LambdaOptions = LambdaOptionsWithFiles | LambdaOptionsWithZipBuffer;
 
 export type LambdaExecutableRuntimeLanguages = 'rust' | 'go';
 export type LambdaArchitecture = 'x86_64' | 'arm64';
+export type LambdaCpu = 'standard' | 'performance' | 'performance_xl';
 export interface LambdaAffinity {
   mode: 'strict';
 }
@@ -67,6 +68,7 @@ export interface LambdaOptionsBase {
   runtime: string;
   runtimeLanguage?: LambdaExecutableRuntimeLanguages;
   architecture?: LambdaArchitecture;
+  cpu?: LambdaCpu;
   memory?: number;
   maxDuration?: MaxDuration;
   affinity?: LambdaAffinity;
@@ -168,6 +170,7 @@ export class Lambda {
    */
   runtimeLanguage?: LambdaExecutableRuntimeLanguages;
   architecture: LambdaArchitecture;
+  cpu?: LambdaCpu;
   memory?: number;
   maxDuration?: MaxDuration;
   affinity?: LambdaAffinity;
@@ -222,6 +225,7 @@ export class Lambda {
       affinity,
       maxConcurrency,
       architecture,
+      cpu,
       memory,
       environment = {},
       allowQuery,
@@ -268,6 +272,13 @@ export class Lambda {
       assert(
         typeof opts.experimentalAllowBundling === 'boolean',
         '"experimentalAllowBundling" is not a boolean'
+      );
+    }
+
+    if (cpu !== undefined) {
+      assert(
+        cpu === 'standard' || cpu === 'performance' || cpu === 'performance_xl',
+        '"cpu" must be "standard", "performance", or "performance_xl"'
       );
     }
 
@@ -457,6 +468,7 @@ export class Lambda {
     this.runtime = runtime;
     this.runtimeLanguage = runtimeLanguage;
     this.architecture = getDefaultLambdaArchitecture(architecture);
+    this.cpu = cpu;
     this.memory = memory;
     this.maxDuration = maxDuration;
     this.affinity = affinity;
@@ -592,6 +604,7 @@ export async function getLambdaOptionsFromFunction({
   Pick<
     LambdaOptions,
     | 'architecture'
+    | 'cpu'
     | 'memory'
     | 'maxDuration'
     | 'affinity'
@@ -654,6 +667,7 @@ export async function getLambdaOptionsFromFunction({
 
     return {
       architecture: fn.architecture,
+      cpu: fn.cpu,
       memory: fn.memory,
       maxDuration: fn.maxDuration,
       affinity: fn.affinity,
