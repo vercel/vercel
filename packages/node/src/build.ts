@@ -688,6 +688,10 @@ export const build = async ({
         middlewarePath: outputPath,
         continue: true,
         override: true,
+        // Otherwise the deployment default applies, which turns case-sensitive
+        // when vercel.json has `rewrites`, `redirects`, or `headers`, so
+        // `/About` would skip an `/about` matcher.
+        caseSensitive: false,
       },
     ];
   }

@@ -73,8 +73,41 @@ describe('middleware matchers', () => {
         middlewarePath: 'middleware.js',
         continue: true,
         override: true,
+        caseSensitive: false,
       },
     ]);
+  });
+
+  it('matches case-insensitively even when the deployment default is case-sensitive', async () => {
+    const filesystem = await prepareFilesystem({
+      'middleware.js': `
+        export const config = { matcher: ['/about/:path*'] };
+        export default () => new Response('middleware');
+      `,
+    });
+    const buildResult = await build({
+      ...filesystem,
+      entrypoint: 'middleware.js',
+      config: {
+        middleware: true,
+      },
+      meta: { skipDownload: true },
+    });
+
+    const [route] = buildResult.routes as {
+      src: string;
+      caseSensitive?: boolean;
+    }[];
+    // The router prefers the route's `caseSensitive` over the deployment
+    // default, which is case-sensitive when vercel.json has `rewrites`,
+    // `redirects`, or `headers`.
+    const caseSensitive = route.caseSensitive ?? true;
+    const re = new RegExp(route.src, caseSensitive ? '' : 'i');
+
+    for (const path of ['/about/team', '/ABOUT/team', '/About', '/aBoUt']) {
+      expect(re.test(path)).toBe(true);
+    }
+    expect(re.test('/public')).toBe(false);
   });
 
   it('uses an explicit proxy matcher from the builder config', async () => {
@@ -101,6 +134,7 @@ describe('middleware matchers', () => {
         middlewarePath: 'proxy.js',
         continue: true,
         override: true,
+        caseSensitive: false,
       },
     ]);
   });

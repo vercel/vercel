@@ -4035,6 +4035,66 @@ describe('handlerFunction validation', () => {
   });
 });
 
+describe('proxy middleware route', () => {
+  let mockWorkPath: string;
+
+  beforeEach(() => {
+    mockWorkPath = path.join(tmpdir(), `python-proxy-route-${Date.now()}`);
+    fs.mkdirSync(mockWorkPath, { recursive: true });
+    makeMockPython('3.11');
+  });
+
+  afterEach(() => {
+    vi.mocked(execa).mockReset();
+    if (fs.existsSync(mockWorkPath)) {
+      fs.removeSync(mockWorkPath);
+    }
+  });
+
+  it('matches the proxy matcher case-insensitively even when the deployment default is case-sensitive', async () => {
+    const files = {
+      'proxy.py': new FileBlob({
+        data: 'def proxy(request):\n    return None\n',
+      }),
+      'pyproject.toml': new FileBlob({
+        data: '[project]\nname = "x"\nversion = "0.0.1"\n',
+      }),
+    } as Record<string, FileBlob>;
+    await download(files, mockWorkPath);
+
+    const result = await build({
+      workPath: mockWorkPath,
+      files,
+      entrypoint: 'proxy.py',
+      meta: { isDev: true },
+      config: {
+        middleware: true,
+        handlerFunction: 'proxy',
+        middlewareMatcher: ['/about/:path*'],
+      },
+      repoRootPath: mockWorkPath,
+    });
+
+    expect(result.resultVersion).toBe(3);
+    const [route] = (result as any).result.routes as {
+      src: string;
+      middlewarePath: string;
+      caseSensitive?: boolean;
+    }[];
+    expect(route.middlewarePath).toBe('proxy');
+    // The router prefers the route's `caseSensitive` over the deployment
+    // default, which is case-sensitive when vercel.json has `rewrites`,
+    // `redirects`, or `headers`.
+    const caseSensitive = route.caseSensitive ?? true;
+    const re = new RegExp(route.src, caseSensitive ? '' : 'i');
+
+    for (const p of ['/about/team', '/ABOUT/team', '/About', '/aBoUt']) {
+      expect(re.test(p)).toBe(true);
+    }
+    expect(re.test('/public')).toBe(false);
+  });
+});
+
 describe('pyproject subscribers', () => {
   let mockWorkPath: string;
   const mockedExeca = vi.mocked(execa);

@@ -41,6 +41,25 @@ describe('startDevServer contract', () => {
     expect(result).toBeNull();
   });
 
+  test('runs middleware for a case-variant path that the matcher covers', async () => {
+    const filesystem = await prepareFilesystem({
+      'middleware.js': `export default () => new Response('middleware');`,
+    });
+
+    const result = await startDevServer({
+      ...filesystem,
+      entrypoint: 'middleware.js',
+      config: {
+        middleware: true,
+        middlewareMatcher: '/about/:path*',
+      },
+      meta: { requestUrl: '/ABOUT/team' },
+    });
+    if (result) running.push(result);
+
+    expect(result).not.toBeNull();
+  });
+
   test('starts the public Node dev server API and shuts down through IPC', async () => {
     const filesystem = await prepareFilesystem({
       'api/index.cjs': `

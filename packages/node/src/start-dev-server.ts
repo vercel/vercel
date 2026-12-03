@@ -147,7 +147,8 @@ export const startDevServer: StartDevServer = async opts => {
       staticConfig?.matcher,
       entrypoint
     );
-    const matchers = new RegExp(getRegExpFromMatchers(matcher));
+    // Case-insensitive to match the `caseSensitive: false` route from `build()`.
+    const matchers = new RegExp(getRegExpFromMatchers(matcher), 'i');
 
     const parsed = new URL(meta.requestUrl, 'http://localhost');
     if (!matchers.test(parsed.pathname)) {

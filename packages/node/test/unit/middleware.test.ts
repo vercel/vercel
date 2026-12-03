@@ -118,6 +118,7 @@ it.each([
       middlewarePath: 'middleware.js',
       continue: true,
       override: true,
+      caseSensitive: false,
     },
   ]);
   const deprecationWarnings = consoleWarnSpy.mock.calls.filter(([message]) =>
