@@ -67,6 +67,94 @@ describe('dns add', () => {
     });
   });
 
+  describe('interactive mode', () => {
+    it('accepts zero as MX priority', async () => {
+      const answers = ['MX', '@', '0', 'mail.example.com'];
+      const textMock = vi.fn(
+        async (opts: Parameters<typeof client.input.text>[0]) => {
+          const answer = answers.shift();
+
+          if (answer === undefined) {
+            throw new Error('Unexpected text prompt');
+          }
+
+          if (opts.validate) {
+            expect(await opts.validate(answer)).toBe(true);
+          }
+
+          return answer;
+        }
+      );
+
+      client.input.text = textMock;
+      client.input.confirm = vi.fn().mockResolvedValue(true);
+
+      let requestBody: unknown;
+      client.scenario.post(`/v3/domains/:domain?/records`, (req, res) => {
+        requestBody = req.body;
+        res.json({ uid: 'rec_mx_zero' });
+      });
+
+      client.setArgv('dns', 'add', 'example.com');
+
+      const exitCode = await dns(client);
+
+      expect(exitCode).toBe(0);
+      expect(requestBody).toEqual({
+        name: '',
+        type: 'MX',
+        value: 'mail.example.com',
+        mxPriority: 0,
+      });
+      expect(answers).toHaveLength(0);
+    });
+
+    it('accepts zero as SRV priority and weight', async () => {
+      const answers = ['SRV', '_sip._tcp', '0', '0', '5060', 'sip.example.com'];
+      const textMock = vi.fn(
+        async (opts: Parameters<typeof client.input.text>[0]) => {
+          const answer = answers.shift();
+
+          if (answer === undefined) {
+            throw new Error('Unexpected text prompt');
+          }
+
+          if (opts.validate) {
+            expect(await opts.validate(answer)).toBe(true);
+          }
+
+          return answer;
+        }
+      );
+
+      client.input.text = textMock;
+      client.input.confirm = vi.fn().mockResolvedValue(true);
+
+      let requestBody: unknown;
+      client.scenario.post(`/v3/domains/:domain?/records`, (req, res) => {
+        requestBody = req.body;
+        res.json({ uid: 'rec_srv_zero' });
+      });
+
+      client.setArgv('dns', 'add', 'example.com');
+
+      const exitCode = await dns(client);
+
+      expect(exitCode).toBe(0);
+      expect(requestBody).toEqual({
+        name: '_sip._tcp',
+        type: 'SRV',
+        srv: {
+          priority: 0,
+          weight: 0,
+          port: 5060,
+          target: 'sip.example.com',
+        },
+      });
+      expect(answers).toHaveLength(0);
+    });
+  });
+
   it('tracks arguments', async () => {
     const recordId = '1';
     client.scenario.get(`/v5/domains/records/${recordId}`, (_req, res) => {
