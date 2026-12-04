@@ -226,13 +226,13 @@ function getDNSRecordRow(record: DNSRecord) {
   const createdAt = `${ms(
     Date.now() - new Date(Number(record.createdAt)).getTime()
   )} ago`;
-  const priority = record.mxPriority || record.priority || null;
+  const priority = record.mxPriority ?? record.priority ?? null;
   return [
     '',
     !isSystemRecord ? record.id : '',
     record.name,
     record.type,
-    priority ? `${priority} ${record.value}` : record.value,
+    priority !== null ? `${priority} ${record.value}` : record.value,
     chalk.gray(isSystemRecord ? 'default' : createdAt),
   ];
 }

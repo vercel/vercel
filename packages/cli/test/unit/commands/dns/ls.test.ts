@@ -199,6 +199,30 @@ describe('dns ls', () => {
   });
 
   describe('[domain]', () => {
+    it('shows an MX priority of 0 in the table', async () => {
+      client.scenario.get('/v5/domains/:domain?/records', (_req, res) => {
+        res.json({
+          records: [0, 10].map(priority => ({
+            id: `rec_${priority}`,
+            name: '',
+            type: 'MX',
+            value: `mx${priority}.example.net.`,
+            mxPriority: priority,
+            creator: 'user_abc',
+            createdAt: 1700000000000,
+          })),
+          pagination: { count: 2, next: null },
+        });
+      });
+      client.setArgv('dns', 'ls', 'example.com');
+
+      await expect(dns(client)).resolves.toEqual(0);
+
+      const stdout = client.stdout.getFullOutput();
+      expect(stdout).toContain('0 mx0.example.net.');
+      expect(stdout).toContain('10 mx10.example.net.');
+    });
+
     it('tracks the use of domain argument', async () => {
       client.scenario.get('/v5/domains/:domain?/records', (req, res) => {
         res.json({
