@@ -209,6 +209,15 @@ function formatFilePathMapIgnoreWarning(
   ].join('\n');
 }
 
+/**
+ * Convert an OS-native relative path to forward slashes before matching it
+ * against ignore rules. `ignore@4` only does this itself for ASCII-only paths,
+ * so a Windows path like `public\café.png` would otherwise stay one segment.
+ */
+export function toPosixPath(rel: string, separator: string = sep): string {
+  return rel.split(separator).join('/');
+}
+
 export async function buildFileTree(
   path: string | string[],
   {
@@ -241,7 +250,7 @@ export async function buildFileTree(
     // Directory path
     const ignores = (absPath: string) => {
       const rel = relative(path, absPath);
-      const ignored = ig.ignores(rel);
+      const ignored = ig.ignores(toPosixPath(rel));
       if (ignored) {
         ignoreList.push(rel);
       }

@@ -1,7 +1,8 @@
 import assert from 'assert';
-import { join } from 'path';
+import { join, posix, win32 } from 'path';
 import ignore from 'ignore';
 import { getVercelIgnore } from '../src';
+import { toPosixPath } from '../src/utils';
 import { describe, it } from 'vitest';
 
 describe('Test `getVercelIgnore()`', () => {
@@ -48,5 +49,31 @@ describe('Test `getVercelIgnore()`', () => {
     assert.equal(ig.ignores('.vercel/project.json'), true);
     assert.equal(ig.ignores('.vercel/output/builds.json'), false);
     assert.equal(ig.ignores('.vercel/output/static/index.html'), false);
+  });
+});
+
+describe('Test `toPosixPath()`', () => {
+  const ASCII_ONLY_PATH = 'public\\logo.png';
+
+  it('Should convert Windows separators so non-ASCII paths match allowlist rules', () => {
+    const ig = ignore().add('/*\n!/public\n');
+    const logo = toPosixPath(ASCII_ONLY_PATH, win32.sep);
+    const cafe = toPosixPath('public\\café.png', win32.sep);
+    assert.equal(cafe, 'public/café.png');
+    assert.equal(ig.ignores(logo), false);
+    assert.equal(ig.ignores(cafe), false);
+    // `ignore@4` leaves backslash paths untouched when they are non-ASCII
+    assert.equal(ig.ignores('public\\café.png'), true);
+  });
+
+  it('Should convert Windows separators so non-ASCII paths match denylist rules', () => {
+    const ig = ignore().add('/private/*\n');
+    assert.equal(ig.ignores(toPosixPath('private\\a.txt', win32.sep)), true);
+    assert.equal(ig.ignores(toPosixPath('private\\é.txt', win32.sep)), true);
+    assert.equal(ig.ignores('private\\é.txt'), false);
+  });
+
+  it('Should leave POSIX paths unchanged', () => {
+    assert.equal(toPosixPath('public/café.png', posix.sep), 'public/café.png');
   });
 });
