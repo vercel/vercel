@@ -6,7 +6,7 @@ Deploy your [Gin](https://gin-gonic.com/) project to Vercel with zero configurat
 
 _Live Example: https://vercel-plus-gin.vercel.app/_
 
-Visit the [Gin documentation](https://gin-gonic.com/docs/) to learn more.
+Visit the [Gin documentation](https://gin-gonic.com/en/docs/) to learn more.
 
 ## Getting Started
 
