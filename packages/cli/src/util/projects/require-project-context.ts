@@ -11,6 +11,7 @@ export type ProjectContextCommand =
   | 'redirects'
   | 'routes'
   | 'firewall'
+  | 'queues'
   | 'schedules';
 
 /**

@@ -57,6 +57,7 @@ import { projectCommand } from './project/command';
 import { promoteCommand } from './promote/command';
 import { pullCommand } from './pull/command';
 import { redeployCommand } from './redeploy/command';
+import { queuesCommand } from './queues/command';
 import { redirectsCommand } from './redirects/command';
 import { removeCommand } from './remove/command';
 import { routesCommand } from './routes/command';
@@ -144,6 +145,7 @@ export const commandsStructs = [
   projectCommand,
   promoteCommand,
   pullCommand,
+  queuesCommand,
   redeployCommand,
   redirectsCommand,
   removeCommand,

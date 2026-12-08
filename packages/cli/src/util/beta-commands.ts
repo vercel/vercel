@@ -5,5 +5,6 @@ export const BETA_COMMANDS: ReadonlySet<string> = new Set([
   'crons',
   'daemons',
   'kms',
+  'queues',
   'schedules',
 ]);

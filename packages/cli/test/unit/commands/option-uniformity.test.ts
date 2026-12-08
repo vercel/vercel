@@ -72,6 +72,7 @@ import { pricingCommand } from '../../../src/commands/pricing/command';
 import { projectCommand } from '../../../src/commands/project/command';
 import { promoteCommand } from '../../../src/commands/promote/command';
 import { pullCommand } from '../../../src/commands/pull/command';
+import { queuesCommand } from '../../../src/commands/queues/command';
 import { redeployCommand } from '../../../src/commands/redeploy/command';
 import { redirectsCommand } from '../../../src/commands/redirects/command';
 import { removeCommand } from '../../../src/commands/remove/command';
@@ -162,6 +163,7 @@ const ROOT_COMMANDS = [
   projectCommand,
   promoteCommand,
   pullCommand,
+  queuesCommand,
   redeployCommand,
   redirectsCommand,
   removeCommand,
@@ -966,6 +968,7 @@ const MISSING_JSON_EXCEPTIONS = [
   'promote',
   'promote status',
   'pull',
+  'queues', // Command group; JSON output belongs to its subcommands.
   'redeploy',
   'redirects',
   'redirects add',

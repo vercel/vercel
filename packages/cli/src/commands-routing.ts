@@ -3,6 +3,7 @@ export { default as daemons } from './commands/daemons';
 export { default as experiments } from './commands/experiments';
 export { default as kms } from './commands/kms';
 export { default as microfrontends } from './commands/microfrontends';
+export { default as queues } from './commands/queues';
 export { default as redeploy } from './commands/redeploy';
 export { default as redirects } from './commands/redirects';
 export { default as remove } from './commands/remove';

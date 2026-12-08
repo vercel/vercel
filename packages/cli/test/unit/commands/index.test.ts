@@ -84,6 +84,7 @@ describe('index', () => {
         ['projects', 'project'],
         ['promote', 'promote'],
         ['pull', 'pull'],
+        ['queues', 'queues'],
         ['redeploy', 'redeploy'],
         ['redirect', 'redirects'],
         ['redirects', 'redirects'],
