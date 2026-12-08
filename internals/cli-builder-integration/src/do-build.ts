@@ -70,6 +70,7 @@ import {
 } from '@vercel/fs-detectors';
 import { generateServicesRoutes } from '@vercel-internals/service-topology';
 import { detectBuildersWithServices } from './detect-builders-with-services';
+import { checkWorkflowCoreVersions } from './workflow-core-versions';
 import {
   getDaemonBuilders,
   isContainerPresetFromDaemons,
@@ -2449,6 +2450,19 @@ export async function doBuild(
         undefined,
     });
     reportBuildOutputProblems(outputProblems, output);
+  });
+
+  // A run written by one Workflow SDK runtime release and replayed by
+  // another fails with CORRUPTED_EVENT_LOG, so refuse mixed releases here,
+  // where the whole deployment output is visible.
+  await span.child('vc.checkWorkflowCoreVersions').trace(async s => {
+    const versions = await checkWorkflowCoreVersions({
+      outputDir,
+      repoRootPath,
+      workPath,
+      output,
+    });
+    s.setAttributes({ versions: versions.join(',') || undefined });
   });
 
   collectSpan.stop();
