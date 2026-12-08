@@ -1544,6 +1544,10 @@ const main = async () => {
           telemetry.trackCliCommandRollingRelease(userSuppliedSubCommand);
           func = (await import('./commands-core.js')).rollingRelease;
           break;
+        case 'queues':
+          telemetry.trackCliCommandQueues(userSuppliedSubCommand);
+          func = (await import('./commands-routing.js')).queues;
+          break;
         case 'sandbox':
           telemetry.trackCliCommandSandbox(userSuppliedSubCommand);
           func = (await import('./commands-core.js')).sandbox;

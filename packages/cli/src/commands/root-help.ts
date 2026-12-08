@@ -62,6 +62,7 @@ export const ROOT_HELP_GROUPS = {
     'daemons',
     'crons',
     'schedules',
+    'queues',
     'ai-gateway',
   ],
   'Operations and Security': [
