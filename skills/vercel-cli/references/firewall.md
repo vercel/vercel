@@ -32,6 +32,8 @@ Managed bot rules belong to the project and have a separate lifecycle from custo
 
 [BotID](https://vercel.com/docs/botid) requires browser participation. Protected routes can reject cron, CI, or direct HTTP clients. Exclude those paths from enrollment or use a narrow trusted bypass; an unauthenticated query parameter is not proof of trust. Inspect actual request order and bypass behavior before assuming a bypass reaches the intended stage.
 
+If a route protected by BotID is shared with cron or other automation and must keep working for normal browser requests, keep both parts of the BotID setup: the browser-side `protect` entry for the matching path and HTTP method, and the corresponding server-side BotID verification. Both are required for browser requests to complete verification; see [BotID troubleshooting](https://vercel.com/kb/guide/protect-ai-endpoints-with-vercel-botid#troubleshooting).
+
 Check [rate-limit plan constraints](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting) before choosing a counting key or time window. Ten requests per 10 minutes per IP is not equivalent to 60 per hour per user. For an authenticated per-user limit, derive the application key from identity; a shared authorization header does not identify individual users.
 
 For cron handlers, account for custom WAF rules and BotID enrollment as well as the caller's authentication; see [securing cron jobs](https://vercel.com/docs/cron-jobs/manage-cron-jobs#securing-cron-jobs).
