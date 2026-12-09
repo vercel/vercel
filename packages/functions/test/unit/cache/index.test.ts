@@ -154,4 +154,56 @@ describe('getCache', () => {
       ttl: 60,
     });
   });
+
+  describe('throwOnError', () => {
+    const originalEnv = { ...process.env };
+    const originalFetch = global.fetch;
+    let fetchMock: Mock;
+
+    beforeEach(() => {
+      (getContext as Mock).mockReturnValue({});
+      process.env.RUNTIME_CACHE_ENDPOINT = 'http://localhost/v1/build-cache/';
+      process.env.RUNTIME_CACHE_HEADERS = '{}';
+      fetchMock = vitest.fn().mockResolvedValue({
+        status: 500,
+        statusText: 'Server Error',
+      });
+      global.fetch = fetchMock as unknown as typeof fetch;
+    });
+
+    afterEach(() => {
+      process.env = { ...originalEnv };
+      global.fetch = originalFetch;
+    });
+
+    test('should log and resolve set, delete and expireTag by default', async () => {
+      const consoleError = vitest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      const cache = getCache();
+      await expect(cache.set('key', 'value')).resolves.toBeUndefined();
+      await expect(cache.delete('key')).resolves.toBeUndefined();
+      await expect(cache.expireTag('tag')).resolves.toBeUndefined();
+      expect(consoleError).toHaveBeenCalledTimes(3);
+      consoleError.mockRestore();
+    });
+
+    test('should reject set, delete and expireTag when enabled', async () => {
+      const consoleError = vitest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      const cache = getCache({ throwOnError: true });
+      await expect(cache.set('key', 'value')).rejects.toThrow(
+        'Failed to set cache'
+      );
+      await expect(cache.delete('key')).rejects.toThrow(
+        'Failed to delete cache'
+      );
+      await expect(cache.expireTag('tag')).rejects.toThrow(
+        'Failed to revalidate tag'
+      );
+      expect(consoleError).not.toHaveBeenCalled();
+      consoleError.mockRestore();
+    });
+  });
 });
