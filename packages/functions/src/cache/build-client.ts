@@ -11,22 +11,57 @@ export class BuildCache {
   private readonly headers: Record<string, string>;
   private readonly onError?: (error: Error) => void | undefined;
   private readonly timeout: number;
+  private readonly throwOnError: boolean;
 
   constructor({
     endpoint,
     headers,
     onError,
     timeout = 500,
+    throwOnError = false,
   }: {
     endpoint: string;
     headers: Record<string, string>;
     onError?: (error: Error) => void;
     timeout?: number;
+    /**
+     * When `true`, `set`, `delete` and `expireTag` reject with the error
+     * instead of passing it to `onError` and resolving.
+     */
+    throwOnError?: boolean;
   }) {
     this.endpoint = endpoint;
     this.headers = headers;
     this.onError = onError;
     this.timeout = timeout;
+    this.throwOnError = throwOnError;
+  }
+
+  /**
+   * Returns a client with the same configuration whose `set`, `delete` and
+   * `expireTag` methods reject instead of reporting errors to `onError`.
+   */
+  public withThrowOnError = (): BuildCache => {
+    if (this.throwOnError) return this;
+    return new BuildCache({
+      endpoint: this.endpoint,
+      headers: this.headers,
+      onError: this.onError,
+      timeout: this.timeout,
+      throwOnError: true,
+    });
+  };
+
+  private handleWriteError(error: any): void {
+    let reported: Error = error;
+    if (error.name === 'AbortError') {
+      reported = new Error(`Cache request timed out after ${this.timeout}ms`);
+      reported.stack = error.stack;
+    }
+    if (this.throwOnError) {
+      throw reported;
+    }
+    this.onError?.(reported);
   }
 
   public get = async (key: string) => {
@@ -112,15 +147,7 @@ export class BuildCache {
       }
     } catch (error: any) {
       clearTimeout(timeoutId);
-      if (error.name === 'AbortError') {
-        const timeoutError = new Error(
-          `Cache request timed out after ${this.timeout}ms`
-        );
-        timeoutError.stack = error.stack;
-        this.onError?.(timeoutError);
-      } else {
-        this.onError?.(error);
-      }
+      this.handleWriteError(error);
     }
   };
 
@@ -140,15 +167,7 @@ export class BuildCache {
       }
     } catch (error: any) {
       clearTimeout(timeoutId);
-      if (error.name === 'AbortError') {
-        const timeoutError = new Error(
-          `Cache request timed out after ${this.timeout}ms`
-        );
-        timeoutError.stack = error.stack;
-        this.onError?.(timeoutError);
-      } else {
-        this.onError?.(error);
-      }
+      this.handleWriteError(error);
     }
   };
 
@@ -171,15 +190,7 @@ export class BuildCache {
       }
     } catch (error: any) {
       clearTimeout(timeoutId);
-      if (error.name === 'AbortError') {
-        const timeoutError = new Error(
-          `Cache request timed out after ${this.timeout}ms`
-        );
-        timeoutError.stack = error.stack;
-        this.onError?.(timeoutError);
-      } else {
-        this.onError?.(error);
-      }
+      this.handleWriteError(error);
     }
   };
 }
