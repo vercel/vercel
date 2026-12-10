@@ -28,6 +28,12 @@ export class FlagsStaleTelemetryClient extends TelemetryClient {
     }
   }
 
+  trackCliFlagIncludeArchived(includeArchived: boolean | undefined) {
+    if (includeArchived) {
+      this.trackCliFlag('include-archived');
+    }
+  }
+
   trackCliFlagJson(json: boolean | undefined) {
     if (json) {
       this.trackCliFlag('json');

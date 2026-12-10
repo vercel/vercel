@@ -49,6 +49,7 @@ export default async function stale(
   const limit =
     (flags['--limit'] as number | undefined) ?? DEFAULT_STALE_FLAGS_LIMIT;
   const next = flags['--next'] as string | undefined;
+  const includeArchived = flags['--include-archived'] as boolean | undefined;
   const json = flags['--json'] as boolean | undefined;
   const projectName = getProjectNameFromFlags(flags);
 
@@ -56,6 +57,7 @@ export default async function stale(
   telemetryClient.trackCliOptionStaleAfter(staleAfter);
   telemetryClient.trackCliOptionLimit(limit);
   telemetryClient.trackCliOptionNext(next);
+  telemetryClient.trackCliFlagIncludeArchived(includeArchived);
   telemetryClient.trackCliFlagJson(json);
 
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_STALE_FLAGS_LIMIT) {
@@ -98,6 +100,7 @@ export default async function stale(
         staleAfter,
         limit,
         cursor: next,
+        includeArchived,
       }
     );
     output.stopSpinner();

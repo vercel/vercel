@@ -171,6 +171,13 @@ export const staleSubcommand = {
       argument: 'CURSOR',
     },
     {
+      name: 'include-archived',
+      shorthand: null,
+      type: Boolean,
+      deprecated: false,
+      description: 'Include archived flags in the results',
+    },
+    {
       name: 'json',
       shorthand: null,
       type: Boolean,
@@ -186,6 +193,10 @@ export const staleSubcommand = {
     {
       name: 'List flags that have been stale for 14 days',
       value: `${packageName} flags stale --stale-after 14d`,
+    },
+    {
+      name: 'List stale flags including archived flags',
+      value: `${packageName} flags stale --include-archived`,
     },
     {
       name: 'List the next page using the cursor from the previous page',
