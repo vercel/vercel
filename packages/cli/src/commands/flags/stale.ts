@@ -112,8 +112,11 @@ export default async function stale(
     if (json) {
       outputJson(client, staleFlags, nextCursor, staleAfter);
     } else if (staleFlags.length === 0) {
+      const filter = reasons?.length
+        ? ` with reason ${reasons.join(' or ')}`
+        : '';
       output.log(
-        `No stale feature flags found for ${projectSlugLink} ${stalePeriod} ${chalk.gray(staleStamp())}`
+        `No stale feature flags${filter} found for ${projectSlugLink} ${stalePeriod} ${chalk.gray(staleStamp())}`
       );
     } else {
       output.log(

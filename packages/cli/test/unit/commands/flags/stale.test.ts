@@ -227,6 +227,25 @@ describe('flags stale', () => {
     expect(output).not.toContain('Stale after:');
   });
 
+  it('names the --reason filter when no stale flags match it', async () => {
+    useFlags(
+      defaultFlags,
+      defaultSdkKeys,
+      defaultFlagSettings,
+      defaultSegments,
+      undefined,
+      undefined,
+      undefined,
+      []
+    );
+
+    client.setArgv('flags', 'stale', '--reason', 'redundant');
+    expect(await flags(client)).toEqual(0);
+    await expect(client.stderr).toOutput(
+      'No stale feature flags with reason redundant found'
+    );
+  });
+
   it('resumes from a --next cursor', async () => {
     useFlags(
       defaultFlags,
