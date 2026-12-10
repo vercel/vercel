@@ -101,7 +101,7 @@ async function getNumber(client: Client, label: string) {
   return Number(
     await client.input.text({
       message: label,
-      validate: v => Boolean(v && Number(v)),
+      validate: v => v.trim() !== '' && Number.isFinite(Number(v)),
     })
   );
 }
