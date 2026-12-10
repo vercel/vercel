@@ -66,6 +66,8 @@ describe('flags stale', () => {
       '--next',
       'opaque-cursor',
       '--include-archived',
+      '--reason',
+      'redundant',
       '--json'
     );
     await flags(client);
@@ -90,6 +92,10 @@ describe('flags stale', () => {
       {
         key: 'flag:include-archived',
         value: 'TRUE',
+      },
+      {
+        key: 'option:reason',
+        value: '[REDACTED]',
       },
       {
         key: 'flag:json',
@@ -221,6 +227,25 @@ describe('flags stale', () => {
     expect(output).not.toContain('Stale after:');
   });
 
+  it('names the --reason filter when no stale flags match it', async () => {
+    useFlags(
+      defaultFlags,
+      defaultSdkKeys,
+      defaultFlagSettings,
+      defaultSegments,
+      undefined,
+      undefined,
+      undefined,
+      []
+    );
+
+    client.setArgv('flags', 'stale', '--reason', 'redundant');
+    expect(await flags(client)).toEqual(0);
+    await expect(client.stderr).toOutput(
+      'No stale feature flags with reason redundant found'
+    );
+  });
+
   it('resumes from a --next cursor', async () => {
     useFlags(
       defaultFlags,
@@ -242,6 +267,38 @@ describe('flags stale', () => {
     expect(parsed.flags[0].slug).toEqual('stale-20');
     expect(parsed.flags[4].slug).toEqual('stale-24');
     expect(parsed.pagination.next).toEqual('25');
+  });
+
+  it('omits reason by default and passes each --reason to the API and the next-page command', async () => {
+    const queries: Array<Record<string, unknown>> = [];
+    client.scenario.get(
+      '/v1/projects/:projectId/feature-flags/stale-flags',
+      (req, res) => {
+        queries.push({ ...req.query });
+        res.json({
+          data: defaultStaleFlags.slice(0, 1),
+          pagination: { next: '1' },
+        });
+      }
+    );
+
+    client.setArgv('flags', 'stale', '--json');
+    expect(await flags(client)).toEqual(0);
+    expect(queries[0]).not.toHaveProperty('reason');
+
+    client.setArgv(
+      'flags',
+      'stale',
+      '--reason',
+      'redundant',
+      '--reason',
+      'unused'
+    );
+    expect(await flags(client)).toEqual(0);
+    expect(queries[1]).toMatchObject({ reason: ['redundant', 'unused'] });
+    await expect(client.stderr).toOutput(
+      'flags stale --reason redundant --reason unused --next 1'
+    );
   });
 
   it('omits includeArchived by default and passes includeArchived=true with --include-archived', async () => {

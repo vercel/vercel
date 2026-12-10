@@ -178,6 +178,15 @@ export const staleSubcommand = {
       description: 'Include archived flags in the results',
     },
     {
+      name: 'reason',
+      shorthand: null,
+      type: [String],
+      deprecated: false,
+      description:
+        'List only flags that are stale for this reason (repeatable; any may match)',
+      argument: 'REASON',
+    },
+    {
       name: 'json',
       shorthand: null,
       type: Boolean,
@@ -197,6 +206,10 @@ export const staleSubcommand = {
     {
       name: 'List stale flags including archived flags',
       value: `${packageName} flags stale --include-archived`,
+    },
+    {
+      name: 'List only flags that are ready to be removed from code',
+      value: `${packageName} flags stale --reason redundant`,
     },
     {
       name: 'List the next page using the cursor from the previous page',
