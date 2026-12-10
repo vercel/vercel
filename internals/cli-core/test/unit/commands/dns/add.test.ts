@@ -71,7 +71,7 @@ describe('dns add', () => {
     it('accepts 0 as MX priority', async () => {
       let postedBody: Record<string, unknown> | null = null;
       client.scenario.post(`/v3/domains/:domain?/records`, (req, res) => {
-        postedBody = JSON.parse(req.body as string) as Record<string, unknown>;
+        postedBody = req.body as Record<string, unknown>;
         res.json({ uid: 'rec_mx0' });
       });
       client.setArgv('dns', 'add', 'example.com');
@@ -98,7 +98,7 @@ describe('dns add', () => {
     it('accepts 0 as SRV weight', async () => {
       let postedBody: Record<string, unknown> | null = null;
       client.scenario.post(`/v3/domains/:domain?/records`, (req, res) => {
-        postedBody = JSON.parse(req.body as string) as Record<string, unknown>;
+        postedBody = req.body as Record<string, unknown>;
         res.json({ uid: 'rec_srv0' });
       });
       client.setArgv('dns', 'add', 'example.com');
