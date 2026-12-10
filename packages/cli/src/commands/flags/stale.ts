@@ -50,6 +50,7 @@ export default async function stale(
     (flags['--limit'] as number | undefined) ?? DEFAULT_STALE_FLAGS_LIMIT;
   const next = flags['--next'] as string | undefined;
   const includeArchived = flags['--include-archived'] as boolean | undefined;
+  const reasons = flags['--reason'] as string[] | undefined;
   const json = flags['--json'] as boolean | undefined;
   const projectName = getProjectNameFromFlags(flags);
 
@@ -58,6 +59,7 @@ export default async function stale(
   telemetryClient.trackCliOptionLimit(limit);
   telemetryClient.trackCliOptionNext(next);
   telemetryClient.trackCliFlagIncludeArchived(includeArchived);
+  telemetryClient.trackCliOptionReason(reasons);
   telemetryClient.trackCliFlagJson(json);
 
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_STALE_FLAGS_LIMIT) {
@@ -101,6 +103,7 @@ export default async function stale(
         limit,
         cursor: next,
         includeArchived,
+        reasons,
       }
     );
     output.stopSpinner();
@@ -118,7 +121,7 @@ export default async function stale(
       );
       printStaleFlagsTable(staleFlags);
       if (nextCursor) {
-        const nextCmd = buildNextPageCommand(flags, nextCursor);
+        const nextCmd = buildNextPageCommand(flags, reasons, nextCursor);
         output.print('\n');
         printNextPageCommand(getCommandNamePlain(nextCmd));
       }
@@ -148,10 +151,21 @@ function getStaleAfterValidationError(value: string): string | null {
 
 function buildNextPageCommand(
   flags: { [key: string]: unknown },
+  reasons: string[] | undefined,
   nextCursor: string
 ): string {
-  const baseFlags = getCommandFlags(flags, ['_', '--next', '--json']);
-  return `flags stale${baseFlags} --next ${quoteArg(nextCursor)}`;
+  // getCommandFlags joins arrays with commas, so --reason is re-appended with
+  // one value per option.
+  const baseFlags = getCommandFlags(flags, [
+    '_',
+    '--reason',
+    '--next',
+    '--json',
+  ]);
+  const reasonFlags = (reasons ?? [])
+    .map(reason => ` --reason ${quoteArg(reason)}`)
+    .join('');
+  return `flags stale${baseFlags}${reasonFlags} --next ${quoteArg(nextCursor)}`;
 }
 
 function outputJson(
