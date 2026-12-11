@@ -11,7 +11,6 @@ export interface GetStaleFlagsOptions {
   staleAfter?: string;
   limit?: number;
   cursor?: string;
-  includeArchived?: boolean;
   reasons?: string[];
 }
 
@@ -29,7 +28,6 @@ export async function getStaleFlags(
     staleAfter = DEFAULT_STALE_AFTER,
     limit = DEFAULT_STALE_FLAGS_LIMIT,
     cursor,
-    includeArchived,
     reasons,
   } = options;
   output.debug(`Fetching stale feature flags for project ${projectId}`);
@@ -39,9 +37,6 @@ export async function getStaleFlags(
   query.set('limit', String(limit));
   if (cursor) {
     query.set('cursor', cursor);
-  }
-  if (includeArchived) {
-    query.set('includeArchived', 'true');
   }
   for (const reason of reasons ?? []) {
     query.append('reason', reason);

@@ -65,7 +65,6 @@ describe('flags stale', () => {
       '1',
       '--next',
       'opaque-cursor',
-      '--include-archived',
       '--reason',
       'redundant',
       '--json'
@@ -88,10 +87,6 @@ describe('flags stale', () => {
       {
         key: 'option:next',
         value: '[REDACTED]',
-      },
-      {
-        key: 'flag:include-archived',
-        value: 'TRUE',
       },
       {
         key: 'option:reason',
@@ -301,28 +296,6 @@ describe('flags stale', () => {
     );
   });
 
-  it('omits includeArchived by default and passes includeArchived=true with --include-archived', async () => {
-    const queries: Array<Record<string, unknown>> = [];
-    client.scenario.get(
-      '/v1/projects/:projectId/feature-flags/stale-flags',
-      (req, res) => {
-        queries.push({ ...req.query });
-        res.json({
-          data: defaultStaleFlags,
-          pagination: { next: null },
-        });
-      }
-    );
-
-    client.setArgv('flags', 'stale', '--json');
-    expect(await flags(client)).toEqual(0);
-    expect(queries[0]).not.toHaveProperty('includeArchived');
-
-    client.setArgv('flags', 'stale', '--include-archived', '--json');
-    expect(await flags(client)).toEqual(0);
-    expect(queries[1]).toMatchObject({ includeArchived: 'true' });
-  });
-
   it('prints a next-page command preserving stale filters', async () => {
     useFlags();
 
@@ -334,13 +307,12 @@ describe('flags stale', () => {
       '--stale-after',
       '14d',
       '--limit',
-      '1',
-      '--include-archived'
+      '1'
     );
     const exitCode = await flags(client);
     expect(exitCode).toEqual(0);
     await expect(client.stderr).toOutput(
-      'flags stale --project vercel-flags-test --stale-after 14d --limit 1 --include-archived --next 1'
+      'flags stale --project vercel-flags-test --stale-after 14d --limit 1 --next 1'
     );
   });
 
