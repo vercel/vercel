@@ -1,0 +1,28 @@
+name: workflow-autofix
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+jobs:
+  workflow-autofix:
+    name: Check workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: fitzyracing1/workflow-autofix@838389493d86d0d9deedb3a5f32003db76380898 # v0.2.1
+        with:
+          mode: check
+          sponsor-note: false
+          fail-on: never # some findings remain; switch to "findings" once they are reviewed
