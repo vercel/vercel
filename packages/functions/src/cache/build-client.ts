@@ -159,7 +159,12 @@ export class BuildCache {
       if (Array.isArray(tag)) {
         tag = tag.join(',');
       }
-      const res = await fetch(`${this.endpoint}revalidate?tags=${tag}`, {
+      // Build the URL with `URL`/`searchParams` so tags containing query
+      // delimiters (`&`, `#`, `+`, `%`) are percent-encoded. The comma that
+      // separates tags is encoded as `%2C` and decoded back by the server.
+      const url = new URL('revalidate', this.endpoint);
+      url.searchParams.set('tags', tag);
+      const res = await fetch(url.toString(), {
         method: 'POST',
         headers: this.headers,
         signal: controller.signal,
