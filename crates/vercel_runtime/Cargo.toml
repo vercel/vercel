@@ -25,7 +25,7 @@ tower = { version = "0.5", features = ["util"] }
 axum = { version = "0.8", optional = true }
 axum-streams = { version = "0.24", features = ["json", "text"], optional = true }
 
-actix-web = { version = "4", optional = true }
+actix-web = { version = "4", default-features = false, optional = true }
 actix-rt = { version = "2", optional = true }
 actix-http = { version = "3", optional = true }
 
