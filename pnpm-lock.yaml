@@ -2833,8 +2833,8 @@ importers:
         specifier: 11.1.1
         version: 11.1.1
       js-yaml:
-        specifier: 4.1.1
-        version: 4.1.1
+        specifier: 4.3.2
+        version: 4.3.2
       minimatch:
         specifier: 10.1.1
         version: 10.1.1
