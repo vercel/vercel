@@ -31,6 +31,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.repository == 'vercel/vercel'
     name: ${{ matrix.asset }}
     strategy:
       fail-fast: false
@@ -281,6 +282,7 @@ jobs:
           if-no-files-found: error
 
   publish-npm:
+    if: github.repository == 'vercel/vercel'
     name: Publish native npm packages
     runs-on: ubuntu-latest
     environment: release

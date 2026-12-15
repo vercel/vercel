@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
 jobs:
   publish:
+    if: github.repository == 'vercel/vercel'
     runs-on: ubuntu-latest
     environment: release
     permissions:
