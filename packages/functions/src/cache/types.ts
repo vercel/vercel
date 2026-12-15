@@ -65,4 +65,11 @@ export interface CacheOptions {
    * Optional separator string for the namespace.
    */
   namespaceSeparator?: string;
+  /**
+   * When `true`, `set`, `delete` and `expireTag` reject with the underlying
+   * error (for example a non-200 response or a timeout) instead of logging it
+   * and resolving, so callers can tell that the operation failed. `get` is
+   * unaffected and still returns `null` on failure. Defaults to `false`.
+   */
+  throwOnError?: boolean;
 }

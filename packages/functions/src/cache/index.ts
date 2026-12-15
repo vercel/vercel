@@ -26,6 +26,9 @@ let buildCacheInstance: BuildCache | null = null;
  * a namespace is provided, the cache keys will be prefixed with the namespace followed by a separator (default is `$`). The
  * namespaceSeparator can also be customized using the `namespaceSeparator` option.
  *
+ * By default, failures of `set`, `delete` and `expireTag` are logged with `console.error` and the returned promise
+ * resolves. Pass `throwOnError: true` in the `cacheOptions` parameter to make them reject instead.
+ *
  * @param cacheOptions - Optional configuration for the cache.
  * @returns An instance of the Vercel Runtime Cache.
  * @throws {Error} If no cache is available in the context and `InMemoryCache` cannot be created.
@@ -39,6 +42,9 @@ export const getCache = (cacheOptions?: CacheOptions): RuntimeCache => {
       cache = getCacheImplementation(
         process.env.SUSPENSE_CACHE_DEBUG === 'true'
       );
+      if (cacheOptions?.throwOnError && cache instanceof BuildCache) {
+        cache = cache.withThrowOnError();
+      }
     }
     return cache;
   };
