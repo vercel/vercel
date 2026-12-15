@@ -16,6 +16,7 @@ on:
 
 jobs:
   publish:
+    if: github.repository == 'vercel/vercel'
     runs-on: ubuntu-latest
 
     environment:

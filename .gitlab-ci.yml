@@ -1,0 +1,71 @@
+
+stages:
+  - validate
+  - test
+  - build
+
+variables:
+  NODE_VERSION: "22"
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+  PNPM_STORE_DIR: "$CI_PROJECT_DIR/.pnpm-store"
+
+default:
+  image: node:22-bookworm
+  cache:
+    key:
+      files:
+        - pnpm-lock.yaml
+    paths:
+      - .pnpm-store/
+  before_script:
+    - corepack enable
+    - corepack prepare pnpm@10.29.3 --activate
+    - pnpm config set store-dir "$PNPM_STORE_DIR"
+    - pnpm install --frozen-lockfile
+
+lint:
+  stage: validate
+  script:
+    - mkdir -p .ci-logs
+    - pnpm lint 2>&1 | tee .ci-logs/lint.log
+    - pnpm format:check 2>&1 | tee .ci-logs/format.log
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - .ci-logs/
+
+test:
+  stage: test
+  script:
+    - mkdir -p .ci-logs
+    - pnpm test 2>&1 | tee .ci-logs/test.log
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - .ci-logs/
+
+type-check:
+  stage: test
+  script:
+    - mkdir -p .ci-logs
+    - pnpm type-check 2>&1 | tee .ci-logs/type-check.log
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - .ci-logs/
+
+build:
+  stage: build
+  script:
+    - mkdir -p .ci-logs
+    - pnpm build 2>&1 | tee .ci-logs/build.log
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - .ci-logs/
+      - "**/dist/"
+      - ".turbo/"

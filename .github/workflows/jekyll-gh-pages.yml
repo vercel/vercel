@@ -1,0 +1,14 @@
+# Disabled for this CLI monorepo fork.
+# This repository does not host a Jekyll site. Keep this workflow inert so a
+# push or manual dispatch cannot publish the repository contents to Pages.
+name: Disabled GitHub Pages deployment
+
+on:
+  workflow_dispatch:
+
+jobs:
+  disabled:
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "GitHub Pages deployment is intentionally disabled for this fork."
