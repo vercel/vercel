@@ -29,10 +29,11 @@ jobs:
           echo "prNumber=$PR_NUMBER" >> $GITHUB_OUTPUT
           echo "prTitle=$PR_TITLE" >> $GITHUB_OUTPUT
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: steps.pr-context.outputs.prTitle != 'Version Packages'
         with:
           ref: ${{ github.event.client_payload.git.sha }}
+          persist-credentials: false
 
       - name: Discover Python packages
         if: steps.pr-context.outputs.prTitle != 'Version Packages'
@@ -44,7 +45,7 @@ jobs:
 
       - name: Comment PR with CLI tarball instructions
         if: steps.pr-context.outputs.prTitle != 'Version Packages'
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         env:
           PYTHON_PACKAGES: ${{ steps.discoverPythonPackages.outputs.packages }}
         with:
