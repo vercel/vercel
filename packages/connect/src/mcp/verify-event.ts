@@ -1,4 +1,4 @@
-import { verifyVercelOidcToken } from '@vercel/oidc';
+import { verifyVercelOidcToken } from '@vercel/oidc-verify';
 import { readNonEmptyEnv } from '../internal/env.js';
 
 interface McpDeliveryEnvelope {

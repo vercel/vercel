@@ -19,14 +19,14 @@ for (const fixture of fs.readdirSync(fixturesPath)) {
     // this is currently failing due to the remix artifact being pruned
     continue;
   }
-  it(`should build ${fixture}`, async () => {
+  it.concurrent(`should build ${fixture}`, async () => {
     await expect(
       testDeployment(join(fixturesPath, fixture))
     ).resolves.toBeDefined();
   });
 }
 
-it(`should build react-router example`, async () => {
+it.concurrent(`should build react-router example`, async () => {
   const example = exampleAbsolute('react-router');
   await expect(testDeployment(example)).resolves.toBeDefined();
 });

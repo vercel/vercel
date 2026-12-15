@@ -1,5 +1,6 @@
 const { execFileSync } = require('child_process');
 const { readFileSync, writeFileSync } = require('fs');
+const { commitStagedChanges } = require('./github-signed-commit');
 
 function exec(cmd, args, opts) {
   // eslint-disable-next-line no-console
@@ -35,13 +36,16 @@ module.exports = async ({ github, context }) => {
     'utf-8'
   );
 
-  exec('git', ['config', '--global', 'user.email', 'infra+release@vercel.com']);
-  exec('git', ['config', '--global', 'user.name', 'vercel-cli-release-bot']);
-  exec('git', ['checkout', '-b', branch]);
   exec('pnpm', ['install', '--lockfile-only']);
   exec('git', ['add', '-A']);
-  exec('git', ['commit', '-m', branch]);
-  exec('git', ['push', 'origin', branch]);
+  // Commits through the GitHub API so that GitHub signs them, which the
+  // repository's rulesets require.
+  await commitStagedChanges({
+    github,
+    repo: context.repo,
+    branchName: branch,
+    message: branch,
+  });
 
   const { repo, owner } = context.repo;
 

@@ -15,6 +15,20 @@ describe('FunctionConfig', () => {
 
     expect(config.experimentalTriggers?.[0]?.type).toBe('schedule/v1beta');
   });
+
+  it('accepts stable triggers', () => {
+    const config: FunctionConfig = {
+      triggers: [{ type: 'queue/v2beta', topic: 'orders' }],
+    };
+
+    expect(config.triggers?.[0]?.type).toBe('queue/v2beta');
+  });
+
+  it('accepts the same trigger types under triggers and experimentalTriggers', () => {
+    expectTypeOf<FunctionConfig['triggers']>().toEqualTypeOf<
+      FunctionConfig['experimentalTriggers']
+    >();
+  });
 });
 
 describe('VercelConfig skipMiddlewareRequestBody', () => {
@@ -108,5 +122,33 @@ describe('VercelConfig schedules', () => {
     };
 
     expect([missingTarget, multipleTargets]).toHaveLength(2);
+  });
+});
+
+describe('service configuration types', () => {
+  it('types every service entry', () => {
+    type Entry<
+      Key extends
+        | 'experimentalServices'
+        | 'services'
+        | 'experimentalServicesV2'
+        | 'daemons',
+    > = NonNullable<VercelConfig[Key]>[string];
+
+    expectTypeOf<Entry<'experimentalServices'>>().not.toBeAny();
+    expectTypeOf<Entry<'services'>>().not.toBeAny();
+    expectTypeOf<Entry<'experimentalServicesV2'>>().not.toBeAny();
+    expectTypeOf<Entry<'daemons'>>().not.toBeAny();
+  });
+
+  it('rejects an experimentalServices entry with an unknown type', () => {
+    const config: VercelConfig = {
+      experimentalServices: {
+        // @ts-expect-error `type` must be one of the schema's service types
+        api: { type: 'not-a-service-type', entrypoint: 'api/index.ts' },
+      },
+    };
+
+    expect(config.experimentalServices).toBeDefined();
   });
 });

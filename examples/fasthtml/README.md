@@ -28,10 +28,17 @@ When you make changes to your project, the server will automatically reload.
 
 ## Deploying to Vercel
 
-Deploy your project to Vercel with the following command:
+On macOS or Linux (x64 or arm64), install the standalone [Vercel CLI](https://vercel.com/docs/cli#installing-vercel-cli) with Bash, curl, and tar.
 
 ```bash
-npm install -g vercel
+curl -fsSL https://vercel.com/setup.sh | bash
+```
+
+On Windows, use `npm i -g vercel@latest` with Node.js 22 or later instead.
+
+Open a new terminal and deploy your project to production.
+
+```bash
 vercel --prod
 ```
 

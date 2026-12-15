@@ -1,5 +1,8 @@
 import type { Span } from '@vercel/build-utils';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { extract as extractTar } from 'tar';
 import { formatVcrAuthError } from '../oidc';
 import { resolvePushedImageDigest } from '../registry';
 import {
@@ -10,6 +13,7 @@ import {
   hasCommand,
   info,
   isBuildContainer,
+  lstatIfPresent,
   readString,
   run,
   type RunResult,
@@ -19,11 +23,13 @@ import {
 } from '../util';
 import { selectStorageDriver } from '../storage-driver';
 import type {
-  BuildPushParams,
+  BuildParams,
   ContainerEngine,
+  PublishImageParams,
+  PushImageParams,
   RegistryCredentials,
 } from './types';
-import { TARGET_PLATFORM, buildArgFlags } from './types';
+import { TARGET_PLATFORM, buildArgFlags, buildTargetFlags } from './types';
 
 /** Run `docker` with the given args, logging the exact invocation for debugging. */
 function runDocker(
@@ -36,12 +42,59 @@ function runDocker(
   return run('docker', args, opts);
 }
 
+async function getDockerDaemonVersion(): Promise<string> {
+  const { stdout } = await run(
+    'docker',
+    ['version', '--format', '{{.Server.Version}}'],
+    { quiet: true }
+  );
+  return stdout.trim();
+}
+
 async function isDockerDaemonReachable(): Promise<boolean> {
   try {
-    await run('docker', ['version', '--format', '{{.Server.Version}}'], {
-      quiet: true,
-    });
+    await getDockerDaemonVersion();
     return true;
+  } catch {
+    return false;
+  }
+}
+
+// Docker 25.0.0 can save layers out of order (moby/moby#47150).
+const MIN_LAYOUT_EXPORT_VERSION = [25, 0, 1];
+// `docker image inspect --platform` requires Docker CLI and Engine 28.1.0+
+// (API 1.49; docker/cli#5934, moby/moby#49586).
+const MIN_INSPECT_PLATFORM_VERSION = [28, 1, 0];
+
+/** The `major.minor.patch` that a Docker version starts with, if it has one. */
+function parseVersion(version: string): number[] | undefined {
+  return /^(\d+)\.(\d+)\.(\d+)/.exec(version)?.slice(1).map(Number);
+}
+
+function isOlderThan(version: number[], minimum: number[]): boolean {
+  const differs = version.findIndex((part, index) => part !== minimum[index]);
+  return differs !== -1 && version[differs] < minimum[differs];
+}
+
+async function supportsInspectPlatform(): Promise<boolean> {
+  try {
+    const { stdout } = await run(
+      'docker',
+      ['version', '--format', '{{.Client.Version}} {{.Server.Version}}'],
+      { quiet: true }
+    );
+    const parts = stdout.trim().split(/\s+/);
+    if (parts.length !== 2) {
+      return false;
+    }
+    const client = parseVersion(parts[0]);
+    const server = parseVersion(parts[1]);
+    return (
+      client !== undefined &&
+      server !== undefined &&
+      !isOlderThan(client, MIN_INSPECT_PLATFORM_VERSION) &&
+      !isOlderThan(server, MIN_INSPECT_PLATFORM_VERSION)
+    );
   } catch {
     return false;
   }
@@ -199,17 +252,23 @@ async function withManagedDaemon<T>(
   }
 }
 
+function pinImageDigest(imageRef: string, digest: string): string {
+  if (imageRef.includes('@')) {
+    return imageRef;
+  }
+  const slash = imageRef.lastIndexOf('/');
+  const colon = imageRef.indexOf(':', slash + 1);
+  const repository = colon === -1 ? imageRef : imageRef.slice(0, colon);
+  return `${repository}@${digest}`;
+}
+
 export const dockerEngine: ContainerEngine = {
   name: 'docker',
 
   async ensureReady(span?: Span): Promise<void> {
     try {
-      const { stdout } = await run(
-        'docker',
-        ['version', '--format', '{{.Server.Version}}'],
-        { quiet: true }
-      );
-      span?.setAttributes({ 'docker.server_version': stdout.trim() });
+      const serverVersion = await getDockerDaemonVersion();
+      span?.setAttributes({ 'docker.server_version': serverVersion });
     } catch (err) {
       const message = (err as Error).message;
       const onVercel = isBuildContainer();
@@ -285,12 +344,28 @@ export const dockerEngine: ContainerEngine = {
 
   withRuntime: withManagedDaemon,
 
-  async build(params: BuildPushParams): Promise<string> {
+  async pull(imageRef: string): Promise<string> {
+    const output = await runDocker([
+      'pull',
+      '--platform',
+      TARGET_PLATFORM,
+      '--',
+      imageRef,
+    ]);
+    const digestPattern = /^Digest:\s*(sha256:[a-f0-9]{64})\s*$/m;
+    const digest =
+      digestPattern.exec(output.stdout)?.[1] ??
+      digestPattern.exec(output.stderr)?.[1];
+    return digest ? pinImageDigest(imageRef, digest) : imageRef;
+  },
+
+  async build(params: BuildParams): Promise<string> {
     await runDocker([
       'build',
       '--platform',
       TARGET_PLATFORM,
       ...buildArgFlags(params),
+      ...buildTargetFlags(params),
       '-t',
       params.imageRef,
       '-f',
@@ -300,14 +375,63 @@ export const dockerEngine: ContainerEngine = {
     return params.imageRef;
   },
 
+  async verifyLayoutExport(): Promise<void> {
+    // The daemon's text is shown only once it is parsed. A version that
+    // can't be parsed is not known to be new enough.
+    const version = parseVersion(await getDockerDaemonVersion());
+    if (!version || isOlderThan(version, MIN_LAYOUT_EXPORT_VERSION)) {
+      throw new Error(
+        `Docker Engine ${MIN_LAYOUT_EXPORT_VERSION.join('.')} or later is required, but the Docker daemon reports ${version ? version.join('.') : 'an unrecognized version'}. Use a supported version, then re-run the build.`
+      );
+    }
+  },
+
+  async exportLayout(
+    params: PublishImageParams,
+    directory: string
+  ): Promise<void> {
+    const archive = join(directory, 'docker-image.tar');
+    try {
+      await runDocker(['image', 'save', '--output', archive, params.imageRef]);
+      // Skip the legacy Docker metadata saved alongside the OCI layout.
+      await extractTar({
+        file: archive,
+        cwd: directory,
+        strict: true,
+        filter: (path, entry) => {
+          if (!('type' in entry) || entry.type !== 'File') return false;
+          const name = path.replace(/^\.\//, '');
+          return (
+            name === 'oci-layout' ||
+            name === 'index.json' ||
+            /^blobs\/sha256\/[a-f0-9]{64}$/.test(name)
+          );
+        },
+      });
+      if (!(await lstatIfPresent(join(directory, 'oci-layout')))) {
+        throw new Error("Docker didn't save the image as an OCI image layout.");
+      }
+    } finally {
+      await rm(archive, { force: true });
+    }
+  },
+
   async onBuildTriggers(imageRef: string): Promise<string[]> {
-    const { stdout } = await runDocker([
-      'image',
-      'inspect',
-      '--format',
-      '{{json .Config.OnBuild}}',
-      imageRef,
-    ]);
+    const platformArgs = (await supportsInspectPlatform())
+      ? ['--platform', TARGET_PLATFORM]
+      : [];
+    const { stdout } = await runDocker(
+      [
+        'image',
+        'inspect',
+        ...platformArgs,
+        '--format',
+        '{{json .Config.OnBuild}}',
+        '--',
+        imageRef,
+      ],
+      { quiet: true }
+    );
     return JSON.parse(stdout) ?? [];
   },
 
@@ -338,7 +462,7 @@ export const dockerEngine: ContainerEngine = {
     }
   },
 
-  async push(params: BuildPushParams): Promise<string> {
+  async push(params: PushImageParams): Promise<string> {
     let output: RunResult;
     try {
       info(`pushing ${params.imageRef}`);

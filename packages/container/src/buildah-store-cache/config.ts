@@ -3,7 +3,9 @@ import { isBuildContainer, readString } from '../util';
 export const BUILDAH_STORE_CACHE_FLAG = 'VERCEL_BUILDAH_STORE_CACHE';
 
 export function buildahStoreCacheRequested(): boolean {
-  return isBuildContainer() && process.env[BUILDAH_STORE_CACHE_FLAG] === '1';
+  return (
+    isBuildContainer() && (process.env[BUILDAH_STORE_CACHE_FLAG] ?? '1') === '1'
+  );
 }
 
 /** Services coordinate through per-deployment state, which needs the deployment ID. */

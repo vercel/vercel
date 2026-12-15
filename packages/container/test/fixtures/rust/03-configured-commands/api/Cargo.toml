@@ -1,0 +1,19 @@
+[package]
+name = "configured-commands"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+server = []
+
+# Only a build that enables the server feature builds the binary, and only the
+# configured build command does.
+[[bin]]
+name = "server"
+path = "src/main.rs"
+required-features = ["server"]
+
+# The install command generates this crate.
+[dependencies]
+installed = { path = "installed" }

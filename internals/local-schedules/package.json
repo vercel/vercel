@@ -1,7 +1,7 @@
 {
   "name": "@vercel-internals/local-schedules",
   "private": true,
-  "version": "0.0.4",
+  "version": "0.1.2",
   "description": "Project-scoped in-memory Schedules engine for local development",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@types/luxon": "3.6.2",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "typescript": "5.9.3",
     "vite": "6.4.3",
     "vitest": "4.1.10"

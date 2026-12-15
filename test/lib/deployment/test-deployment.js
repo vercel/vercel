@@ -3,15 +3,12 @@ const bufferReplace = require('buffer-replace');
 const fs = require('fs');
 const json5 = require('json5');
 const { glob } = require('glob');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const fetch = require('./fetch-retry.js');
 const { nowDeploy, fileModeSymbol, fetchWithAuth } = require('./now-deploy.js');
 const { handleTransientError } = require('./transient-error.js');
-const {
-  scanParentDirs,
-  getSupportedNodeVersion,
-} = require('@vercel/build-utils');
 
 async function packAndDeploy(builderPath, shouldUnlink = true) {
   await spawnAsync('npm', ['--loglevel', 'warn', 'pack'], {
@@ -31,6 +28,35 @@ async function packAndDeploy(builderPath, shouldUnlink = true) {
     console.log('leaving tgz in place');
   }
   return url;
+}
+
+/**
+ * Derive the Vercel project name for a fixture from its directory basename.
+ *
+ * These names must stay stable: the e2e team already owns projects with these
+ * names, and some fixtures depend on what those projects allow. For example,
+ * new projects reject `experimentalServices`, so renaming a project breaks
+ * the fixtures that deploy to it.
+ *
+ * @param {string} fixturePath
+ * @returns {string}
+ */
+function getProjectName(fixturePath) {
+  return path
+    .basename(fixturePath)
+    .toLowerCase()
+    .replace(/(_|\.)/g, '-');
+}
+
+function writeFailedPageDump(text) {
+  const filePath = path.join(
+    os.tmpdir(),
+    `vercel-failed-page-${process.pid}-${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}.txt`
+  );
+  fs.writeFileSync(filePath, text);
+  return filePath;
 }
 
 const RANDOMNESS_PLACEHOLDER_STRING = 'RANDOMNESS_PLACEHOLDER';
@@ -396,7 +422,7 @@ async function runProbe(probe, deploymentId, origin, ctx) {
   if (probe.mustContain) {
     const containsIt = text.includes(probe.mustContain);
     if (!containsIt) {
-      fs.writeFileSync(path.join(__dirname, 'failed-page.txt'), text);
+      writeFailedPageDump(text);
       const headers = Array.from(resp.headers.entries())
         .map(([k, v]) => `  ${k}=${v}`)
         .join('\n');
@@ -412,7 +438,7 @@ async function runProbe(probe, deploymentId, origin, ctx) {
   if (probe.mustNotContain) {
     const containsIt = text.includes(probe.mustNotContain);
     if (containsIt) {
-      fs.writeFileSync(path.join(__dirname, 'failed-page.txt'), text);
+      writeFailedPageDump(text);
       const headers = Array.from(resp.headers.entries())
         .map(([k, v]) => `  ${k}=${v}`)
         .join('\n');
@@ -510,10 +536,7 @@ async function runProbe(probe, deploymentId, origin, ctx) {
 }
 
 async function testDeployment(fixturePath, opts = {}) {
-  const projectName = path
-    .basename(fixturePath)
-    .toLowerCase()
-    .replace(/(_|\.)/g, '-');
+  const projectName = getProjectName(fixturePath);
   console.log(`testDeployment "${projectName}"`);
   const globResult = await glob(`${fixturePath}/**`, {
     nodir: true,
@@ -555,6 +578,12 @@ async function testDeployment(fixturePath, opts = {}) {
 
   // Set `projectSettings.nodeVersion` based on the "engines.node" field of
   // the `package.json`. This ensures the correct build-container version is used.
+  // Lazily require so root unit tests can import helpers like `getProjectName`
+  // on a clean checkout before `@vercel/build-utils` has been built.
+  const {
+    scanParentDirs,
+    getSupportedNodeVersion,
+  } = require('@vercel/build-utils');
   let rootDirectory = path.join(
     fixturePath,
     nowJson.builds?.length
@@ -602,6 +631,17 @@ async function testDeployment(fixturePath, opts = {}) {
   delete bodies['probes.json'];
   // marks fixtures not expected to work under `vc dev`; not part of the app
   delete bodies['VC_DEV_XFAIL'];
+
+  // Upload only `opts.files`, such as the files `vercel deploy` would upload,
+  // instead of every file in the fixture.
+  if (opts.files) {
+    const files = new Set(opts.files);
+    for (const file of Object.keys(bodies)) {
+      if (file !== configName && !files.has(file)) {
+        delete bodies[file];
+      }
+    }
+  }
 
   const { deploymentId, deploymentUrl } = await nowDeploy(
     projectName,
@@ -799,6 +839,7 @@ function formatHeaders(headers) {
 }
 
 module.exports = {
+  getProjectName,
   packAndDeploy,
   testDeployment,
   runProbes,

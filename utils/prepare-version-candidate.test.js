@@ -159,11 +159,11 @@ test('writes generated changelog body and exact committed receipt, with no self-
     assert.equal(TITLE, 'Version Packages');
     assert.ok(body.includes(TITLE));
     assert.doesNotMatch(body, /experiment|DO NOT MERGE|Update branch/i);
-    assert.match(body, /Keep this PR in draft until/);
     assert.match(body, /stays frozen unless a maintainer explicitly reruns/);
-    assert.match(body, /\*\*Manual Version Packages\*\* on main/);
-    assert.match(body, /\*\*Close and reopen this draft\*\*/);
-    assert.match(body, /approve the CI run if GitHub requests approval/);
+    assert.match(body, /\*\*Prepare Release\*\* on main/);
+    assert.match(body, /\*\*Approve the pending workflow runs\*\*/);
+    assert.match(body, /\*\*mark this draft ready for review\*\*/);
+    assert.doesNotMatch(body, /Keep this PR in draft until/);
     assert.match(body, /obtain fresh review approval/);
     assert.match(body, /Do not push, merge main, or rebase this branch/);
     assert.ok(body.includes(sourceSha));

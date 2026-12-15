@@ -68,6 +68,8 @@ export type PathTransform = {
   op: 'set';
   args: string;
   env?: string[];
+  /** Keep an earlier request.path value. Builders use this for fallback routes. */
+  fallback?: boolean;
 };
 
 export type Transform = HeaderQueryTransform | PathTransform;

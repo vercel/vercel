@@ -4,7 +4,7 @@ import { BunVersion, NodeVersion, Version } from '../types';
 import { NowBuildError } from '../errors';
 import debug from '../debug';
 
-export type NodeVersionMajor = ReturnType<typeof getOptions>[number]['major'];
+export type NodeVersionMajor = (typeof NODE_VERSIONS)[number]['major'];
 
 // `NODE_VERSIONS` is assumed to be sorted by version number
 // with the newest supported version first
@@ -83,25 +83,7 @@ export const BUN_VERSIONS: BunVersion[] = [
 ];
 
 export function getNodeVersionByMajor(major: number): NodeVersion | undefined {
-  return getOptions().find(v => v.major === major);
-}
-
-function getOptions(): NodeVersion[] {
-  let versions = NODE_VERSIONS;
-
-  if (process.env.VERCEL_ALLOW_DISCONTINUED_NODEJS20 === '1') {
-    // Temporary customer escape hatch; remove after the hard end date on 2026-11-01.
-    versions = versions.map(version =>
-      version.major === 20
-        ? new NodeVersion({
-            ...version,
-            discontinueDate: new Date('2026-11-01'),
-          })
-        : version
-    );
-  }
-
-  return versions;
+  return NODE_VERSIONS.find(v => v.major === major);
 }
 
 function isNodeVersionAvailable(version: NodeVersion): boolean {
@@ -111,7 +93,7 @@ function isNodeVersionAvailable(version: NodeVersion): boolean {
 
 export function getAvailableNodeVersions(): NodeVersionMajor[] {
   return (
-    getOptions()
+    NODE_VERSIONS
       // Only check versions >= 18, as older versions don't have directories in the build container
       .filter(v => v.major >= 18)
       .filter(isNodeVersionAvailable)
@@ -127,10 +109,7 @@ function getHint(isAuto = false, availableVersions?: NodeVersionMajor[]) {
 }
 
 export function getLatestNodeVersion(availableVersions?: NodeVersionMajor[]) {
-  const all = getOptions().filter(
-    version =>
-      version.major !== 26 || process.env.VERCEL_DEFAULT_NODE_26 === '1'
-  );
+  const all = NODE_VERSIONS;
   if (availableVersions) {
     // Return the first node version that is definitely
     // available in the build-container.
@@ -148,7 +127,7 @@ export function getLatestNodeVersion(availableVersions?: NodeVersionMajor[]) {
 }
 
 export function getDiscontinuedNodeVersions(): NodeVersion[] {
-  return getOptions().filter(version => {
+  return NODE_VERSIONS.filter(version => {
     return version.state === 'discontinued';
   });
 }
@@ -156,25 +135,18 @@ export function getDiscontinuedNodeVersions(): NodeVersion[] {
 export async function getSupportedNodeVersion(
   engineRange: string | undefined,
   isAuto = false,
-  availableVersions?: NodeVersionMajor[],
-  configuredNodeVersion?: string
+  availableVersions?: NodeVersionMajor[]
 ): Promise<NodeVersion> {
   let selection: NodeVersion | undefined;
 
   if (engineRange) {
     const found =
       validRange(engineRange) &&
-      getOptions().some(o => {
+      NODE_VERSIONS.some(o => {
         // the array is already in order so return the first
         // match which will be the newest version of node
         selection = o;
-        const canSelectNode26 =
-          o.major !== 26 ||
-          process.env.VERCEL_DEFAULT_NODE_26 === '1' ||
-          configuredNodeVersion === '26.x' ||
-          !intersects(engineRange, '<26.0.0');
         return (
-          canSelectNode26 &&
           intersects(o.range, engineRange) &&
           (availableVersions?.length
             ? availableVersions.includes(o.major)

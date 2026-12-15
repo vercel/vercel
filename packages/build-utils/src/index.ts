@@ -47,6 +47,9 @@ import {
   getNodeBinPath,
   getNodeBinPaths,
   scanParentDirs,
+  isInstallCompletedForDir,
+  isTurboSetupActive,
+  VERCEL_TURBO_SETUP_ACTIVE_ENV,
   type PipInstallResult,
   type NpmInstallOutput,
   type CliType,
@@ -80,8 +83,10 @@ import { getNodeExecPath } from './get-node-exec-path';
 import { validateNpmrc } from './validate-npmrc';
 
 export type { NodejsLambdaOptions, PrerenderInitialMetadata, PrerenderOnMiss };
-export { createDaemonStaticFileFilter } from './daemon-static-publishing';
+export { createStaticPublishFilter } from './static-publish-filter';
+export type { StaticPublishFilter } from './static-publish-filter';
 export type { LambdaAffinity } from './lambda';
+export type { PrerenderExperimentalBypassFor } from './prerender';
 
 export {
   FileBlob,
@@ -128,6 +133,9 @@ export {
   getLatestNodeVersion,
   getDiscontinuedNodeVersions,
   getSpawnOptions,
+  isInstallCompletedForDir,
+  isTurboSetupActive,
+  VERCEL_TURBO_SETUP_ACTIVE_ENV,
   getPlatformEnv,
   getPrefixedEnvVars,
   getServiceUrlEnvVars,
@@ -155,7 +163,11 @@ export {
 
 export { EdgeFunction } from './edge-function';
 export { ContainerImage } from './container-image';
-export type { ContainerImageConfig } from './container-image';
+export type {
+  ContainerImageConfig,
+  ContainerImageOciLayout,
+  ContainerImageSource,
+} from './container-image';
 export { readConfigFile, getPackageJson } from './fs/read-config-file';
 export { normalizePath } from './fs/normalize-path';
 export { getProvidedRuntime } from './provided-runtime';
@@ -166,6 +178,7 @@ export {
   functionsSchema,
   buildsSchema,
   packageManifestSchema,
+  PERIMETER_ID_PATTERN,
 } from './schemas';
 export {
   DEFAULT_MAX_DURATION_LIMIT,
@@ -184,6 +197,7 @@ export * from './types';
 export * from './errors';
 
 export * from './trace';
+export { markBuildStep, type BuildStep } from './build-step';
 
 export { NODE_VERSIONS } from './fs/node-version';
 
@@ -219,10 +233,32 @@ export {
 
 export { isNodeEntrypoint } from './node-entrypoint';
 export * from './service-path-utils';
-export * from './schedule-path-utils';
 export * from './schedules';
 export {
+  normalizeFunctionTriggers,
+  queueTopicsOverlap,
+} from './function-triggers';
+export {
+  SUBSCRIBER_CONSUMER_NAME_PATTERN,
+  SUBSCRIBER_TOPIC_PATTERN,
+  getNamedSubscribers,
+  isServiceSubscriber,
+  normalizeSubscriberTopics,
+  toQueueTriggers,
+  type FunctionTriggerMarker,
+  type NormalizedSubscriberTopic,
+  type SubscriberTopicConfig,
+  type VercelJsonSubscriber,
+  type VercelJsonSubscriberDefinition,
+  type VercelJsonSubscribers,
+} from './subscribers';
+export * from './dockerfile-entrypoint';
+export {
   DAEMON_NAME_PATTERN,
+  VCR_IMAGE_PATTERN,
+  getVcrImageProblem,
+  normalizeVcrImageRef,
+  SERVICE_IMAGE_BUILD_SETTINGS,
   getDaemonImageRepository,
   getDaemonNames,
   type DaemonConfig,

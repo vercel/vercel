@@ -30,7 +30,7 @@
       "require": "./middleware.js"
     }
   },
-  "version": "3.10.4",
+  "version": "4.0.1",
   "repository": {
     "directory": "packages/functions",
     "type": "git",
@@ -43,9 +43,12 @@
     "@aws-sdk/client-s3": "3.609.0",
     "@aws-sdk/credential-provider-web-identity": "3.609.0",
     "@smithy/types": "3.3.0",
+    "@types/node": "22.19.19",
     "@types/pg": "8.15.5",
     "@types/ws": "8.18.1",
     "cassandra-driver": "4.8.0",
+    "edge-runtime": "2.5.9",
+    "esbuild": "0.27.7",
     "ioredis": "5.6.1",
     "mariadb": "3.4.5",
     "mongodb": "6.18.0",
@@ -70,7 +73,7 @@
     }
   },
   "engines": {
-    "node": ">= 20"
+    "node": ">= 22"
   },
   "scripts": {
     "pretest": "pnpm run build:code",

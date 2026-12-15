@@ -15,6 +15,7 @@ import type {
   Config,
   BuilderFunctions,
   ProjectSettings,
+  ProxyConfig,
 } from '@vercel/build-utils';
 import { isOfficialRuntime } from './is-official-runtime';
 import {
@@ -39,7 +40,7 @@ export const REGEX_MIDDLEWARE_FILES = 'middleware.[jt]s';
  * Pattern for files that the Vercel platform cares about separately from frameworks.
  * These files are excluded from static file serving.
  */
-const VERCEL_PLATFORM_FILES = [
+export const VERCEL_PLATFORM_FILES = [
   'api/**',
   'node_modules/**',
   REGEX_MIDDLEWARE_FILES,
@@ -55,7 +56,7 @@ const VERCEL_PLATFORM_FILES = [
 
 export const REGEX_VERCEL_PLATFORM_FILES = VERCEL_PLATFORM_FILES.join(',');
 
-function escapeMinimatchPath(path: string): string {
+export function escapeMinimatchPath(path: string): string {
   return path.replace(/([\\,*?[\]{}()!+@])/g, '\\$1');
 }
 
@@ -97,10 +98,7 @@ export interface ErrorResponse {
   link?: string;
 }
 
-export interface ProxyConfig {
-  entrypoint: string;
-  matcher?: string | string[];
-}
+export type { ProxyConfig };
 
 export interface Options {
   tag?: string;
@@ -112,6 +110,13 @@ export interface Options {
    * patterns that match them count as used.
    */
   reservedFunctionFiles?: string[];
+  /**
+   * Files built by services the CLI creates (e.g. command schedule
+   * Dockerfiles). Detection treats them like `reservedFunctionFiles`, except
+   * that services take no top-level `functions`, so a pattern that matches
+   * only these files is unused.
+   */
+  reservedServiceFiles?: string[];
   ignoreBuildScript?: boolean;
   projectSettings?: ProjectSettings;
   cleanUrls?: boolean;
@@ -187,7 +192,22 @@ export async function detectBuilders(
 }> {
   const { projectSettings = {} } = options;
   const { framework } = projectSettings;
-  const proxyError = validateProxy(options, files, framework);
+
+  // The proxy: the `proxy` entrypoint or a root-level `middleware.[jt]s` file.
+  const proxyValidationOptions: ProxyValidationOptions = {
+    field: 'proxy',
+    level: 'project',
+  };
+  const proxyConfigError = validateProxy(
+    options,
+    files,
+    framework,
+    proxyValidationOptions
+  );
+  const proxy = proxyConfigError ? null : resolveProxy(files, options);
+  const proxyError =
+    proxyConfigError ??
+    (proxy && validateResolvedProxy(proxy, framework, proxyValidationOptions));
   if (proxyError) {
     return {
       builders: null,
@@ -233,18 +253,15 @@ export async function detectBuilders(
 
   const absolutePathCache = new Map<string, string>();
 
-  // The proxy: the `proxy` entrypoint or a root-level `middleware.[jt]s` file.
-  const proxy = resolveProxy(files, options);
-
   // Files owned by a builder that this function does not derive from file
-  // conventions: the `proxy` builder and reserved function files.
-  const reservedFunctionFiles = options.reservedFunctionFiles ?? [];
+  // conventions: the `proxy` builder and reserved function and service files.
+  const reservedFiles = getReservedFiles(options);
   const claimedFiles = new Set<string>([
     ...(proxy?.source === 'vercel-config' ? [proxy.file] : []),
-    ...reservedFunctionFiles,
+    ...reservedFiles,
   ]);
   // The deployment has functions even when none live under `api/`.
-  const hasReservedFunctions = reservedFunctionFiles.length > 0;
+  const hasReservedFunctions = reservedFiles.length > 0;
 
   const { buildCommand, outputDirectory } = projectSettings;
   const frameworkConfig = slugToFramework.get(framework || '');
@@ -681,12 +698,14 @@ function getFunction(fileName: string, { functions = {} }: Options) {
     : { fnPattern: null, func: null };
 }
 
-interface ParsedProxyEntrypoint {
+export interface ParsedProxyEntrypoint {
   file: string;
   variable?: string;
 }
 
-function parseProxyEntrypoint(entrypoint: string): ParsedProxyEntrypoint {
+export function parseProxyEntrypoint(
+  entrypoint: string
+): ParsedProxyEntrypoint {
   if (process.env.VERCEL_PYTHON_PROXY) {
     const parsed = parsePyModuleAttrEntrypoint(entrypoint);
     if (parsed) return { file: parsed.filePath, variable: parsed.attrName };
@@ -694,7 +713,7 @@ function parseProxyEntrypoint(entrypoint: string): ParsedProxyEntrypoint {
   return { file: entrypoint };
 }
 
-interface ResolvedProxy {
+export interface ResolvedProxy {
   /**
    * `vercel-config`: the `proxy` property in the Vercel config (`vercel.json`, etc.).
    * `file-convention`: a root-level `middleware.js` / `middleware.ts`.
@@ -711,7 +730,10 @@ const ROOT_PROXY_FILES = ['middleware.js', 'middleware.ts'];
  * Resolves the project's proxy: the `proxy` entrypoint if configured,
  * otherwise a root-level `middleware.js` / `middleware.ts`.
  */
-function resolveProxy(files: string[], options: Options): ResolvedProxy | null {
+export function resolveProxy(
+  files: string[],
+  options: Options
+): ResolvedProxy | null {
   const { proxy } = options;
   if (proxy) {
     return {
@@ -732,7 +754,7 @@ function resolveProxy(files: string[], options: Options): ResolvedProxy | null {
     return null;
   }
 
-  const reserved = new Set(options.reservedFunctionFiles ?? []);
+  const reserved = new Set(getReservedFiles(options));
   const file = ROOT_PROXY_FILES.find(
     f => files.includes(f) && !reserved.has(f)
   );
@@ -812,12 +834,22 @@ function getApiMatches(): Builder[] {
   ];
 }
 
+export interface ProxyValidationOptions {
+  /** Config path named in error messages, eg. `proxy` or `services.api.proxy`. */
+  field: string;
+  /** Whether the proxy is project level or service level. */
+  level: 'project' | 'service';
+}
+
 /**
  * Validates a `proxy` config value in isolation, without knowledge of the
  * project's files or framework. Also used by the CLI to validate
  * `vercel.json` before builders are detected.
  */
-export function validateProxyConfig(proxy: ProxyConfig): ErrorResponse | null {
+export function validateProxyConfig(
+  proxy: ProxyConfig,
+  { field, level }: ProxyValidationOptions
+): ErrorResponse | null {
   if (
     typeof proxy !== 'object' ||
     typeof proxy.entrypoint !== 'string' ||
@@ -825,7 +857,7 @@ export function validateProxyConfig(proxy: ProxyConfig): ErrorResponse | null {
   ) {
     return {
       code: 'invalid_proxy',
-      message: 'The `proxy` property must contain an `entrypoint` string.',
+      message: `The \`${field}\` property must contain an \`entrypoint\` string.`,
     };
   }
 
@@ -843,23 +875,20 @@ export function validateProxyConfig(proxy: ProxyConfig): ErrorResponse | null {
   ) {
     return {
       code: 'invalid_proxy_entrypoint',
-      message:
-        'The `proxy.entrypoint` path must be relative to the project root and cannot contain traversal, query, fragment, or control characters.',
+      message: `The \`${field}.entrypoint\` path must be relative to the ${level} root and cannot contain traversal, query, fragment, or control characters.`,
     };
   }
 
   if (!isPythonForm && !isJsForm) {
     return {
       code: 'invalid_proxy_entrypoint',
-      message:
-        'The `proxy.entrypoint` must be a `.js` or `.ts` file path, or a Python `module:attr`.',
+      message: `The \`${field}.entrypoint\` must be a \`.js\` or \`.ts\` file path, or a Python \`module:attr\`.`,
     };
   }
   if (isPythonForm && !variable) {
     return {
       code: 'invalid_proxy_entrypoint',
-      message:
-        'Python proxy entrypoints must use `module:attr` syntax, not a plain `.py` path.',
+      message: `The \`${field}.entrypoint\` must use Python \`module:attr\` syntax, not a plain \`.py\` path.`,
     };
   }
 
@@ -875,8 +904,7 @@ export function validateProxyConfig(proxy: ProxyConfig): ErrorResponse | null {
     ) {
       return {
         code: 'invalid_proxy_matcher',
-        message:
-          'The `proxy.matcher` value must be a path matcher starting with `/`, or an array of path matchers starting with `/`.',
+        message: `The \`${field}.matcher\` value must be a path matcher starting with \`/\`, or an array of path matchers starting with \`/\`.`,
       };
     }
   }
@@ -884,17 +912,22 @@ export function validateProxyConfig(proxy: ProxyConfig): ErrorResponse | null {
   return null;
 }
 
+/**
+ * Validates the `proxy` config on its own.
+ */
 export function validateProxy(
   options: Pick<Options, 'proxy'>,
   files: string[],
-  framework: string | null | undefined
+  _framework: string | null | undefined,
+  validationOptions: ProxyValidationOptions
 ): ErrorResponse | null {
   const { proxy } = options;
   if (!proxy) {
     return null;
   }
+  const { field } = validationOptions;
 
-  const configError = validateProxyConfig(proxy);
+  const configError = validateProxyConfig(proxy, validationOptions);
   if (configError) {
     return configError;
   }
@@ -903,12 +936,23 @@ export function validateProxy(
   if (!files.includes(file)) {
     return {
       code: 'proxy_entrypoint_not_found',
-      message: `The proxy entrypoint \`${proxy.entrypoint}\` does not exist.`,
+      message: `The \`${field}.entrypoint\` \`${proxy.entrypoint}\` does not exist.`,
     };
   }
 
+  return null;
+}
+
+/**
+ * Validates a resolved proxy against the rest of the project.
+ */
+export function validateResolvedProxy(
+  proxy: Pick<ResolvedProxy, 'source' | 'entrypoint' | 'file'>,
+  framework: string | null | undefined,
+  { field }: ProxyValidationOptions
+): ErrorResponse | null {
   const appRuntime = inferBuilderRuntimeFromFramework(framework);
-  const proxyRuntime = ENTRYPOINT_EXTENSIONS[extname(file)];
+  const proxyRuntime = ENTRYPOINT_EXTENSIONS[extname(proxy.file)];
 
   if (
     appRuntime !== undefined &&
@@ -918,16 +962,23 @@ export function validateProxy(
     return {
       code: 'proxy_runtime_mismatch',
       message:
-        `The proxy entrypoint \`${proxy.entrypoint}\` uses the ${proxyRuntime} runtime, ` +
-        `but the app uses the ${appRuntime} runtime. ` +
-        `The proxy and app must use the same runtime.`,
+        proxy.source === 'vercel-config'
+          ? `The \`${field}.entrypoint\` \`${proxy.entrypoint}\` uses the ${proxyRuntime} runtime, ` +
+            `but the app uses the ${appRuntime} runtime. ` +
+            `The proxy and app must use the same runtime.`
+          : `The middleware \`${proxy.file}\` uses the ${proxyRuntime} runtime, ` +
+            `but the app uses the ${appRuntime} runtime. ` +
+            `The middleware and app must use the same runtime.`,
     };
   }
 
-  if (framework === 'nextjs' || framework === 'astro') {
+  if (
+    proxy.source === 'vercel-config' &&
+    (framework === 'nextjs' || framework === 'astro')
+  ) {
     return {
       code: 'proxy_framework_conflict',
-      message: `The \`proxy\` property cannot be used with ${framework === 'nextjs' ? 'Next.js' : 'Astro'} because the framework builds its own routing middleware.`,
+      message: `The \`${field}\` property cannot be used with ${framework === 'nextjs' ? 'Next.js' : 'Astro'} because the framework builds its own routing middleware.`,
     };
   }
 
@@ -1192,6 +1243,13 @@ function validateFunctions({ functions = {} }: Options) {
   return null;
 }
 
+function getReservedFiles(options: Options): string[] {
+  return [
+    ...(options.reservedFunctionFiles ?? []),
+    ...(options.reservedServiceFiles ?? []),
+  ];
+}
+
 function checkUnusedFunctions(
   frontendBuilder: Builder | null,
   usedFunctions: Set<string>,
@@ -1204,9 +1262,12 @@ function checkUnusedFunctions(
 
   // A `functions` key that matches a claimed file is in use; its builder is
   // just not created here. Keys match source paths with their extension, the
-  // same way `getLambdaOptionsFromFunction` applies them.
+  // same way `getLambdaOptionsFromFunction` applies them. Service files don't
+  // count: services don't read top-level `functions`.
+  const serviceFiles = new Set(options.reservedServiceFiles);
   for (const fnKey of unusedFunctions) {
     for (const filePath of claimedFiles) {
+      if (serviceFiles.has(filePath)) continue;
       if (filePath === fnKey || minimatch(filePath, fnKey)) {
         unusedFunctions.delete(fnKey);
         break;
@@ -1480,7 +1541,7 @@ function createRouteFromPath(
       // We can't use `URLSearchParams` because `$` would get escaped
       query.push(`${name}=$${counter++}`);
       isDynamic = true;
-      return `([^/]+)`;
+      return isLast ? `([^/]+)/?` : `([^/]+)`;
     } else if (isLast) {
       const { name: fileName, ext } = parsePath(segment);
       const isIndex = fileName === 'index';

@@ -4,9 +4,10 @@
     "declaration": true,
     "allowJs": true,
     "moduleResolution": "node",
-    "target": "ES2021",
+    "target": "ES2022",
     "module": "commonjs",
-    "lib": ["ES2021"],
+    "lib": ["ES2023"],
+    "useDefineForClassFields": false,
     "resolveJsonModule": true,
     "sourceMap": true
   }

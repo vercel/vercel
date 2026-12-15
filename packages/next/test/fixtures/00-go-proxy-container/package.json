@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "scripts": {
+    "build": "next build"
+  },
+  "dependencies": {
+    "next": "https://vercel-packages.vercel.app/next/commits/bc7af3cf63d0358061ce18d55db53a38d9c7c962/next",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  }
+}

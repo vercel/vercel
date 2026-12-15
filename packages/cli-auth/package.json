@@ -1,7 +1,7 @@
 {
   "name": "@vercel/cli-auth",
   "description": "Used by Vercel's CLIs to handle authentication",
-  "version": "0.3.13",
+  "version": "0.4.5",
   "publishConfig": {
     "access": "public"
   },
@@ -16,12 +16,14 @@
     "*.js.map",
     "*.ts",
     "!vitest.config.mts",
-    "!**/*.test.ts"
+    "!**/*.test.ts",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "build": "pnpm clear && tsc -b",
     "clear": "rm -rf *.js *.d.ts *.js.map tsconfig.tsbuildinfo",
     "test": "vitest",
+    "test-unit": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -29,13 +31,22 @@
     "@vercel/cli-config": "workspace:*",
     "async-listen": "3.0.0",
     "open": "8.4.0",
-    "zod": "4.1.11"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
+    "koffi": "3.3.3",
     "memfs": "4.14.0",
     "vite": "6.4.3",
     "vitest": "4.1.10"
+  },
+  "peerDependencies": {
+    "koffi": "3.3.3"
+  },
+  "peerDependenciesMeta": {
+    "koffi": {
+      "optional": true
+    }
   },
   "ci-cd": {
     "//": "https://www.notion.so/1d6e06b059c48017a7afe7e8698de336",

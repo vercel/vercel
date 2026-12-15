@@ -8,8 +8,8 @@ rust-version.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-ruff_python_ast = { git = "https://github.com/astral-sh/ruff", rev = "22f240dadf58837f9ac55e5f06d591449f620847" }
-ruff_python_parser = { git = "https://github.com/astral-sh/ruff", rev = "22f240dadf58837f9ac55e5f06d591449f620847" }
+ruff_python_ast = { git = "https://github.com/astral-sh/ruff", rev = "e4c7f357777a2fdd34dbe6a98b1b7d3e7488f675" }
+ruff_python_parser = { git = "https://github.com/astral-sh/ruff", rev = "e4c7f357777a2fdd34dbe6a98b1b7d3e7488f675" }
 wit-bindgen.workspace = true
 rustc-hash.workspace = true
 url.workspace = true

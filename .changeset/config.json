@@ -2,7 +2,13 @@
   "$schema": "https://unpkg.com/@changesets/config@2.3.0/schema.json",
   "changelog": "@changesets/cli/changelog",
   "commit": false,
-  "fixed": [],
+  "fixed": [
+    [
+      "vercel",
+      "@vercel/cli-support",
+      "@vercel-internals/cli-core"
+    ]
+  ],
   "linked": [],
   "access": "public",
   "baseBranch": "main",

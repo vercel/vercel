@@ -82,6 +82,16 @@ source: workspace
     );
   });
 
+  it('returns null without logging when a silent parse fails', async () => {
+    try {
+      await writeFile(invalid, 'borked');
+      expect(await readConfigFile(invalid, { silent: true })).toBeNull();
+    } finally {
+      await rm(invalid);
+    }
+    expect(logMessages).toEqual([]);
+  });
+
   it('should return parsed object when at least one file is valid', async () => {
     try {
       await writeFile(invalid, 'borked');

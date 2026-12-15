@@ -1,0 +1,1 @@
+.dockerignore excludes this file from the image.

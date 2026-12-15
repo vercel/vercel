@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { intoChunks } = require('../../../utils/chunk-tests');
+const { intoStripedChunks } = require('../../../utils/chunk-tests');
 
 const {
   testDeployment,
@@ -34,14 +34,6 @@ module.exports = function setupTests(groupIndex) {
       'Version 0.0.0 of Hugo does not exist. Please specify a different one.',
     ],
   ]);
-  let fixtures = fs.readdirSync(fixturesPath);
-
-  if (typeof groupIndex !== 'undefined') {
-    fixtures = intoChunks(1, 5, fixtures)[groupIndex - 1];
-
-    console.log('testing group', groupIndex, fixtures);
-  }
-
   const fixturesToSkip = [
     // not available on AL2023
     'zola-v0',
@@ -63,11 +55,18 @@ module.exports = function setupTests(groupIndex) {
     '22-docusaurus-2-build-fail',
   ];
 
-  for (const fixture of fixtures) {
-    if (fixturesToSkip.includes(fixture)) {
-      continue;
-    }
+  let fixtures = fs
+    .readdirSync(fixturesPath)
+    .filter(fixture => !fixturesToSkip.includes(fixture))
+    .sort();
 
+  if (typeof groupIndex !== 'undefined') {
+    fixtures = intoStripedChunks(7, fixtures)[groupIndex - 1];
+
+    console.log('testing group', groupIndex, fixtures);
+  }
+
+  for (const fixture of fixtures) {
     const errMsg = testsThatFailToBuild.get(fixture);
     if (errMsg) {
       it.concurrent(`should fail to build ${fixture}`, async () => {

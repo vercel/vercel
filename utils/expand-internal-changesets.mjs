@@ -2,7 +2,8 @@
  * Changesets will not version a public package that only has a `devDependency`
  * on a changed workspace package. Internals are bundled that way, so before
  * `changeset version` we add the public packages that bundle any released
- * `@vercel-internals/*` package (including via other internals).
+ * `@vercel-internals/*` package (including via other internals), and the
+ * public packages listed in `BUNDLED_PUBLIC_PACKAGES`.
  */
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -12,6 +13,17 @@ import { fileURLToPath } from 'node:url';
 const INTERNAL_PREFIX = '@vercel-internals/';
 const BUMP_RANK = { none: 0, patch: 1, minor: 2, major: 3 };
 const SKIP_CHANGESET_FILES = new Set(['README.md', 'config.json']);
+
+/**
+ * Public packages that bundle another public package from source, keyed by
+ * the bundling package. A `devDependency` alone cannot show this, because most
+ * public packages leave theirs external.
+ */
+export const BUNDLED_PUBLIC_PACKAGES = {
+  '@vercel/next': ['@vercel/go'],
+  // The launcher bundles the config and cache paths (launcher-paths.js).
+  vercel: ['@vercel/cli-config'],
+};
 
 export function isInternalPackageName(name) {
   return typeof name === 'string' && name.startsWith(INTERNAL_PREFIX);
@@ -55,21 +67,35 @@ export function internalsBundledBy(publicPkg, packagesByName) {
 
 /**
  * @param {Array<{ name: string, private?: boolean, dependencies?: object, devDependencies?: object, peerDependencies?: object, optionalDependencies?: object }>} packages
- * @returns {Map<string, Set<string>>} internal package name -> public bundlers
+ * @param {Record<string, string[]>} [bundledPublicPackages]
+ * @returns {Map<string, Set<string>>} bundled package name -> public bundlers
  */
-export function publicBundlersByInternal(packages) {
+export function publicBundlersByInternal(
+  packages,
+  bundledPublicPackages = BUNDLED_PUBLIC_PACKAGES
+) {
   const packagesByName = new Map(packages.map(pkg => [pkg.name, pkg]));
   const bundlers = new Map();
+  const addBundler = (bundledName, publicName) => {
+    let publics = bundlers.get(bundledName);
+    if (!publics) {
+      publics = new Set();
+      bundlers.set(bundledName, publics);
+    }
+    publics.add(publicName);
+  };
 
   for (const pkg of packages) {
     if (pkg.private === true || !pkg.name) continue;
     for (const internalName of internalsBundledBy(pkg, packagesByName)) {
-      let publics = bundlers.get(internalName);
-      if (!publics) {
-        publics = new Set();
-        bundlers.set(internalName, publics);
-      }
-      publics.add(pkg.name);
+      addBundler(internalName, pkg.name);
+    }
+  }
+  for (const [publicName, bundledNames] of Object.entries(
+    bundledPublicPackages
+  )) {
+    for (const bundledName of bundledNames) {
+      addBundler(bundledName, publicName);
     }
   }
 
@@ -78,6 +104,17 @@ export function publicBundlersByInternal(packages) {
 
 function higherBump(a, b) {
   return (BUMP_RANK[a] || 0) >= (BUMP_RANK[b] || 0) ? a : b;
+}
+
+/**
+ * A bundled public package's own bump describes its API, not its bundler's, so
+ * the bundler only needs a patch release to ship the new code.
+ */
+function bundlerReleaseType(release) {
+  if (isInternalPackageName(release.name) || release.type === 'none') {
+    return release.type;
+  }
+  return 'patch';
 }
 
 /**
@@ -93,12 +130,12 @@ export function expandChangesetReleases(changeset, bundlers) {
   let changed = false;
 
   for (const release of changeset.releases) {
-    if (!isInternalPackageName(release.name)) continue;
-    for (const publicName of bundlers.get(release.name) || []) {
+    const publicNames = bundlers.get(release.name);
+    if (!publicNames) continue;
+    const type = bundlerReleaseType(release);
+    for (const publicName of publicNames) {
       const existing = releasesByName.get(publicName);
-      const nextType = existing
-        ? higherBump(existing, release.type)
-        : release.type;
+      const nextType = existing ? higherBump(existing, type) : type;
       if (existing === nextType) continue;
       if (!existing) {
         added.push({

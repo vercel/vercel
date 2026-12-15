@@ -78,6 +78,17 @@ export interface ConnectNotionAdapterConfig {
 }
 
 /**
+ * Partial Resend adapter config backed by Vercel Connect.
+ *
+ * Structurally matches the `apiKey` and `webhookVerifier` options of
+ * `createResendAdapter` from `@resend/chat-sdk-adapter`.
+ */
+export interface ConnectResendAdapterConfig {
+  apiKey: ConnectTokenResolver;
+  webhookVerifier: ConnectWebhookVerifier;
+}
+
+/**
  * Partial Telegram adapter config backed by Vercel Connect.
  *
  * Structurally matches the `botToken` option of `createTelegramAdapter` from

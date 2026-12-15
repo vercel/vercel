@@ -4,12 +4,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CLI_SUPPORT_OS } from '../internals/cli-core/scripts/cli-support-os.mjs';
 import { injectNativeOptionalDeps } from './inject-native-optional-deps.mjs';
-import { cliSupportPackageJson } from './publish-cli-support.mjs';
+import { cliTarballChangelog } from './cli-tarball-changelog.mjs';
 
 const runCommand = (command, args, options) =>
   execFileSync(command, args, { encoding: 'utf8', ...options });
@@ -109,13 +109,29 @@ export async function packVersionCandidate({
   const packages = [];
   for (const { release, path, dir } of ordered) {
     const original = await readFile(path);
+    const isCli =
+      release.name === 'vercel' || release.name === '@vercel/cli-support';
+    const changelogPath = join(dir, 'CHANGELOG.md');
+    const changelogSource = relative(root, changelogPath);
+    const originalHistory = isCli ? await readFile(changelogPath) : null;
+    const notes = isCli
+      ? cliTarballChangelog(
+          release.name,
+          release.newVersion,
+          run(
+            'git',
+            ['show', `${sourceSha}:${changelogSource}`],
+            options
+          ).toString()
+        )
+      : null;
     let stdout;
     try {
+      if (notes) await writeFile(changelogPath, notes);
       if (release.name === 'vercel') {
         await injectNativeOptionalDeps({
           cliPackageJsonPath: path,
           skipNativeDeps: false,
-          includeCliSupport: true,
           isPublished: async () => false,
         });
       }
@@ -127,7 +143,10 @@ export async function packVersionCandidate({
         env: { ...process.env, npm_config_ignore_scripts: 'false' },
       });
     } finally {
-      if (release.name === 'vercel') await writeFile(path, original);
+      if (isCli) {
+        await writeFile(changelogPath, originalHistory);
+        await writeFile(path, original);
+      }
     }
     const reported = stdout.trim().split(/\r?\n/).at(-1).trim();
     const tarball = basename(reported);
@@ -143,6 +162,13 @@ export async function packVersionCandidate({
     );
     assert.equal(packed.name, release.name, 'Packed name mismatch');
     assert.equal(packed.version, release.newVersion, 'Packed version mismatch');
+    if (notes) {
+      assert.equal(
+        run('tar', ['-xOf', file, 'package/CHANGELOG.md'], options),
+        notes,
+        `Packed changelog mismatch: ${release.name}`
+      );
+    }
     assert(!Object.hasOwn(packed, 'tag'), `Unsafe tag: ${release.name}`);
     if (Object.hasOwn(packed, 'publishConfig')) {
       const config = packed.publishConfig;
@@ -174,8 +200,29 @@ export async function packVersionCandidate({
       );
     }
     if (release.name === 'vercel') {
-      packages.push(
-        await packCliSupport({ file, outputDirectory, run, options })
+      // vercel has no dependencies. Where there's no native binary it runs the
+      // JS CLI from @vercel/cli-support, an optional dependency for those
+      // operating systems, released at the same version (a fixed group in
+      // .changeset/config.json) and packed from the workspace like any other
+      // package.
+      assert.deepEqual(
+        Object.keys(packed.dependencies || {}),
+        [],
+        'vercel must have no dependencies'
+      );
+      assert.equal(
+        packed.optionalDependencies?.['@vercel/cli-support'],
+        release.newVersion,
+        'vercel must pin @vercel/cli-support at its own version'
+      );
+    }
+    if (release.name === '@vercel/cli-support') {
+      // Its prepack adds `os` (internals/cli-core/scripts/cli-support-os.mjs).
+      // Without it, every install of vercel would download the JS CLI again.
+      assert.deepEqual(
+        packed.os,
+        CLI_SUPPORT_OS,
+        '@vercel/cli-support must list only the operating systems without native binaries'
       );
     }
     const row = {
@@ -184,7 +231,6 @@ export async function packVersionCandidate({
       tarball,
       ...(await packageDigest(file)),
     };
-    const changelogSource = relative(root, join(dir, 'CHANGELOG.md'));
     if (
       run(
         'git',
@@ -251,46 +297,6 @@ async function packageDigest(file) {
     size: bytes.length,
     integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
   };
-}
-
-// Build the JS fallback from the exact CLI tarball tested in this run.
-async function packCliSupport({ file, outputDirectory, run, options }) {
-  const dir = await mkdtemp(join(tmpdir(), 'cli-support-'));
-  try {
-    run('tar', ['-xzf', file, '-C', dir, '--strip-components=1'], options);
-    const packagePath = join(dir, 'package.json');
-    const vercelPackage = JSON.parse(await readFile(packagePath, 'utf8'));
-    await mkdir(join(dir, 'dist'), { recursive: true });
-    await writeFile(
-      join(dir, 'dist', 'package.json'),
-      `${JSON.stringify(vercelPackage, null, 2)}\n`
-    );
-    const pkg = cliSupportPackageJson(vercelPackage);
-    await writeFile(packagePath, `${JSON.stringify(pkg, null, 2)}\n`);
-    const [packed] = JSON.parse(
-      run(
-        'npm',
-        [
-          'pack',
-          '--ignore-scripts',
-          '--json',
-          '--pack-destination',
-          outputDirectory,
-        ],
-        { ...options, cwd: dir }
-      )
-    );
-    const tarball = basename(packed.filename);
-    return {
-      name: pkg.name,
-      version: pkg.version,
-      tarball,
-      generated: true,
-      ...(await packageDigest(join(outputDirectory, tarball))),
-    };
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
 }
 
 if (

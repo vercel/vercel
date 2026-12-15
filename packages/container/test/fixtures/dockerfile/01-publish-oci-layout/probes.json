@@ -1,0 +1,15 @@
+{
+  "probes": [
+    {
+      "path": "/",
+      "status": 200,
+      "mustContain": "oci-layout RANDOMNESS_PLACEHOLDER"
+    },
+    {
+      "logMustContain": "Saving image"
+    },
+    {
+      "logMustContain": "Image reference vcr.vercel.com/"
+    }
+  ]
+}

@@ -1,11 +1,12 @@
 {
   "name": "@vercel/gatsby-plugin-vercel-builder",
-  "version": "2.2.81",
+  "version": "2.2.99",
   "main": "dist/index.js",
   "files": [
     "dist",
     "templates",
-    "gatsby-node.js"
+    "gatsby-node.js",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
@@ -28,7 +29,7 @@
   "devDependencies": {
     "@types/etag": "1.8.0",
     "@types/fs-extra": "11.0.1",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "@types/react": "18.0.26",
     "@vercel/routing-utils": "workspace:*",
     "vite": "6.4.3",

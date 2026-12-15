@@ -49,6 +49,6 @@ export function connectLinqCredentials(
   return {
     apiKey: () =>
       getToken(connector, { ...params, subject: { type: 'app' } }, options),
-    webhookVerifier: createConnectWebhookVerifier(),
+    webhookVerifier: createConnectWebhookVerifier({ connector }),
   };
 }

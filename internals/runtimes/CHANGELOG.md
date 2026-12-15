@@ -1,5 +1,163 @@
 # @vercel-internals/runtimes
 
+## 1.2.22
+
+### Patch Changes
+
+- Updated dependencies [22e53a8]
+- Updated dependencies [75c70c6]
+  - @vercel/build-utils@15.14.0
+
+## 1.2.21
+
+### Patch Changes
+
+- Updated dependencies [a5dd3aa]
+- Updated dependencies [dcc9399]
+  - @vercel/build-utils@15.13.0
+
+## 1.2.20
+
+### Patch Changes
+
+- Updated dependencies [9e9c9e6]
+  - @vercel/build-utils@15.12.1
+  - @vercel/frameworks@3.35.2
+
+## 1.2.19
+
+### Patch Changes
+
+- Updated dependencies [247d749]
+- Updated dependencies [ffcf491]
+  - @vercel/build-utils@15.12.0
+
+## 1.2.18
+
+### Patch Changes
+
+- Updated dependencies [683841a]
+  - @vercel/build-utils@15.11.0
+
+## 1.2.17
+
+### Patch Changes
+
+- Updated dependencies [be58945]
+- Updated dependencies [bfbd4ee]
+- Updated dependencies [b0e7468]
+  - @vercel/build-utils@15.10.0
+
+## 1.2.16
+
+### Patch Changes
+
+- Updated dependencies [d4d8d04]
+  - @vercel/build-utils@15.9.0
+
+## 1.2.15
+
+### Patch Changes
+
+- Updated dependencies [a2c81d5]
+- Updated dependencies [fe950dd]
+  - @vercel/build-utils@15.8.0
+
+## 1.2.14
+
+### Patch Changes
+
+- Updated dependencies [4f832e2]
+- Updated dependencies [04322ca]
+  - @vercel/build-utils@15.7.0
+
+## 1.2.13
+
+### Patch Changes
+
+- Updated dependencies [7ee1d5b]
+- Updated dependencies [5bb1bbf]
+- Updated dependencies [f64d637]
+  - @vercel/frameworks@3.35.1
+  - @vercel/build-utils@15.6.0
+
+## 1.2.12
+
+### Patch Changes
+
+- a35a659: A schedule whose `entrypoint` has no `run` must set `runtime`: `"python"` for a module path, such as `"jobs": { "root": "jobs", "entrypoint": "tasks", "runtime": "python" }`, or `"node"` for a `.js`, `.mjs`, `.ts`, `.mts` or `.cts` file, such as `"jobs": { "root": "jobs", "entrypoint": "cleanup.ts", "runtime": "node" }`. The build no longer guesses the runtime from the entrypoint. `runtime` is rejected with `run` or without `entrypoint`.
+- Updated dependencies [200bff2]
+- Updated dependencies [a35a659]
+- Updated dependencies [88289f2]
+  - @vercel/build-utils@15.5.0
+
+## 1.2.11
+
+### Patch Changes
+
+- Updated dependencies [f32d550]
+  - @vercel/build-utils@15.4.2
+
+## 1.2.10
+
+### Patch Changes
+
+- 9d50eb8: Run JavaScript and TypeScript schedules from a file's default export. A schedule whose `entrypoint` is a `.js`, `.mjs`, `.ts`, `.mts` or `.cts` file, such as `"jobs": { "root": "jobs", "entrypoint": "cleanup.ts" }`, builds as a `@vercel/backends` service named after the schedule, in its `root`. The file's `export const config` sets the `schedule`, `timezone`, `jitter`, `maxDuration` and `regions`, and the schedule is named `<service>.<file name>`, or `<service>.<name>` when `config` sets `name`. Each firing calls the default export with the schedule's metadata. An app build that picks a schedule's entrypoint, such as `server.ts` with the Node preset, fails. Node.js schedules are experimental: the build requires the environment variable `VERCEL_EXPERIMENTAL_NODE_SCHEDULES=1`.
+- 160d952: Run Python schedules in-process from the `@schedule` handlers a module declares. A schedule whose `entrypoint` is a Python module path, such as `"jobs": { "root": "jobs", "entrypoint": "tasks" }`, builds as a service named after the schedule, in its `root` like a command schedule. The build imports the module and creates a schedule for each `@schedule`, named `<service>.<schedule name>`, with its cron, timezone, and jitter. A schedule can set the `max_duration` and `regions` of its function. Schedules with the same settings share a function, which runs the handler of the schedule that each firing names: `schedules` for schedules that set none, and a name from the settings for each other combination, such as `schedules-fra1-15m`. A module entrypoint rejects `schedule`, `timezone`, and `jitter`. Python schedules are experimental: the build requires the environment variable `VERCEL_EXPERIMENTAL_PYTHON_SCHEDULES=1`.
+
+  `@vercel/build-utils` builders can return `schedules` from `build`.
+
+- Updated dependencies [5101269]
+- Updated dependencies [9d50eb8]
+- Updated dependencies [160d952]
+  - @vercel/build-utils@15.4.1
+
+## 1.2.9
+
+### Patch Changes
+
+- d92b1fb: Remove schedule entrypoints that run a `.py` or JavaScript file as a script per firing. A schedule with an `entrypoint` now requires `run`, and runs as a command schedule. `vercel dev` warns about command schedules and runs the rest of the project, instead of failing.
+
+  `@vercel/build-utils` no longer exports `getScheduleFunctionPath`, `ScheduleFunctionBuildConfig`, or `ScheduleFunctionEntrypoint`.
+
+- Updated dependencies [4a4ac86]
+- Updated dependencies [d92b1fb]
+- Updated dependencies [598ca10]
+  - @vercel/build-utils@15.4.0
+
+## 1.2.8
+
+### Patch Changes
+
+- Updated dependencies [a995013]
+- Updated dependencies [e29c83e]
+- Updated dependencies [e9320e2]
+- Updated dependencies [ffeca14]
+- Updated dependencies [a7f771b]
+  - @vercel/build-utils@15.3.0
+
+## 1.2.7
+
+### Patch Changes
+
+- Updated dependencies [8e49a01]
+  - @vercel/build-utils@15.2.1
+
+## 1.2.6
+
+### Patch Changes
+
+- Updated dependencies [cd2647b]
+  - @vercel/build-utils@15.2.0
+
+## 1.2.5
+
+### Patch Changes
+
+- Updated dependencies [11a7991]
+  - @vercel/build-utils@15.1.1
+  - @vercel/frameworks@3.35.0
+
 ## 1.2.4
 
 ### Patch Changes

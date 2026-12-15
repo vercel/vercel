@@ -254,6 +254,10 @@ describe('applyServicesMonorepoDefaults', () => {
           entrypoint: 'Dockerfile',
         },
       ],
+      [
+        'prebuilt image',
+        { root: 'services/img', image: 'vcr.vercel.com/acme/shop/api:v1' },
+      ],
       ['python framework', { root: 'services/api', framework: 'fastapi' }],
       ['django framework', { root: 'services/web', framework: 'django' }],
       ['python entrypoint', { root: 'services/worker', entrypoint: 'main.py' }],

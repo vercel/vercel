@@ -15,7 +15,7 @@ import {
   findPackageJson,
   Prerender,
 } from '../src';
-import type { Files } from '../src';
+import type { Files, PrerenderExperimentalBypassFor } from '../src';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.setConfig({ testTimeout: 10 * 1000 });
@@ -58,7 +58,7 @@ it('should only match supported node versions, otherwise throw an error', async 
   );
 
   const autoMessage =
-    'Please set Node.js Version to 24.x in your Project Settings to use Node.js 24.';
+    'Please set Node.js Version to 26.x in your Project Settings to use Node.js 26.';
   await expectBuilderError(
     getSupportedNodeVersion('8.11.x', true),
     autoMessage
@@ -78,7 +78,7 @@ it('should only match supported node versions, otherwise throw an error', async 
   );
 
   const foundMessage =
-    'Please set "engines": { "node": "24.x" } in your `package.json` file to use Node.js 24.';
+    'Please set "engines": { "node": "26.x" } in your `package.json` file to use Node.js 26.';
   await expectBuilderError(
     getSupportedNodeVersion('8.11.x', false),
     foundMessage
@@ -125,36 +125,15 @@ it('should allow nodejs22.x', async () => {
   expect(await getSupportedNodeVersion('22.1.0')).toHaveProperty('major', 22);
 });
 
-it('should only nodejs24.x', async () => {
+it('should allow nodejs24.x', async () => {
   expect(await getSupportedNodeVersion('24.x')).toHaveProperty('major', 24);
   expect(await getSupportedNodeVersion('24')).toHaveProperty('major', 24);
   expect(await getSupportedNodeVersion('24.3.0')).toHaveProperty('major', 24);
-  expect(await getSupportedNodeVersion('>=24')).toHaveProperty('major', 24);
+  expect(await getSupportedNodeVersion('>=24')).toHaveProperty('major', 26);
 });
 
 describe('Node.js 26 selection', () => {
-  const originalAllowNode26 = process.env.VERCEL_ALLOW_NODEJS_26;
-  const originalDefaultNode26 = process.env.VERCEL_DEFAULT_NODE_26;
-
-  beforeEach(() => {
-    delete process.env.VERCEL_ALLOW_NODEJS_26;
-    delete process.env.VERCEL_DEFAULT_NODE_26;
-  });
-
-  afterEach(() => {
-    if (originalAllowNode26 === undefined) {
-      delete process.env.VERCEL_ALLOW_NODEJS_26;
-    } else {
-      process.env.VERCEL_ALLOW_NODEJS_26 = originalAllowNode26;
-    }
-    if (originalDefaultNode26 === undefined) {
-      delete process.env.VERCEL_DEFAULT_NODE_26;
-    } else {
-      process.env.VERCEL_DEFAULT_NODE_26 = originalDefaultNode26;
-    }
-  });
-
-  it('includes Node.js 26 without the allow flag', () => {
+  it('includes Node.js 26', () => {
     expect(getNodeVersionByMajor(26)).toHaveProperty('major', 26);
   });
 
@@ -173,10 +152,10 @@ describe('Node.js 26 selection', () => {
     '>=22',
     '>=24',
     '*',
-  ])('keeps broad range %s on Node.js 24', async engineRange => {
+  ])('selects Node.js 26 for broad range %s', async engineRange => {
     await expect(getSupportedNodeVersion(engineRange)).resolves.toHaveProperty(
       'major',
-      24
+      26
     );
   });
 
@@ -198,17 +177,7 @@ describe('Node.js 26 selection', () => {
     ).resolves.toHaveProperty('major', 26);
   });
 
-  it('keeps the latest version on Node.js 24 by default', async () => {
-    expect(getLatestNodeVersion()).toHaveProperty('major', 24);
-    await expect(getSupportedNodeVersion(undefined)).resolves.toHaveProperty(
-      'major',
-      24
-    );
-  });
-
-  it('uses Node.js 26 as the latest version when the default flag is set', async () => {
-    process.env.VERCEL_DEFAULT_NODE_26 = '1';
-
+  it('uses Node.js 26 as the latest version by default', async () => {
     expect(getLatestNodeVersion()).toHaveProperty('major', 26);
     await expect(getSupportedNodeVersion(undefined)).resolves.toHaveProperty(
       'major',
@@ -217,16 +186,31 @@ describe('Node.js 26 selection', () => {
   });
 
   it.each([
+    undefined,
     '>=22',
-    '>=24',
     '*',
-  ])('selects Node.js 26 for broad range %s with the default flag', async engineRange => {
-    process.env.VERCEL_DEFAULT_NODE_26 = '1';
+    '24.x',
+    '26.x',
+    '^26',
+  ])('respects available versions for range %s', async engineRange => {
+    await expect(
+      getSupportedNodeVersion(engineRange, false, [26, 24])
+    ).resolves.toHaveProperty('major', engineRange === '24.x' ? 24 : 26);
 
-    await expect(getSupportedNodeVersion(engineRange)).resolves.toHaveProperty(
-      'major',
-      26
-    );
+    if (engineRange === '26.x' || engineRange === '^26') {
+      await expect(
+        getSupportedNodeVersion(engineRange, false, [24])
+      ).rejects.toThrow('Found invalid or discontinued Node.js Version');
+    } else {
+      await expect(
+        getSupportedNodeVersion(engineRange, false, [24])
+      ).resolves.toHaveProperty('major', 24);
+    }
+  });
+
+  it('uses the latest available version', () => {
+    expect(getLatestNodeVersion([24])).toHaveProperty('major', 24);
+    expect(getLatestNodeVersion([26, 24])).toHaveProperty('major', 26);
   });
 });
 
@@ -400,7 +384,7 @@ it('should warn when package.json engines is greater than', async () => {
       {},
       {}
     )
-  ).toHaveProperty('range', '24.x');
+  ).toHaveProperty('range', '26.x');
   expect(warningMessages).toStrictEqual([
     'Warning: Detected "engines": { "node": ">=16" } in your `package.json` that will automatically upgrade when a new major Node.js Version is released. Learn More: https://vercel.link/node-version',
   ]);
@@ -414,9 +398,9 @@ it('should warn when project settings gets overrided', async () => {
       { nodeVersion: '16.x' },
       {}
     )
-  ).toHaveProperty('range', '24.x');
+  ).toHaveProperty('range', '26.x');
   expect(warningMessages).toStrictEqual([
-    'Warning: Due to "engines": { "node": ">=16" } in your `package.json` file, the Node.js Version defined in your Project Settings ("16.x") will not apply, Node.js Version "24.x" will be used instead. Learn More: https://vercel.link/node-version',
+    'Warning: Due to "engines": { "node": ">=16" } in your `package.json` file, the Node.js Version defined in your Project Settings ("16.x") will not apply, Node.js Version "26.x" will be used instead. Learn More: https://vercel.link/node-version',
     'Warning: Detected "engines": { "node": ">=16" } in your `package.json` that will automatically upgrade when a new major Node.js Version is released. Learn More: https://vercel.link/node-version',
   ]);
 });
@@ -454,7 +438,7 @@ it('should not warn when package.json engines matches project setting from confi
 });
 
 it('should get latest node version', async () => {
-  expect(getLatestNodeVersion()).toHaveProperty('major', 24);
+  expect(getLatestNodeVersion()).toHaveProperty('major', 26);
 });
 
 it('should get latest node version with Node 22.x in build-container', async () => {
@@ -508,8 +492,8 @@ it('should warn for deprecated versions, soon to be discontinued', async () => {
       18
     );
     expect(warningMessages).toStrictEqual([
-      'Error: Node.js version 18.x is deprecated. Deployments created on or after 2025-09-01 will fail to build. Please set "engines": { "node": "24.x" } in your `package.json` file to use Node.js 24.',
-      'Error: Node.js version 18.x is deprecated. Deployments created on or after 2025-09-01 will fail to build. Please set Node.js Version to 24.x in your Project Settings to use Node.js 24.',
+      'Error: Node.js version 18.x is deprecated. Deployments created on or after 2025-09-01 will fail to build. Please set "engines": { "node": "26.x" } in your `package.json` file to use Node.js 26.',
+      'Error: Node.js version 18.x is deprecated. Deployments created on or after 2025-09-01 will fail to build. Please set Node.js Version to 26.x in your Project Settings to use Node.js 26.',
     ]);
   } finally {
     global.Date.now = realDateNow;
@@ -526,7 +510,7 @@ it('should discontinue Node.js 20 on October 1, 2026', async () => {
       20
     );
     expect(warningMessages).toStrictEqual([
-      'Error: Node.js version 20.x is deprecated. Deployments created on or after 2026-10-01 will fail to build. Please set "engines": { "node": "24.x" } in your `package.json` file to use Node.js 24.',
+      'Error: Node.js version 20.x is deprecated. Deployments created on or after 2026-10-01 will fail to build. Please set "engines": { "node": "26.x" } in your `package.json` file to use Node.js 26.',
     ]);
 
     global.Date.now = () => new Date('2026-10-01').getTime();
@@ -535,34 +519,6 @@ it('should discontinue Node.js 20 on October 1, 2026', async () => {
       'Node.js Version "20.x" is discontinued and must be upgraded.'
     );
   } finally {
-    global.Date.now = realDateNow;
-  }
-});
-
-it('should extend Node.js 20 deprecation with the escape hatch', async () => {
-  const realDateNow = Date.now;
-  const realEscapeHatch = process.env.VERCEL_ALLOW_DISCONTINUED_NODEJS20;
-  try {
-    global.Date.now = () => new Date('2026-10-15').getTime();
-    delete process.env.VERCEL_ALLOW_DISCONTINUED_NODEJS20;
-
-    expect(getNodeVersionByMajor(20)).toHaveProperty('state', 'discontinued');
-
-    process.env.VERCEL_ALLOW_DISCONTINUED_NODEJS20 = '1';
-    expect(getNodeVersionByMajor(20)).toHaveProperty('state', 'deprecated');
-    expect(await getSupportedNodeVersion('20.x', false)).toHaveProperty(
-      'state',
-      'deprecated'
-    );
-    expect(warningMessages).toStrictEqual([
-      'Error: Node.js version 20.x is deprecated. Deployments created on or after 2026-11-01 will fail to build. Please set "engines": { "node": "24.x" } in your `package.json` file to use Node.js 24.',
-    ]);
-  } finally {
-    if (realEscapeHatch === undefined) {
-      delete process.env.VERCEL_ALLOW_DISCONTINUED_NODEJS20;
-    } else {
-      process.env.VERCEL_ALLOW_DISCONTINUED_NODEJS20 = realEscapeHatch;
-    }
     global.Date.now = realDateNow;
   }
 });
@@ -766,6 +722,77 @@ it('should support experimentalBypassFor correctly', async () => {
     });
   }).toThrowError(
     'The `experimentalBypassFor` argument for `Prerender` must be Array of objects with fields `type`, `key` and optionally `value`.'
+  );
+});
+
+it('should support keyless `method` rules in experimentalBypassFor', () => {
+  // Server Actions are always POST, so a single method rule replaces the
+  // `next-action` / `content-type` header pair Next.js emits today.
+  const methodRules: PrerenderExperimentalBypassFor = [
+    { type: 'method', value: 'POST' },
+  ];
+  const prerender = new Prerender({
+    expiration: 1,
+    fallback: null,
+    group: 1,
+    bypassToken: 'some-long-bypass-token-to-make-it-work',
+    experimentalBypassFor: methodRules,
+  });
+  expect(prerender.experimentalBypassFor).toEqual(methodRules);
+
+  new Prerender({
+    expiration: 1,
+    fallback: null,
+    group: 1,
+    bypassToken: 'some-long-bypass-token-to-make-it-work',
+    experimentalBypassFor: [
+      { type: 'method', value: { inc: ['POST', 'PUT'] } },
+      { type: 'host', value: 'vercel.com' },
+      { type: 'header', key: 'next-action' },
+    ],
+  });
+
+  expect(() => {
+    new Prerender({
+      expiration: 1,
+      fallback: null,
+      group: 1,
+      bypassToken: 'some-long-bypass-token-to-make-it-work',
+      // @ts-expect-error: testing invalid args
+      experimentalBypassFor: [{ type: 'method', key: 'x', value: 'POST' }],
+    });
+  }).toThrowError(
+    'The `experimentalBypassFor` argument for `Prerender` must be Array of objects with fields `type`, `key` and optionally `value`.'
+  );
+
+  expect(() => {
+    new Prerender({
+      expiration: 1,
+      fallback: null,
+      group: 1,
+      bypassToken: 'some-long-bypass-token-to-make-it-work',
+      // @ts-expect-error: testing invalid args
+      experimentalBypassFor: [{ type: 'method', value: ['POST'] }],
+    });
+  }).toThrowError(
+    'The `experimentalBypassFor` argument for `Prerender` must be Array of objects with fields `type`, `key` and optionally `value`.'
+  );
+});
+
+it.each([
+  { type: 'method' as const },
+  { type: 'method' as const, value: undefined },
+])('should reject method rules without a value (%j)', rule => {
+  expect(
+    () =>
+      new Prerender({
+        expiration: 1,
+        fallback: null,
+        // @ts-expect-error: testing invalid args
+        experimentalBypassFor: [rule],
+      })
+  ).toThrowError(
+    'The `value` field is required for `experimentalBypassFor` rules with type `method`.'
   );
 });
 

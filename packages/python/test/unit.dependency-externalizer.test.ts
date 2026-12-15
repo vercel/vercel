@@ -15,7 +15,11 @@ import {
   LARGE_FUNCTION_FILL_CEILING_BYTES,
   MAX_LARGE_FUNCTION_UNCOMPRESSED_SIZE,
 } from '../src/dependency-externalizer';
-import { classifyPackages, parseUvLock } from '@vercel/python-analysis';
+import {
+  classifyPackages,
+  parseUvLock,
+  scanDistributions,
+} from '@vercel/python-analysis';
 import { FileFsRef, FileBlob, type Files } from '@vercel/build-utils';
 import { detectTargetPlatform } from '../src/platform-info';
 import {
@@ -49,9 +53,11 @@ describe('dependency externalizer support', () => {
       process.env.VERCEL_SUPPORT_LARGE_FUNCTIONS;
     const originalRuntimeInstallEnv =
       process.env.VERCEL_PYTHON_DISABLE_RUNTIME_INSTALL;
+    const originalPythonOnHiveEnv = process.env.VERCEL_PYTHON_ON_HIVE;
 
     beforeEach(() => {
       delete process.env.VERCEL_PYTHON_DISABLE_RUNTIME_INSTALL;
+      delete process.env.VERCEL_PYTHON_ON_HIVE;
     });
 
     afterEach(() => {
@@ -65,6 +71,11 @@ describe('dependency externalizer support', () => {
       } else {
         process.env.VERCEL_PYTHON_DISABLE_RUNTIME_INSTALL =
           originalRuntimeInstallEnv;
+      }
+      if (originalPythonOnHiveEnv === undefined) {
+        delete process.env.VERCEL_PYTHON_ON_HIVE;
+      } else {
+        process.env.VERCEL_PYTHON_ON_HIVE = originalPythonOnHiveEnv;
       }
     });
 
@@ -100,10 +111,32 @@ describe('dependency externalizer support', () => {
       expect(ext.shouldEnableRuntimeInstall()).toBe(true);
     });
 
-    it('still attempts runtime install under VERCEL_SUPPORT_LARGE_FUNCTIONS when the bundle fits ephemeral storage', () => {
+    it('attempts runtime install under VERCEL_SUPPORT_LARGE_FUNCTIONS when the bundle fits ephemeral storage', () => {
       // Large functions keep deferrable bundles on Lambda via runtime install;
       // Hive is only used when the deps can't fit ephemeral storage.
       process.env.VERCEL_SUPPORT_LARGE_FUNCTIONS = '1';
+      const ext = createExternalizer({ totalBundleSize: oversized });
+      expect(ext.shouldEnableRuntimeInstall()).toBe(true);
+    });
+
+    it.each([
+      '0',
+      '1',
+    ])('skips runtime install when VERCEL_PYTHON_ON_HIVE is "1" and VERCEL_SUPPORT_LARGE_FUNCTIONS is %j', largeFunctions => {
+      process.env.VERCEL_SUPPORT_LARGE_FUNCTIONS = largeFunctions;
+      process.env.VERCEL_PYTHON_ON_HIVE = '1';
+      const ext = createExternalizer({ totalBundleSize: oversized });
+      expect(ext.shouldEnableRuntimeInstall()).toBe(false);
+    });
+
+    // The platform only serves Python from Hive for the exact value "1".
+    it.each([
+      '0',
+      'true',
+      '',
+    ])('keeps runtime install when VERCEL_PYTHON_ON_HIVE is %j', value => {
+      delete process.env.VERCEL_SUPPORT_LARGE_FUNCTIONS;
+      process.env.VERCEL_PYTHON_ON_HIVE = value;
       const ext = createExternalizer({ totalBundleSize: oversized });
       expect(ext.shouldEnableRuntimeInstall()).toBe(true);
     });
@@ -1091,9 +1124,11 @@ version = "8.1.7"
       process.env.VERCEL_SUPPORT_LARGE_FUNCTIONS;
     const originalRuntimeInstallEnv =
       process.env.VERCEL_PYTHON_DISABLE_RUNTIME_INSTALL;
+    const originalPythonOnHiveEnv = process.env.VERCEL_PYTHON_ON_HIVE;
 
     beforeEach(() => {
       delete process.env.VERCEL_PYTHON_DISABLE_RUNTIME_INSTALL;
+      delete process.env.VERCEL_PYTHON_ON_HIVE;
     });
 
     afterEach(() => {
@@ -1107,6 +1142,11 @@ version = "8.1.7"
       } else {
         process.env.VERCEL_PYTHON_DISABLE_RUNTIME_INSTALL =
           originalRuntimeInstallEnv;
+      }
+      if (originalPythonOnHiveEnv === undefined) {
+        delete process.env.VERCEL_PYTHON_ON_HIVE;
+      } else {
+        process.env.VERCEL_PYTHON_ON_HIVE = originalPythonOnHiveEnv;
       }
     });
 
@@ -1429,6 +1469,7 @@ version = "8.1.7"
     it.each([
       'VERCEL_SUPPORT_LARGE_FUNCTIONS',
       'VERCEL_PYTHON_DISABLE_RUNTIME_INSTALL',
+      'VERCEL_PYTHON_ON_HIVE',
     ])('throws at the 5 GB limit when %s is enabled', async flag => {
       delete process.env.VERCEL_SUPPORT_LARGE_FUNCTIONS;
       process.env[flag] = '1';
@@ -1479,6 +1520,13 @@ version = "8.1.7"
         setup: () => {
           delete process.env.VERCEL_SUPPORT_LARGE_FUNCTIONS;
           process.env.VERCEL_PYTHON_DISABLE_RUNTIME_INSTALL = '1';
+        },
+      },
+      {
+        name: 'when Python on Hive is enabled',
+        setup: () => {
+          delete process.env.VERCEL_SUPPORT_LARGE_FUNCTIONS;
+          process.env.VERCEL_PYTHON_ON_HIVE = '1';
         },
       },
     ])('does not throw the custom-install-command error $name', async ({
@@ -1554,6 +1602,132 @@ version = "8.1.7"
       } finally {
         fs.removeSync(tempDir);
       }
+    });
+  });
+
+  describe('generateBundle runtime lockfile', () => {
+    let tempDir: string;
+
+    beforeEach(async () => {
+      tempDir = await fs.mkdtemp(path.join(tmpdir(), 'dep-ext-proxy-'));
+    });
+
+    afterEach(async () => {
+      await fs.remove(tempDir);
+    });
+
+    it.each([
+      { layout: 'root', proxy: true },
+      { layout: 'nested', proxy: true },
+      { layout: 'workspace', proxy: true },
+      { layout: 'root', proxy: false },
+      { layout: 'workspace', proxy: false },
+    ] as const)('ships the correct runtime lockfile for $layout (proxy: $proxy)', async ({
+      layout,
+      proxy,
+    }) => {
+      const workPath =
+        layout === 'workspace' ? path.join(tempDir, 'app') : tempDir;
+      const projectDir =
+        layout === 'nested' ? path.join(workPath, 'app') : tempDir;
+      await fs.ensureDir(workPath);
+      await fs.ensureDir(projectDir);
+      const lockPath = path.join(projectDir, 'uv.lock');
+      const proxiedLock = `version = 1
+
+[[package]]
+name = "requests"
+version = "2.32.0"
+source = { registry = "http://127.0.0.1:8402/_pypi/simple" }
+sdist = { url = "http://127.0.0.1:8402/_pypi/files/packages/requests.tar.gz", hash = "sha256:abc" }
+wheels = [
+  { url = "http://127.0.0.1:8402/_pypi/files/packages/requests-2.32.0-py3-none-any.whl", hash = "sha256:def" },
+  { url = "http://127.0.0.1:8402/_pypi/files/packages/requests-2.32.0-py2.py3-none-any.whl" },
+]
+
+[[package]]
+name = "private-package"
+version = "1.0.0"
+source = { registry = "https://private.example/simple" }
+sdist = { url = "https://private.example/http://127.0.0.1:8402/_pypi/files/private.tar.gz" }
+wheels = [{ url = "https://private.example/packages/private.whl" }]
+
+# Unrelated addresses: http://127.0.0.1:8402/_pypi/simple-other http://127.0.0.1:8402/_pypi/files-other http://127.0.0.1:9999/_pypi/files
+`;
+      const upstreamLock = proxiedLock
+        .replaceAll(
+          'http://127.0.0.1:8402/_pypi/simple"',
+          'https://pypi.org/simple"'
+        )
+        .replaceAll(
+          '"http://127.0.0.1:8402/_pypi/files/',
+          '"https://files.pythonhosted.org/'
+        );
+      const lockContent = proxy ? proxiedLock : upstreamLock;
+      await fs.writeFile(lockPath, lockContent);
+      await fs.writeFile(path.join(projectDir, 'pyproject.toml'), '[project]');
+      const uvBinary = path.join(tempDir, 'uv-binary');
+      await fs.writeFile(uvBinary, 'uv');
+      const bigFile = path.join(tempDir, 'big-file');
+      const fd = await fs.open(bigFile, 'w');
+      await fs.ftruncate(fd, LAMBDA_SIZE_THRESHOLD_BYTES + 1);
+      await fs.close(fd);
+
+      const installedDistributions = createInstalledDistributions();
+      vi.spyOn(installedDistributions, 'mirrorPackagesIntoVendor')
+        .mockResolvedValueOnce({
+          '_vendor/requests.py': new FileFsRef({ fsPath: bigFile }),
+        })
+        .mockResolvedValue({});
+      vi.spyOn(
+        installedDistributions,
+        'calculatePerPackageSizes'
+      ).mockResolvedValue(new Map([['requests', 100]]));
+      const ext = new PythonDependencyExternalizer({
+        installedDistributions,
+        vendorDir: '_vendor',
+        workPath,
+        uvLockPath: lockPath,
+        uvProjectDir: projectDir,
+        projectName: undefined,
+        pythonVersion: TEST_PYTHON_VERSION,
+        hasCustomCommand: false,
+      });
+      vi.spyOn(ext as any, 'resolveUvBinaryForBundling').mockResolvedValue(
+        uvBinary
+      );
+      const lockKey =
+        layout === 'workspace'
+          ? '_uv/uv.lock'
+          : path.relative(workPath, lockPath);
+      const originalLock = new FileFsRef({ fsPath: lockPath });
+      const files: Files =
+        layout === 'workspace' ? {} : { [lockKey]: originalLock };
+
+      const analysis = await ext.analyze(files);
+      expect(analysis.runtimeInstallEnabled).toBe(true);
+      const result = await ext.generateBundle(files, { bytecodeFirst: true });
+
+      expect(result.fellBackToFullBundle).toBe(false);
+      expect(result.externalizedPublicPackages).toEqual(['requests']);
+      expect(result.alwaysBundledPackages).toContain('private-package');
+      if (proxy) {
+        expect(files[lockKey]).toBeInstanceOf(FileBlob);
+        expect((files[lockKey] as FileBlob).data).toBe(upstreamLock);
+      } else {
+        expect(files[lockKey]).toBeInstanceOf(FileFsRef);
+        if (layout !== 'workspace') expect(files[lockKey]).toBe(originalLock);
+      }
+      expect(await fs.readFile(lockPath, 'utf8')).toBe(lockContent);
+      expect(
+        JSON.parse(
+          (files['_uv/_runtime_config.json'] as FileBlob).data as string
+        )
+      ).toMatchObject({
+        projectDir:
+          layout === 'workspace' ? '_uv' : path.relative(workPath, projectDir),
+        bundledPackages: ['private-package'],
+      });
     });
   });
 
@@ -1653,6 +1827,158 @@ version = "8.1.7"
   });
 });
 
+describe('runtime installation for a uv workspace member', () => {
+  const originalEnv = {
+    VERCEL_SUPPORT_LARGE_FUNCTIONS: process.env.VERCEL_SUPPORT_LARGE_FUNCTIONS,
+    VERCEL_BUILD_IMAGE: process.env.VERCEL_BUILD_IMAGE,
+    VERCEL_PYTHON_DISABLE_RUNTIME_INSTALL:
+      process.env.VERCEL_PYTHON_DISABLE_RUNTIME_INSTALL,
+  };
+  const roots: string[] = [];
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    for (const root of roots.splice(0)) fs.removeSync(root);
+  });
+
+  /** Install a distribution into `sitePackages` with files of given sizes. */
+  function installDistribution(
+    sitePackages: string,
+    name: string,
+    version: string,
+    files: Record<string, number>
+  ) {
+    const distInfo = `${name}-${version}.dist-info`;
+    const record: string[] = [];
+    for (const [file, size] of Object.entries(files)) {
+      const filePath = path.join(sitePackages, file);
+      fs.mkdirpSync(path.dirname(filePath));
+      // A sparse file reports its size without using disk space.
+      const fd = fs.openSync(filePath, 'w');
+      fs.ftruncateSync(fd, size);
+      fs.closeSync(fd);
+      record.push(`${file},,${size}`);
+    }
+    fs.outputFileSync(
+      path.join(sitePackages, distInfo, 'METADATA'),
+      `Metadata-Version: 2.1\nName: ${name}\nVersion: ${version}\n`
+    );
+    record.push(`${distInfo}/METADATA,,`, `${distInfo}/RECORD,,`);
+    fs.outputFileSync(
+      path.join(sitePackages, distInfo, 'RECORD'),
+      `${record.join('\n')}\n`
+    );
+  }
+
+  it('defers only the packages the member installed, and installs that member at cold start', async () => {
+    delete process.env.VERCEL_SUPPORT_LARGE_FUNCTIONS;
+    delete process.env.VERCEL_BUILD_IMAGE;
+    delete process.env.VERCEL_PYTHON_DISABLE_RUNTIME_INSTALL;
+    const root = fs.realpathSync(
+      fs.mkdtempSync(path.join(tmpdir(), 'vc-externalizer-workspace-'))
+    );
+    roots.push(root);
+    const wheel = (name: string, version: string) =>
+      `wheels = [{ url = "https://files.pythonhosted.org/packages/${name}-${version}-py3-none-any.whl" }]`;
+    fs.outputFileSync(
+      path.join(root, 'pyproject.toml'),
+      '[tool.uv.workspace]\nmembers = ["services/*"]\n'
+    );
+    // `api` needs idna, and h2 through one of its dependency groups (outside
+    // the lockfile's dependency list); `web` needs certifi.
+    fs.outputFileSync(
+      path.join(root, 'uv.lock'),
+      [
+        'version = 1',
+        'requires-python = ">=3.12"',
+        '',
+        '[[package]]',
+        'name = "api"',
+        'version = "0.0.0"',
+        'source = { virtual = "services/api" }',
+        'dependencies = [{ name = "idna" }]',
+        '',
+        '[package.dev-dependencies]',
+        'http = [{ name = "h2" }]',
+        '',
+        '[[package]]',
+        'name = "web"',
+        'version = "0.0.0"',
+        'source = { virtual = "services/web" }',
+        'dependencies = [{ name = "certifi" }]',
+        '',
+        ...[
+          ['idna', '3.7'],
+          ['h2', '4.1.0'],
+          ['certifi', '2024.8.30'],
+        ].flatMap(([name, version]) => [
+          '[[package]]',
+          `name = "${name}"`,
+          `version = "${version}"`,
+          'source = { registry = "https://pypi.org/simple" }',
+          wheel(name!, version!),
+          '',
+        ]),
+      ].join('\n')
+    );
+    // What `uv sync --package api` installed into api's environment.
+    const sitePackages = path.join(root, 'venv/lib/python3.12/site-packages');
+    installDistribution(sitePackages, 'idna', '3.7', {
+      'idna/__init__.py': LAMBDA_SIZE_THRESHOLD_BYTES,
+    });
+    installDistribution(sitePackages, 'h2', '4.1.0', {
+      'h2/__init__.py': 1024,
+    });
+    const workPath = path.join(root, 'services/api');
+    fs.outputFileSync(path.join(workPath, 'main.py'), 'app = None\n');
+    const uvBinary = path.join(root, 'uv-binary');
+    fs.outputFileSync(uvBinary, 'uv');
+
+    const ext = new PythonDependencyExternalizer({
+      installedDistributions: new InstalledPythonDistributions({
+        sitePackageDirs: [sitePackages],
+        distributions: new Map([
+          [sitePackages, await scanDistributions(sitePackages)],
+        ]),
+        pythonMajor: 3,
+        pythonMinor: 12,
+      }),
+      vendorDir: '_vendor',
+      workPath,
+      uvLockPath: path.join(root, 'uv.lock'),
+      uvProjectDir: root,
+      projectName: 'api',
+      workspacePackage: 'api',
+      pythonVersion: TEST_PYTHON_VERSION,
+      hasCustomCommand: false,
+    });
+    vi.spyOn(ext as any, 'resolveUvBinaryForBundling').mockResolvedValue(
+      uvBinary
+    );
+    const files: Files = {
+      'main.py': new FileFsRef({ fsPath: path.join(workPath, 'main.py') }),
+    };
+
+    const { runtimeInstallEnabled } = await ext.analyze(files);
+    const result = await ext.generateBundle(files);
+
+    expect(runtimeInstallEnabled).toBe(true);
+    expect(
+      [
+        ...(result.bundledPublicPackages ?? []),
+        ...(result.externalizedPublicPackages ?? []),
+      ].sort()
+    ).toEqual(['h2', 'idna']);
+    const config = JSON.parse(
+      (files['_uv/_runtime_config.json'] as FileBlob).data.toString()
+    );
+    expect(config).toMatchObject({ workspacePackage: 'api' });
+  });
+});
+
 describe('detectTargetPlatform', () => {
   const originalEnv = process.env.VERCEL_BUILD_ARCH;
 
@@ -1730,7 +2056,7 @@ describe('UV_BINARY_CHECKSUM', () => {
 });
 
 describe('downloadUvBinaryForTarget', () => {
-  it('returns cached binary without downloading', async () => {
+  it('does not use a cached binary that has no verified archive', async () => {
     const cacheDir = path.join(tmpdir(), `uv-dl-cache-${Date.now()}`);
     const target = 'x86_64-unknown-linux-gnu';
     const destDir = path.join(cacheDir, `uv-${UV_VERSION}-${target}`);
@@ -1739,11 +2065,17 @@ describe('downloadUvBinaryForTarget', () => {
     fs.mkdirSync(destDir, { recursive: true });
     fs.writeFileSync(destBinary, '#!/bin/sh\necho mock');
     fs.chmodSync(destBinary, 0o755);
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('offline'));
 
     try {
-      const result = await downloadUvBinaryForTarget(cacheDir);
-      expect(result).toBe(destBinary);
+      await expect(downloadUvBinaryForTarget(cacheDir)).rejects.toThrow(
+        /could not download/
+      );
+      expect(fetchSpy).toHaveBeenCalled();
     } finally {
+      fetchSpy.mockRestore();
       fs.removeSync(cacheDir);
     }
   });

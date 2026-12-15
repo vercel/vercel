@@ -33,6 +33,7 @@ export type {
   ConnectLinqAdapterConfig,
   ConnectLinqCredentials,
   ConnectNotionAdapterConfig,
+  ConnectResendAdapterConfig,
   ConnectSendblueAdapterConfig,
   ConnectTeamsAdapterConfig,
   ConnectTelegramAdapterConfig,
@@ -64,6 +65,10 @@ export {
   connectNotionAdapter,
   type ConnectNotionAdapterParams,
 } from './notion-adapter.js';
+export {
+  connectResendAdapter,
+  type ConnectResendAdapterParams,
+} from './resend-adapter.js';
 export {
   connectTelegramAdapter,
   type ConnectTelegramAdapterParams,

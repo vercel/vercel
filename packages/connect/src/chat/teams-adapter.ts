@@ -65,6 +65,6 @@ export function connectTeamsAdapter(
         },
         options
       ),
-    webhookVerifier: createConnectWebhookVerifier(),
+    webhookVerifier: createConnectWebhookVerifier({ connector }),
   };
 }

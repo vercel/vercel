@@ -4,6 +4,7 @@ import fs from 'fs-extra';
 import { TurboDryRun } from './types';
 import {
   hoistRegistryDependenciesFromWorkspaceTarballs,
+  pinWorkspaceDependencyTarballs,
   pinWorkspacePeerDependencies,
   selectPackageTasks,
   toSemverPreviewIdentifier,
@@ -81,25 +82,12 @@ async function main() {
     packageObj.version += `-${previewSha}`;
     pinWorkspacePeerDependencies(packageObj, workspaceVersions, previewSha);
 
-    if (task.dependencies.length > 0) {
-      for (const dependency of task.dependencies) {
-        const name = dependency.split('#')[0];
-        // Flat filename: no `@` (pnpm 8) and no `%40` (yarn 1).
-        const tarballUrl = `${tarballBaseUrl}/${previewTarballFilename(name)}`;
-        if (packageObj.dependencies && name in packageObj.dependencies) {
-          packageObj.dependencies[name] = tarballUrl;
-        }
-        if (packageObj.devDependencies && name in packageObj.devDependencies) {
-          packageObj.devDependencies[name] = tarballUrl;
-        }
-        // Preview tarballs also pin `builders` to the same URLs so
-        // importBuilders installs the PR build instead of the npm version.
-        // pin-builders prepack leaves non-workspace entries alone.
-        if (packageObj.builders && name in packageObj.builders) {
-          packageObj.builders[name] = tarballUrl;
-        }
-      }
-    }
+    pinWorkspaceDependencyTarballs(
+      packageObj,
+      task.dependencies.map(dependency => dependency.split('#')[0]),
+      // Flat filename: no `@` (pnpm 8) and no `%40` (yarn 1).
+      name => `${tarballBaseUrl}/${previewTarballFilename(name)}`
+    );
     hoistRegistryDependenciesFromWorkspaceTarballs(
       packageObj,
       workspaceDependencies

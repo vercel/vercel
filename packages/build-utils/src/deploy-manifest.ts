@@ -3,6 +3,7 @@ import type { ServiceBinding } from './types';
 
 export interface DeployManifestBuild extends Omit<PackageManifest, 'version'> {
   root: string;
+  workspace: string;
   builder: string;
 }
 

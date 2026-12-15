@@ -14,7 +14,7 @@
       "require": "./dist/index.js"
     }
   },
-  "version": "0.3.7",
+  "version": "1.0.1",
   "repository": {
     "directory": "packages/kms",
     "type": "git",
@@ -36,7 +36,7 @@
   },
   "peerDependenciesMeta": {},
   "engines": {
-    "node": ">= 20"
+    "node": ">= 22"
   },
   "scripts": {
     "pretest": "pnpm run build:code",

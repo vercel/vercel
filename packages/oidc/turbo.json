@@ -7,6 +7,12 @@
     },
     "build:docs": {
       "dependsOn": ["build", "^build"]
+    },
+    "test-unit": {
+      "dependsOn": ["build", "//#generate:cache-keys"]
+    },
+    "type-check": {
+      "dependsOn": ["build", "source"]
     }
   }
 }

@@ -1,16 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
-import { vercelBuildpack } from './distribution';
+import { BUILDPACK_IMAGES, vercelBuildpack } from './distribution';
 import type { BuildpackRuntime } from './registry';
 import { isValidVersion } from './version';
 
 const DEFAULT_RUST_VERSION = '1';
-const RUST_IMAGE_REPOSITORY = 'docker.io/library/rust';
-
-// Keep the build and run images on the same Debian release for glibc compatibility.
-const RUST_BUILD_IMAGE_DISTRO = 'bookworm';
-const RUST_RUN_IMAGE = 'gcr.io/distroless/cc-debian12';
 
 // rustup prefers the legacy file when both exist.
 const RUST_TOOLCHAIN_FILES = ['rust-toolchain', 'rust-toolchain.toml'] as const;
@@ -23,8 +18,8 @@ export const rust: BuildpackRuntime = {
     const version = selectRustVersion(workPath) ?? DEFAULT_RUST_VERSION;
     return {
       version,
-      buildImage: `${RUST_IMAGE_REPOSITORY}:${version}-${RUST_BUILD_IMAGE_DISTRO}`,
-      runImage: RUST_RUN_IMAGE,
+      buildImage: BUILDPACK_IMAGES.rustBuild,
+      runImage: BUILDPACK_IMAGES.run,
     };
   },
   defaultEntrypoint({ workPath, zeroConfig }) {
@@ -36,7 +31,7 @@ export const rust: BuildpackRuntime = {
   },
 };
 
-// Numeric pins select an image tag. The buildpack validates other toolchain requests.
+// Numeric pins label diagnostics; the buildpack installs the requested toolchain.
 function selectRustVersion(workPath: string): string | undefined {
   for (const name of RUST_TOOLCHAIN_FILES) {
     const file = join(workPath, name);

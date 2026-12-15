@@ -28,9 +28,19 @@ export type CervelServeOptions = Pick<BuildOptions, 'workPath'> & {
  */
 export type TypescriptOptions = {
   entrypoint: string;
+  /**
+   * Entrypoints to check in one program instead of `entrypoint`. The caller
+   * passes files that share its extension and nearest tsconfig.json.
+   */
+  entrypoints?: string[];
   workPath: string;
   span: Span;
   nodeVersionMajor?: number;
+  /**
+   * A type each entrypoint's default export must be assignable to:
+   * `declarations` declares the type that `type` names.
+   */
+  defaultExport?: { declarations: string; type: string };
 };
 
 /**

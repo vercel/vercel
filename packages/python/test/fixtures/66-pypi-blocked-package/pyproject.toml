@@ -1,0 +1,14 @@
+[project]
+name = "fixture-pypi-blocked-package"
+version = "0.0.1"
+requires-python = ">=3.12"
+dependencies = [
+  "cowpy",
+]
+
+# vercel.json turns on the PyPI lockfile scanner and blocking, and points
+# VERCEL_MALWARE_MANIFEST_PATH at this fixture's malware-manifest.json instead
+# of the one build-container writes. That manifest names the harmless `cowpy`
+# package pinned in uv.lock, so the build is expected to fail with
+# BLOCKED_PACKAGE before uv installs anything. integration-setup.js holds the
+# expected error message, so there is no probes.json.

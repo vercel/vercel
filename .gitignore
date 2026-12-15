@@ -17,20 +17,23 @@ coverage.lcov
 *~
 *.bak
 *.tgz
-packages/cli/src/util/dev/templates/*.ts
-packages/cli/src/util/constants.ts
-packages/cli/test/**/yarn.lock
-!packages/cli/test/dev/**/yarn.lock
-packages/cli/test/**/node_modules
-packages/cli/test/dev/fixtures/08-hugo/hugo
-packages/cli/test/dev/fixtures/**/dist
-packages/cli/test/dev/fixtures/**/public
-packages/cli/test/dev/fixtures/**/.now
-packages/cli/test/dev/fixtures/**/.vercel
-packages/cli/test/**/.vercel/builders/package.json
-packages/cli/test/**/.vercel/builders/package-lock.json
-!packages/cli/test/fixtures/unit/commands/build/monorepo-detection/**/yarn.lock
-packages/cli/test/fixtures/integration
+# shamu's vendored package artifacts
+!.shamu/artifacts/**/*.tgz
+internals/cli-core/src/util/dev/templates/*.ts
+internals/cli-core/src/util/constants.ts
+packages/cli/help.json
+internals/cli-core/test/**/yarn.lock
+!internals/cli-core/test/dev/**/yarn.lock
+internals/cli-core/test/**/node_modules
+internals/cli-core/test/dev/fixtures/08-hugo/hugo
+internals/cli-core/test/dev/fixtures/**/dist
+internals/cli-core/test/dev/fixtures/**/public
+internals/cli-core/test/dev/fixtures/**/.now
+internals/cli-core/test/dev/fixtures/**/.vercel
+internals/cli-core/test/**/.vercel/builders/package.json
+internals/cli-core/test/**/.vercel/builders/package-lock.json
+!internals/cli-core/test/fixtures/unit/commands/build/monorepo-detection/**/yarn.lock
+internals/cli-core/test/fixtures/integration
 test/lib/deployment/failed-page.txt
 .DS_Store
 .next
@@ -39,6 +42,10 @@ test/lib/deployment/failed-page.txt
 /public
 __pycache__
 .vercel
+# Vercel Automations syncs the scripts in the repository's .vercel/automations
+!/.vercel
+/.vercel/*
+!/.vercel/automations
 .vercel-cli-publish-integrity
 .turbo
 .eslintcache
@@ -50,13 +57,17 @@ junit.xml
 **/target/
 .env*.local
 # CLI "target" subcommand (e.g. vercel target list) is source, not build output
-!packages/cli/src/commands/target/
-!packages/cli/src/commands/target/**
-!packages/cli/src/util/telemetry/commands/target/
-!packages/cli/src/util/telemetry/commands/target/**
+!internals/cli-core/src/commands/target/
+!internals/cli-core/src/commands/target/**
+!internals/cli-core/src/util/telemetry/commands/target/
+!internals/cli-core/src/util/telemetry/commands/target/**
+!internals/cli-core/src/util/target/
+!internals/cli-core/src/util/target/**
 # CLI target command tests
-!packages/cli/test/unit/commands/target/
-!packages/cli/test/unit/commands/target/**
+!internals/cli-core/test/unit/commands/target/
+!internals/cli-core/test/unit/commands/target/**
+!internals/storm-suite/test/commands/target/
+!internals/storm-suite/test/commands/target/**
 .claude/settings.local.json
 .pnpm-store
 .env*

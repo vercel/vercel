@@ -603,6 +603,48 @@ describe('getPageLambdaGroups maxConcurrency', () => {
   });
 });
 
+describe('getPageLambdaGroups perimeter', () => {
+  const perimeterA = 'pmtr_0123456789abcdefghijklmnopqr';
+  const perimeterB = 'pmtr_abcdefghijklmnopqr0123456789';
+
+  it('groups routes with the same perimeter', async () => {
+    const groups = await groupPagesBySize(
+      { 'a.js': MiB, 'b.js': MiB },
+      'nodejs22.x',
+      {
+        version: 1,
+        functions: {
+          '/a': { perimeter: perimeterA },
+          '/b': { perimeter: perimeterA },
+        },
+      } as Parameters<typeof getPageLambdaGroups>[0]['functionsConfigManifest']
+    );
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].perimeter).toBe(perimeterA);
+  });
+
+  it('does not group routes with different perimeters', async () => {
+    const groups = await groupPagesBySize(
+      { 'a.js': MiB, 'b.js': MiB, 'c.js': MiB },
+      'nodejs22.x',
+      {
+        version: 1,
+        functions: {
+          '/a': { perimeter: perimeterA },
+          '/b': { perimeter: perimeterB },
+        },
+      } as Parameters<typeof getPageLambdaGroups>[0]['functionsConfigManifest']
+    );
+
+    expect(groups.map(group => group.perimeter)).toEqual([
+      perimeterA,
+      perimeterB,
+      undefined,
+    ]);
+  });
+});
+
 describe('getGroupMaxUncompressedLambdaSize', () => {
   it('returns the default per-runtime limit for normal groups', () => {
     expect(getGroupMaxUncompressedLambdaSize('nodejs22.x', false)).toBe(

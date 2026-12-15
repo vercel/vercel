@@ -37,5 +37,5 @@ $ yarn build
 Deploy your VuePress application to Vercel
 
 ```bash
-$ vercel
+$ vercel deploy
 ```

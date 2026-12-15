@@ -1,6 +1,7 @@
 package ipc
 
 import (
+	"bytes"
 	"encoding/json"
 	"net"
 	"sync"
@@ -13,6 +14,10 @@ type Client struct {
 	mu      sync.Mutex
 	conn    net.Conn
 	timeout time.Duration
+
+	endBuffer  bytes.Buffer
+	endEncoder *json.Encoder
+	endMessage EndMessage
 }
 
 // Dial connects to the runtime socket. A non-zero timeout bounds the dial and
@@ -37,12 +42,41 @@ func (c *Client) Send(message interface{}) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.writeLocked(append(data, 0))
+}
+
+// SendEnd reuses encoding storage for high-frequency lifecycle completions.
+// It shares Send's serialization and write deadline, including nil-client use.
+func (c *Client) SendEnd(context RequestContext) error {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.endEncoder == nil {
+		c.endEncoder = json.NewEncoder(&c.endBuffer)
+		c.endMessage.Type = "end"
+	}
+	c.endBuffer.Reset()
+	c.endMessage.Payload.Context = context
+	err := c.endEncoder.Encode(&c.endMessage)
+	c.endMessage.Payload.Context = RequestContext{}
+	if err != nil {
+		return err
+	}
+	data := c.endBuffer.Bytes()
+	data[len(data)-1] = 0 // Encoder's terminal newline is the IPC delimiter.
+	return c.writeLocked(data)
+}
+
+// The caller holds mu for deadline updates and the entire frame write.
+func (c *Client) writeLocked(data []byte) error {
 	if c.timeout != 0 {
 		if err := c.conn.SetWriteDeadline(time.Now().Add(c.timeout)); err != nil {
 			return err
 		}
 	}
-	_, err = c.conn.Write(append(data, 0))
+	_, err := c.conn.Write(data)
 	return err
 }
 

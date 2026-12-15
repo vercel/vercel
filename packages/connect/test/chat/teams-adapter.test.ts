@@ -1,4 +1,5 @@
-import { getVercelOidcToken, verifyVercelOidcToken } from '@vercel/oidc';
+import { getVercelOidcToken } from '@vercel/oidc';
+import { verifyVercelOidcToken } from '@vercel/oidc-verify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   connectTeamsAdapter,
@@ -8,6 +9,9 @@ import { deleteTokenCacheEntry } from '../../src/index.js';
 
 vi.mock('@vercel/oidc', () => ({
   getVercelOidcToken: vi.fn().mockResolvedValue('deployment-token'),
+}));
+
+vi.mock('@vercel/oidc-verify', () => ({
   verifyVercelOidcToken: vi.fn(),
 }));
 
@@ -199,7 +203,15 @@ describe('connectTeamsAdapter', () => {
       headers: { authorization: 'Bearer forwarded-token' },
     });
     vi.mocked(verifyVercelOidcToken).mockResolvedValueOnce({
-      payload: { aud: 'https://vercel.com/acme' },
+      payload: {
+        aud: 'https://vercel.com/acme',
+        trigger: {
+          id: 'scl_teams',
+          uid: connector,
+          type: 'microsoft-teams',
+          service: 'microsoft-teams',
+        },
+      },
     } as Awaited<ReturnType<typeof verifyVercelOidcToken>>);
     await expect(config.webhookVerifier(request, '{}')).resolves.toBe(true);
     expect(verifyVercelOidcToken).toHaveBeenCalledWith(

@@ -19,9 +19,12 @@ import {
 
 const directories: string[] = [];
 
+const originalExecPath = process.execPath;
+
 afterEach(() => {
   clearVercelCliLookupCache();
   vi.unstubAllEnvs();
+  setExecPath(originalExecPath);
   for (const directory of directories.splice(0)) {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -103,6 +106,24 @@ function writeLocalVercelPackage(
   return { binPath, cliPath };
 }
 
+function stubHomeDirectory(home: string) {
+  // `os.homedir()` reads `USERPROFILE` on Windows and `HOME` elsewhere.
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+}
+
+function setExecPath(execPath: string) {
+  Object.defineProperty(process, 'execPath', {
+    value: execPath,
+    configurable: true,
+    writable: true,
+  });
+}
+
+function getNodeBinName(): string {
+  return process.platform === 'win32' ? 'node.exe' : 'node';
+}
+
 const windowsOnlyTest = process.platform === 'win32' ? test : test.skip;
 const posixOnlyTest = process.platform === 'win32' ? test.skip : test;
 
@@ -138,6 +159,331 @@ test('finds a local node_modules bin via the prepended PATH', async () => {
     stdout: JSON.stringify({ args: ['project', 'token', 'my-project'] }),
   });
 });
+
+test('ignores project-local bins when localBin is false', async () => {
+  const root = createDirectory();
+  const cwd = path.join(root, 'apps', 'web');
+  const globalBinDir = createDirectory();
+  const { cliPath } = writeLocalVercelPackage(root);
+  const globalBinPath = path.join(globalBinDir, getVercelBinName());
+
+  mkdirSync(cwd, { recursive: true });
+  writeExecutable(globalBinPath, {
+    win32: '@echo off\r\nnode -e "process.stdout.write(\'global\')"\r\n',
+    posix: '#!/bin/sh\necho global\n',
+  });
+
+  expect(
+    await findVercelCli({ cwd, path: globalBinDir, localBin: false })
+  ).toEqual({
+    command: await expectedRealPath(globalBinPath),
+    commandArgs: [],
+    source: 'path',
+  });
+
+  expect(await findVercelCli({ cwd, path: globalBinDir })).toEqual({
+    command: process.execPath,
+    commandArgs: [await expectedRealPath(cliPath)],
+    source: 'local-bin',
+  });
+});
+
+test('ignores PATH entries inside the checkout when localBin is false', async () => {
+  const root = createDirectory();
+  const cwd = path.join(root, 'apps', 'web');
+  const globalBinDir = createDirectory();
+  const checkoutBinDir = path.join(root, 'bin');
+  const checkoutBinPath = path.join(checkoutBinDir, getVercelBinName());
+  const globalBinPath = path.join(globalBinDir, getVercelBinName());
+  const executable = { win32: '@echo off\r\n', posix: '#!/bin/sh\n' };
+
+  writeProjectRoot(root);
+  writeExecutable(checkoutBinPath, executable);
+  writeExecutable(path.join(cwd, getVercelBinName()), executable);
+  writeExecutable(globalBinPath, executable);
+
+  for (const checkoutEntry of [
+    checkoutBinDir,
+    '.',
+    path.join('..', '..', 'bin'),
+  ]) {
+    expect(
+      await findVercelCli({
+        cwd,
+        path: [checkoutEntry, globalBinDir].join(path.delimiter),
+        localBin: false,
+      })
+    ).toEqual({
+      command: await expectedRealPath(globalBinPath),
+      commandArgs: [],
+      source: 'path',
+    });
+  }
+
+  expect(
+    await findVercelCli({
+      cwd,
+      path: [checkoutBinDir, globalBinDir].join(path.delimiter),
+    })
+  ).toEqual({
+    command: await expectedRealPath(checkoutBinPath),
+    commandArgs: [],
+    source: 'path',
+  });
+
+  await expect(
+    execVercelCli([], { cwd, env: { PATH: checkoutBinDir }, localBin: false })
+  ).rejects.toMatchObject({
+    code: 'VERCEL_CLI_NOT_FOUND',
+    message: expect.stringContaining('PATH entry is inside the project'),
+  });
+});
+
+posixOnlyTest(
+  'does not execute a checkout CLI listed in PATH when localBin is false',
+  async () => {
+    const root = createDirectory();
+    const cwd = path.join(root, 'apps', 'web');
+    const globalBinDir = createDirectory();
+    const checkoutBinDir = path.join(root, 'bin');
+    const globalBinPath = path.join(globalBinDir, getVercelBinName());
+
+    writeProjectRoot(root);
+    mkdirSync(cwd, { recursive: true });
+    writeExecutable(path.join(checkoutBinDir, getVercelBinName()), {
+      win32: '@echo off\r\n',
+      posix: '#!/bin/sh\necho checkout\n',
+    });
+    writeExecutable(globalBinPath, {
+      win32: '@echo off\r\n',
+      posix: '#!/bin/sh\necho global\n',
+    });
+
+    const result = await execVercelCli([], {
+      cwd,
+      env: { PATH: [checkoutBinDir, globalBinDir].join(path.delimiter) },
+      localBin: false,
+    });
+
+    expect(result.stdout).toBe('global');
+    expect(result.invocation).toEqual({
+      command: await expectedRealPath(globalBinPath),
+      commandArgs: [],
+      source: 'path',
+    });
+  }
+);
+
+posixOnlyTest(
+  'does not prepend project-local bins to the child PATH when localBin is false',
+  async () => {
+    const root = createDirectory();
+    const cwd = path.join(root, 'apps', 'web');
+    const globalBinDir = createDirectory();
+    const globalBinPath = path.join(globalBinDir, getVercelBinName());
+
+    writeLocalVercelPackage(
+      root,
+      "process.stdout.write(process.env.PATH ?? '')\n"
+    );
+    const localBinDirectory = await expectedRealPath(
+      path.join(root, 'node_modules', '.bin')
+    );
+    mkdirSync(cwd, { recursive: true });
+    writeExecutable(globalBinPath, {
+      win32: '@echo off\r\n',
+      posix: '#!/bin/sh\nprintf "%s" "$PATH"\n',
+    });
+
+    const trusted = await execVercelCli([], {
+      cwd,
+      env: { PATH: globalBinDir },
+      localBin: false,
+    });
+    expect(trusted.invocation).toMatchObject({ source: 'path' });
+    expect(trusted.stdout).not.toContain(localBinDirectory);
+
+    const local = await execVercelCli([], { cwd, env: { PATH: globalBinDir } });
+    expect(local.invocation).toMatchObject({ source: 'local-bin' });
+    expect(local.stdout).toContain(localBinDirectory);
+  }
+);
+
+posixOnlyTest(
+  'strips checkout entries from the child PATH when localBin is false',
+  async () => {
+    const root = createDirectory();
+    const cwd = path.join(root, 'apps', 'web');
+    const globalBinDir = createDirectory();
+    const globalBinPath = path.join(globalBinDir, getVercelBinName());
+    const localBinDirectory = await expectedRealPath(
+      path.join(root, 'node_modules', '.bin')
+    );
+
+    writeLocalVercelPackage(root);
+    mkdirSync(cwd, { recursive: true });
+    writeExecutable(globalBinPath, {
+      win32: '@echo off\r\n',
+      posix: '#!/bin/sh\nprintf "%s" "$PATH"\n',
+    });
+
+    const { stdout = '' } = await execVercelCli([], {
+      cwd,
+      env: {
+        PATH: [localBinDirectory, '.', globalBinDir].join(path.delimiter),
+      },
+      localBin: false,
+    });
+    const entries = stdout.split(path.delimiter);
+
+    expect(entries).not.toContain(localBinDirectory);
+    expect(entries).not.toContain('.');
+    expect(entries).toContain(globalBinDir);
+    expect(entries).toContain(path.dirname(process.execPath));
+  }
+);
+
+test('excludes checkout PATH entries when the home directory is inside the checkout and localBin is false', async () => {
+  const root = createDirectory();
+  const cwd = path.join(root, 'apps', 'web');
+  const globalBinDir = createDirectory();
+  const checkoutBinDir = path.join(root, 'bin');
+  const homeBinDir = path.join(root, '.home', 'bin');
+  const globalBinPath = path.join(globalBinDir, getVercelBinName());
+  const executable = { win32: '@echo off\r\n', posix: '#!/bin/sh\n' };
+
+  writeProjectRoot(root);
+  mkdirSync(cwd, { recursive: true });
+  writeExecutable(path.join(checkoutBinDir, getVercelBinName()), executable);
+  writeExecutable(path.join(homeBinDir, getVercelBinName()), executable);
+  writeExecutable(globalBinPath, executable);
+  stubHomeDirectory(path.join(root, '.home'));
+  // Node under that home directory does not make its other directories trusted.
+  setExecPath(path.join(root, '.home', '.nvm', 'bin', getNodeBinName()));
+
+  for (const lookupCwd of [cwd, root]) {
+    expect(
+      await findVercelCli({
+        cwd: lookupCwd,
+        path: [checkoutBinDir, homeBinDir, globalBinDir].join(path.delimiter),
+        localBin: false,
+      })
+    ).toEqual({
+      command: await expectedRealPath(globalBinPath),
+      commandArgs: [],
+      source: 'path',
+    });
+  }
+});
+
+test('excludes a CLI next to the running Node executable in a checkout that contains the home directory when localBin is false', async () => {
+  const home = createDirectory();
+  const cwd = path.join(home, 'code', 'web');
+  const globalBinDir = createDirectory();
+  const nodeBinDir = path.join(home, '.nvm', 'versions', 'node', 'bin');
+  const globalBinPath = path.join(globalBinDir, getVercelBinName());
+  const executable = { win32: '@echo off\r\n', posix: '#!/bin/sh\n' };
+
+  // A `.git` in the home directory makes it the checkout. The directory with
+  // the running Node executable is inside it, so a `vercel` there could come
+  // from the checkout as well.
+  writeProjectRoot(home);
+  mkdirSync(cwd, { recursive: true });
+  writeExecutable(path.join(nodeBinDir, getVercelBinName()), executable);
+  writeExecutable(globalBinPath, executable);
+  stubHomeDirectory(home);
+  setExecPath(path.join(nodeBinDir, getNodeBinName()));
+
+  for (const lookupCwd of [cwd, home]) {
+    expect(
+      await findVercelCli({
+        cwd: lookupCwd,
+        path: [nodeBinDir, globalBinDir].join(path.delimiter),
+        localBin: false,
+      })
+    ).toEqual({
+      command: await expectedRealPath(globalBinPath),
+      commandArgs: [],
+      source: 'path',
+    });
+  }
+
+  // Without a CLI outside the checkout the lookup fails instead.
+  expect(
+    await findVercelCli({ cwd, path: nodeBinDir, localBin: false })
+  ).toBeNull();
+});
+
+test('ignores relative and node_modules/.bin PATH entries without a project root marker when localBin is false', async () => {
+  const root = createDirectory();
+  const cwd = path.join(root, 'apps', 'web');
+  const globalBinDir = createDirectory();
+  const toolsEntry = path.join('..', '..', 'tools');
+  const ancestorBinDir = path.join(root, 'node_modules', '.bin');
+  const globalBinPath = path.join(globalBinDir, getVercelBinName());
+  const executable = { win32: '@echo off\r\n', posix: '#!/bin/sh\n' };
+
+  mkdirSync(cwd, { recursive: true });
+  writeExecutable(path.join(root, 'tools', getVercelBinName()), executable);
+  writeExecutable(path.join(ancestorBinDir, getVercelBinName()), executable);
+  writeExecutable(globalBinPath, executable);
+
+  expect(
+    await findVercelCli({
+      cwd,
+      path: [toolsEntry, ancestorBinDir, globalBinDir].join(path.delimiter),
+      localBin: false,
+    })
+  ).toEqual({
+    command: await expectedRealPath(globalBinPath),
+    commandArgs: [],
+    source: 'path',
+  });
+
+  const error = await execVercelCli([], {
+    cwd,
+    env: { PATH: [toolsEntry, ancestorBinDir].join(path.delimiter) },
+    localBin: false,
+  }).catch((error: unknown) => error);
+
+  expect(error).toMatchObject({ code: 'VERCEL_CLI_NOT_FOUND' });
+  expect((error as VercelCliError).message).toContain('PATH entry is relative');
+  expect((error as VercelCliError).message).toContain(
+    'PATH entry is a node_modules/.bin directory'
+  );
+});
+
+posixOnlyTest(
+  'strips relative and node_modules/.bin entries from the child PATH without a project root marker',
+  async () => {
+    const root = createDirectory();
+    const cwd = path.join(root, 'apps', 'web');
+    const globalBinDir = createDirectory();
+    const toolsEntry = path.join('..', '..', 'tools');
+    const ancestorBinDir = path.join(root, 'node_modules', '.bin');
+
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(ancestorBinDir, { recursive: true });
+    writeExecutable(path.join(globalBinDir, getVercelBinName()), {
+      win32: '@echo off\r\n',
+      posix: '#!/bin/sh\nprintf "%s" "$PATH"\n',
+    });
+
+    const { stdout = '' } = await execVercelCli([], {
+      cwd,
+      env: {
+        PATH: [ancestorBinDir, toolsEntry, globalBinDir].join(path.delimiter),
+      },
+      localBin: false,
+    });
+    const entries = stdout.split(path.delimiter);
+
+    expect(entries).not.toContain(ancestorBinDir);
+    expect(entries).not.toContain(toolsEntry);
+    expect(entries).toContain(globalBinDir);
+    expect(entries).toContain(path.dirname(process.execPath));
+  }
+);
 
 test('prefers the installed package bin over node_modules/.bin shims', async () => {
   const root = createDirectory();

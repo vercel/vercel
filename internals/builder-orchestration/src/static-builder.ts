@@ -1,8 +1,8 @@
-import minimatch from 'minimatch';
+import minimatch, { Minimatch } from 'minimatch';
 import { resolve } from 'path';
 import {
   FileBlob,
-  createDaemonStaticFileFilter,
+  createStaticPublishFilter,
   MANIFEST_FILENAME,
   MANIFEST_VERSION,
   getReportedServiceType,
@@ -11,15 +11,37 @@ import {
 import type {
   BuildV2,
   Diagnostics,
+  File,
   Files,
   ShouldServe,
 } from '@vercel/build-utils';
 
 export const version = 2;
 
-const ALWAYS_EXCLUDED_PREFIXES = ['.git/', 'node_modules/'];
-const DEFAULT_EXCLUDED_FILES = [
+/** Read by container builds from the uploaded source, never published. */
+export const CONTAINER_IGNORE_FILES = [
+  '**/.dockerignore',
+  '**/.containerignore',
+];
+
+/**
+ * Project files that should never be served as static assets, such as
+ * dependencies, env files, lockfiles, and Vercel config. Patterns are relative
+ * to the directory being published.
+ *
+ * `@vercel/static` always skips these. `@vercel/static-build` only skips them
+ * when it publishes the project root, because a build output directory like
+ * `dist` contains only generated files.
+ */
+export const STATIC_EXCLUDED_FILES = [
+  '.git/**',
+  '.vercel/**',
+  '.vercel_build_output/**',
+  'node_modules/**',
+  '.env*',
+  '.env*/**',
   '.gitignore',
+  ...CONTAINER_IGNORE_FILES,
   'package.json',
   'package-lock.json',
   'yarn.lock',
@@ -27,17 +49,42 @@ const DEFAULT_EXCLUDED_FILES = [
   'bun.lock',
   'bun.lockb',
   'README.md',
+  'vercel.json',
+  'vercel.toml',
+  'vercel.ts',
+  'vercel.mts',
+  'vercel.js',
+  'vercel.mjs',
+  'vercel.cjs',
+  '.vercelignore',
+  'now.json',
+  '.nowignore',
 ];
 
+function normalizeGlobs(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : typeof value === 'string'
+      ? [value]
+      : [];
+}
+
+/** Matches project-relative paths against `excludeFiles`. */
+export function createExcludeFilesMatcher(
+  excludeFiles: unknown
+): (srcFilename: string) => boolean {
+  // Compile each pattern once; `minimatch()` recompiles on every call.
+  const matchers = normalizeGlobs(excludeFiles).map(
+    pattern => new Minimatch(pattern, { dot: true })
+  );
+  return srcFilename => matchers.some(matcher => matcher.match(srcFilename));
+}
+
 export function createStaticBuilder(vercelConfigExtensions: readonly string[]) {
-  const alwaysExcludedFiles = [
-    'vercel.json',
-    'vercel.toml',
+  const isStaticExcluded = createExcludeFilesMatcher([
+    ...STATIC_EXCLUDED_FILES,
     ...vercelConfigExtensions.map(ext => `vercel.${ext}`),
-    '.vercelignore',
-    'now.json',
-    '.nowignore',
-  ];
+  ]);
 
   const build: BuildV2 = async ({
     entrypoint,
@@ -47,17 +94,21 @@ export function createStaticBuilder(vercelConfigExtensions: readonly string[]) {
     meta = {},
     service,
   }) => {
-    const output: Files = {};
+    const candidates: Array<
+      [filename: string, srcFilename: string, file: File]
+    > = [];
     const outputDirectory = config.zeroConfig ? config.outputDirectory : '';
-    const canPublish = meta.daemonContext
-      ? await createDaemonStaticFileFilter({
-          context: meta.daemonContext,
-          publishPath: resolve(workPath, outputDirectory || '.'),
-          serviceName: service?.name,
-        })
-      : undefined;
+    const isExcluded = createExcludeFilesMatcher(config.excludeFiles);
+    const filter =
+      meta.daemonContext || meta.servicesContext
+        ? await createStaticPublishFilter({
+            meta,
+            publishPath: resolve(workPath, outputDirectory || '.'),
+            serviceName: service?.name,
+          })
+        : undefined;
 
-    for (const [srcFilename, fileFsRef] of Object.entries(files)) {
+    for (const [srcFilename, file] of Object.entries(files)) {
       if (
         entrypoint &&
         !(
@@ -65,6 +116,9 @@ export function createStaticBuilder(vercelConfigExtensions: readonly string[]) {
           minimatch(srcFilename, entrypoint, { dot: true })
         )
       ) {
+        continue;
+      }
+      if (isExcluded(srcFilename)) {
         continue;
       }
 
@@ -81,20 +135,26 @@ export function createStaticBuilder(vercelConfigExtensions: readonly string[]) {
         }
       }
 
-      if (
-        ALWAYS_EXCLUDED_PREFIXES.some(prefix => filename.startsWith(prefix)) ||
-        alwaysExcludedFiles.includes(filename) ||
-        DEFAULT_EXCLUDED_FILES.includes(filename) ||
-        filename.startsWith('.env')
-      ) {
+      if (isStaticExcluded(filename)) {
         continue;
       }
 
-      if (!canPublish || (await canPublish(resolve(workPath, srcFilename)))) {
-        output[filename] = fileFsRef;
-      }
+      candidates.push([filename, srcFilename, file]);
     }
 
+    const publishable = filter
+      ? await Promise.all(
+          candidates.map(([, srcFilename]) =>
+            filter.canPublish(resolve(workPath, srcFilename))
+          )
+        )
+      : undefined;
+    const output: Files = {};
+    candidates.forEach(([filename, , file], i) => {
+      if (!publishable || publishable[i]) output[filename] = file;
+    });
+
+    filter?.report({ published: Object.keys(output).length });
     return { output };
   };
 

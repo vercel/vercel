@@ -1,6 +1,6 @@
 {
   "name": "@vercel/cli-config",
-  "version": "0.3.4",
+  "version": "0.5.1",
   "description": "Shared core utilities for Vercel global configuration",
   "license": "Apache-2.0",
   "homepage": "https://vercel.com/docs/projects/project-configuration/global-configuration",
@@ -17,7 +17,8 @@
   },
   "private": false,
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "build": "tsc && node build.mjs",
@@ -27,11 +28,11 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "zod": "4.1.11",
-    "xdg-app-paths": "5"
+    "zod": "^4.6.6",
+    "xdg-app-paths": "5.1.0"
   },
   "devDependencies": {
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "ts-to-zod": "^3",
     "vite": "6.4.3",
     "vitest": "4.1.10"

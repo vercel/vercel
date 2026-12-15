@@ -1,0 +1,14 @@
+{
+  "probes": [
+    {
+      "path": "/",
+      "status": 200,
+      "mustContain": "\"kept\":\"kept RANDOMNESS_PLACEHOLDER\""
+    },
+    {
+      "path": "/",
+      "status": 200,
+      "mustContain": "\"ignoredFilePresent\":false"
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import { generateScheduleId, scheduleExecutionId } from './ids';
 import {
   SINGLE_AT_PAST_GRACE_MS,
   dispatchDeadline,
+  minimumCronCadenceMinutes,
   nextCronOccurrence,
   nextOccurrence,
   normalizeSingleAt,
@@ -28,8 +29,8 @@ import {
 // delays to Node, which would silently turn overflowing timeouts into 1ms.
 const MAX_TIMER_DELAY = 60_000;
 
-// Matches subscriber-dispatch-schedules: never jitter into the window's last seconds.
-const JITTER_END_BUFFER_SECONDS = 10;
+// Like resolveDispatchJitterMinutes, schedules without jitter use one minute.
+const DEFAULT_JITTER_MINUTES = 1;
 
 export interface ScheduleBrokerOptions extends ScheduleScope {
   dispatch: (invocation: ScheduleDispatch) => void | Promise<void>;
@@ -37,6 +38,11 @@ export interface ScheduleBrokerOptions extends ScheduleScope {
   onError: (error: unknown, invocation: ScheduleDispatch) => void;
   now?: () => number;
   random?: () => number;
+  /**
+   * Jitter in minutes for schedules that don't set one. Defaults to one minute.
+   * Pass 0 to deliver them at their nominal time.
+   */
+  defaultJitter?: number;
 }
 
 interface Entry {
@@ -45,6 +51,13 @@ interface Entry {
   next?: number;
   lastScheduledAt?: number;
   consumed: boolean;
+  /**
+   * Occurrences waiting out their jitter: nominal time to due time. Like the
+   * hosted dispatcher's delayed message, an occurrence belongs to this schedule
+   * ID, so it is dropped when the schedule is deleted, even if one with the
+   * same name is re-created. Whether it fires, and with which definition, is
+   * decided from the schedule's state when it falls due.
+   */
   pending: Map<number, number>;
   controllers: Set<AbortController>;
 }
@@ -221,6 +234,7 @@ export class ScheduleBroker {
   private readonly scope: ScheduleScope;
   private readonly now: () => number;
   private readonly random: () => number;
+  private readonly defaultJitter: number;
   private timer?: ReturnType<typeof setTimeout>;
   private running = false;
   private closed = false;
@@ -240,6 +254,14 @@ export class ScheduleBroker {
     }
     this.now = options.now ?? Date.now;
     this.random = options.random ?? Math.random;
+    this.defaultJitter = options.defaultJitter ?? DEFAULT_JITTER_MINUTES;
+    if (
+      !Number.isInteger(this.defaultJitter) ||
+      this.defaultJitter < 0 ||
+      this.defaultJitter > 15
+    ) {
+      invalid('Default jitter must be an integer from 0 to 15 minutes');
+    }
   }
 
   start(): void {
@@ -471,7 +493,10 @@ export class ScheduleBroker {
     this.running = false;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
-    for (const entry of this.entries.values()) this.cancel(entry);
+    for (const entry of this.entries.values()) {
+      this.cancel(entry);
+      entry.pending.clear();
+    }
     await Promise.allSettled([...this.inFlight]);
   }
 
@@ -625,9 +650,50 @@ export class ScheduleBroker {
     return Math.max(this.now(), (entry?.lastScheduledAt ?? -Infinity) + 1);
   }
 
+  /**
+   * The schedule's jitter in minutes, or the default for schedules without
+   * one, capped at a cron's minimum cadence like an explicit jitter.
+   */
+  private effectiveJitter(schedule: Schedule): number {
+    if (schedule.jitter !== undefined) return schedule.jitter;
+    const { expression, timezone } = schedule;
+    if (this.defaultJitter === 0 || expression.type !== 'cron') {
+      return this.defaultJitter;
+    }
+    return Math.min(
+      this.defaultJitter,
+      minimumCronCadenceMinutes(expression.cron, timezone)
+    );
+  }
+
+  /**
+   * Record an occurrence and sample when it falls due. Unlike the hosted
+   * dispatcher, which holds back the window's last 10 seconds so it doesn't
+   * deliver late, the whole window is used: there's no late delivery locally.
+   */
+  private materialize(entry: Entry, at: number): void {
+    entry.lastScheduledAt = at;
+    const window = this.effectiveJitter(entry.schedule) * 60;
+    const offset =
+      window === 0 ? 0 : Math.floor(this.random() * (window + 1)) * 1000;
+    entry.pending.set(at, at + offset);
+  }
+
+  /** Whether the schedule, as it is now, fires at the nominal time. */
+  private occursAt(entry: Entry, at: number): boolean {
+    const { expression, timezone, state } = entry.schedule;
+    if (state !== 'active') return false;
+    if (expression.type === 'single') {
+      return (
+        !entry.consumed && singleOccurrence(expression.at, timezone) === at
+      );
+    }
+    return nextCronOccurrence(expression.cron, timezone, at - 1) === at;
+  }
+
+  /** Pending occurrences survive; they are checked when they fall due. */
   private cancel(entry: Entry): void {
     entry.next = undefined;
-    entry.pending.clear();
     for (const controller of entry.controllers) controller.abort();
     entry.controllers.clear();
   }
@@ -662,18 +728,12 @@ export class ScheduleBroker {
     this.expireActivations();
     const now = this.now();
     for (const entry of this.entries.values()) {
-      const { expression, timezone, jitter } = entry.schedule;
+      const { expression, timezone } = entry.schedule;
       if (entry.next !== undefined && entry.next <= now) {
         const at = entry.next;
-        entry.lastScheduledAt = at;
-        const offset =
-          jitter === undefined
-            ? 0
-            : Math.floor(
-                this.random() *
-                  (Math.max(0, jitter * 60 - JITTER_END_BUFFER_SECONDS) + 1)
-              ) * 1000;
-        entry.pending.set(at, at + offset);
+        if (at > (entry.lastScheduledAt ?? -Infinity)) {
+          this.materialize(entry, at);
+        }
         entry.next =
           expression.type === 'cron'
             ? nextCronOccurrence(expression.cron, timezone, now)
@@ -682,8 +742,17 @@ export class ScheduleBroker {
       for (const [at, due] of entry.pending) {
         if (due > now) continue;
         entry.pending.delete(at);
+        // Decided by the schedule's state now, not at the nominal time: it may
+        // have been disabled or changed since.
+        if (!this.occursAt(entry, at)) continue;
         // After sleep, an occurrence superseded by the cron's next one is skipped.
-        const expiresAt = dispatchDeadline(expression, timezone, jitter, at);
+        const { expression, timezone } = entry.schedule;
+        const expiresAt = dispatchDeadline(
+          expression,
+          timezone,
+          this.effectiveJitter(entry.schedule),
+          at
+        );
         if (expiresAt !== undefined && now > expiresAt) continue;
         void this.dispatch(entry, at, 'scheduled');
       }

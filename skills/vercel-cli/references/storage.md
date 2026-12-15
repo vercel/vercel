@@ -2,7 +2,7 @@
 
 Storage lifecycle, project connections, and Blob file operations are separate. Creating a store does not necessarily connect it to a project; disconnecting does not delete the store; emptying Blob contents is different from removing the store itself.
 
-Marketplace resources can appear in the unified storage listing while their creation/deletion belongs to the integration lifecycle. See [Integrations](integrations.md) rather than forcing a first-party store operation onto a provider resource.
+Marketplace resources can appear in the unified storage listing while their creation/deletion belongs to the integration lifecycle. First-party store creation covers only Blob and Global Config; a Redis, Postgres, or other provider database is created by installing it from the Marketplace (`vercel install`). See [Integrations](integrations.md) rather than forcing a first-party store operation onto a provider resource.
 
 Store names can collide across products. Resolve the store ID/type and team from returned candidates instead of assuming the first name match is correct.
 

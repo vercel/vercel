@@ -22,7 +22,13 @@ async function readFileOrNull(file: string) {
 }
 
 export async function readConfigFile<T>(
-  files: string | string[]
+  files: string | string[],
+  {
+    silent = false,
+  }: {
+    /** Don't log files that can't be parsed. */
+    silent?: boolean;
+  } = {}
 ): Promise<T | null> {
   files = Array.isArray(files) ? files : [files];
 
@@ -45,7 +51,9 @@ export async function readConfigFile<T>(
           return parsedYaml ?? null;
         }
       } catch (_error: unknown) {
-        console.log(`Error while parsing config file: "${name}"`);
+        if (!silent) {
+          console.log(`Error while parsing config file: "${name}"`);
+        }
       }
     }
   }

@@ -3,7 +3,7 @@
     {
       "path": "/",
       "status": 200,
-      "mustContain": "version:go1.21."
+      "mustContain": "version:go1.27.3:"
     },
     {
       "path": "/",

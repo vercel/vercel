@@ -26,6 +26,8 @@ describe('determineAgent', () => {
     vi.stubEnv('COPILOT_MODEL', '');
     vi.stubEnv('COPILOT_ALLOW_ALL', '');
     vi.stubEnv('COPILOT_GITHUB_TOKEN', '');
+    vi.stubEnv('COPILOT_CLI', '');
+    vi.stubEnv('COPILOT_AGENT_SESSION_ID', '');
   });
 
   afterEach(() => {
@@ -106,8 +108,8 @@ describe('determineAgent', () => {
       });
     });
 
-    it('detects github copilot from COPILOT_MODEL', async () => {
-      vi.stubEnv('COPILOT_MODEL', 'gpt-5');
+    it('detects github copilot from COPILOT_CLI', async () => {
+      vi.stubEnv('COPILOT_CLI', '1');
 
       const result = await determineAgent();
       expect(result).toEqual({
@@ -116,24 +118,31 @@ describe('determineAgent', () => {
       });
     });
 
-    it('detects github copilot from COPILOT_ALLOW_ALL', async () => {
+    it('detects github copilot from COPILOT_AGENT_SESSION_ID', async () => {
+      vi.stubEnv(
+        'COPILOT_AGENT_SESSION_ID',
+        'b9f2c1d4-0000-4000-8000-000000000000'
+      );
+
+      const result = await determineAgent();
+      expect(result).toEqual({
+        isAgent: true,
+        agent: { name: KNOWN_AGENTS.GITHUB_COPILOT },
+      });
+    });
+
+    it('does not detect an agent from Copilot settings in a shell profile', async () => {
+      vi.stubEnv('COPILOT_MODEL', 'openai/gpt-5');
       vi.stubEnv('COPILOT_ALLOW_ALL', 'true');
-
-      const result = await determineAgent();
-      expect(result).toEqual({
-        isAgent: true,
-        agent: { name: KNOWN_AGENTS.GITHUB_COPILOT },
-      });
-    });
-
-    it('detects github copilot from COPILOT_GITHUB_TOKEN', async () => {
       vi.stubEnv('COPILOT_GITHUB_TOKEN', 'ghp_xxx');
+      vi.stubEnv(
+        'COPILOT_PROVIDER_BASE_URL',
+        'https://ai-gateway.vercel.sh/v1'
+      );
+      vi.stubEnv('COPILOT_PROVIDER_API_KEY', 'vck_xxx');
 
       const result = await determineAgent();
-      expect(result).toEqual({
-        isAgent: true,
-        agent: { name: KNOWN_AGENTS.GITHUB_COPILOT },
-      });
+      expect(result).toEqual({ isAgent: false, agent: undefined });
     });
   });
 
@@ -446,9 +455,7 @@ describe('determineAgent', () => {
       vi.stubEnv('OPENCODE_CLIENT', 'opencode');
       vi.stubEnv('CLAUDE_CODE', '1');
       vi.stubEnv('REPL_ID', '1');
-      vi.stubEnv('COPILOT_MODEL', 'gpt-5');
-      vi.stubEnv('COPILOT_ALLOW_ALL', 'true');
-      vi.stubEnv('COPILOT_GITHUB_TOKEN', 'ghp_xxx');
+      vi.stubEnv('COPILOT_CLI', '1');
       mockFs({
         '/opt/.devin': mockFs.directory({
           mode: 0o755,
@@ -472,9 +479,7 @@ describe('determineAgent', () => {
       vi.stubEnv('OPENCODE_CLIENT', 'opencode');
       vi.stubEnv('CLAUDE_CODE', '1');
       vi.stubEnv('REPL_ID', '1');
-      vi.stubEnv('COPILOT_MODEL', 'gpt-5');
-      vi.stubEnv('COPILOT_ALLOW_ALL', 'true');
-      vi.stubEnv('COPILOT_GITHUB_TOKEN', 'ghp_xxx');
+      vi.stubEnv('COPILOT_CLI', '1');
       mockFs({
         '/opt/.devin': mockFs.directory({
           mode: 0o755,
@@ -497,9 +502,7 @@ describe('determineAgent', () => {
       vi.stubEnv('OPENCODE_CLIENT', 'opencode');
       vi.stubEnv('CLAUDE_CODE', '1');
       vi.stubEnv('REPL_ID', '1');
-      vi.stubEnv('COPILOT_MODEL', 'gpt-5');
-      vi.stubEnv('COPILOT_ALLOW_ALL', 'true');
-      vi.stubEnv('COPILOT_GITHUB_TOKEN', 'ghp_xxx');
+      vi.stubEnv('COPILOT_CLI', '1');
       mockFs({
         '/opt/.devin': mockFs.directory({
           mode: 0o755,

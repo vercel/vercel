@@ -1,5 +1,194 @@
 # @vercel/build-utils
 
+## 15.14.0
+
+### Minor Changes
+
+- 75c70c6: Add `turbo setup` to `vercel build`. When a repository opts into Turborepo managed tool provisioning (`turbo.lock` or `futureFlags.experimentalSetup`), `vc build` runs `turbo setup` and applies the environment from `turbo exec --print-env=json`, skipping Corepack and package-manager PATH overrides.
+
+  `runNpmInstall` honors `VERCEL_INSTALL_COMPLETED` when `meta` is omitted. A turbo setup workspace install skips later installs that share that lockfile, and still installs a service that has its own install root.
+
+### Patch Changes
+
+- 22e53a8: Parallelize GitHub Actions E2E test suites across and within runners:
+
+  - Harden `test/lib/deployment/` helpers: isolate failure page dumps to unique temp files, coalesce token refresh requests, and add jittered HTTP 429 `Retry-After` backoff for Vercel API requests. Project names stay the fixture directory basename so deployments keep using the existing e2e projects.
+  - Add shared `vitest.e2e.config.mts` (`maxWorkers: 4`, `maxConcurrency: 8`, overridable via `E2E_MAX_WORKERS` / `E2E_MAX_CONCURRENCY`) for I/O-bound remote deployment suites and convert `@vercel/build-utils` and `@vercel/remix-builder` deployment loops to `it.concurrent`.
+  - Split monolithic `internals/cli-core` `test/build-integration/index.test.ts` into 5 thematic test files (7 total) and split `test/dev/integration-{1..9}.test.ts` into 21 balanced files (23 total).
+  - Expand and stripe fixture groups in `@vercel/python`, `@vercel/static-build`, `@vercel/container`, `@vercel-internals/service-topology`, `@vercel/node`, `@vercel/go`, and `@vercel/rust`, and shard `test-e2e-artifacts` suites (`examples`, `@vercel/container`, `@vercel-internals/service-topology`, `@vercel/rust`) via Vitest `--shard` in `utils/chunk-tests.js`.
+  - Start `@vercel/next` builder shards first in the artifact matrix (capped at 75 parallel jobs), and pack Windows `test-build-integration` files into at most 4 jobs per Node version.
+
+## 15.13.0
+
+### Minor Changes
+
+- a5dd3aa: Accept `perimeter` on daemons in `vercel.json` and write it to the daemon's Build Output API descriptor, so the daemon runs inside that perimeter.
+- dcc9399: Accept top-level `subscribers` and bare `queue/v1` markers in function `triggers` or `experimentalTriggers` in `vercel.json`.
+
+## 15.12.1
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+
+## 15.12.0
+
+### Minor Changes
+
+- ffcf491: With `VERCEL_CONTAINER_OCI_LAYOUT=1`, `publishContainerImages: true` publishes Dockerfile images to Vercel Container Registry without replacing the OCI layout used for deployment. This also applies to Dockerfile-backed command schedules.
+
+### Patch Changes
+
+- 247d749: Next.js Go routes and middleware now ignore `publishContainerImages` in `vercel.json`. They export an OCI layout when `VERCEL_CONTAINER_OCI_LAYOUT=1` and otherwise publish to Vercel Container Registry. Dockerfile builds are unchanged.
+
+## 15.11.0
+
+### Minor Changes
+
+- 683841a: Accept `triggers` in `vercel.json` `functions` (including service functions) as the stable name of `experimentalTriggers`, with the same fields. `vercel build`, `vercel dev`, and `vercel deploy` send and read it as `experimentalTriggers`. A function that sets both is rejected. `@vercel/build-utils` exports `normalizeFunctionTriggers`.
+
+## 15.10.0
+
+### Minor Changes
+
+- b0e7468: Support prebuilt Vercel Container Registry `image` on command schedules in `vercel.json`, deriving an image with `schedules-command-dispatcher` on top of the prebuilt image.
+
+### Patch Changes
+
+- be58945: Allow digits after the first character in service, daemon, and schedule service names.
+- bfbd4ee: `publishContainerImages` in `vercel.json` (top-level, `services.<name>`, and `builds[].config`) now also pushes the container images of Next.js `route.go` handlers to Vercel Container Registry when OCI layout output is enabled.
+
+## 15.9.0
+
+### Minor Changes
+
+- d4d8d04: Mark where installing dependencies and building start in the build log when the build container sets `VERCEL_BUILD_STEP_MARKERS=1`, so it can split the log into steps.
+
+## 15.8.0
+
+### Minor Changes
+
+- fe950dd: Add `publishContainerImages` option in `vercel.json` (top-level, `services.<name>`, `schedules.<name>`, and `builds[].config`) to push Dockerfile images to Vercel Container Registry when OCI layout output is enabled.
+
+### Patch Changes
+
+- a2c81d5: Pass the active `python3`/`python` executable path via `--python` in `runPipInstall` so `uv pip install --target` matches the interpreter used during builds.
+
+## 15.7.0
+
+### Minor Changes
+
+- 4f832e2: Services now take a proxy field with the same shape as the top-level proxy.
+- 04322ca: A `ContainerImage` output can carry its image as an OCI image layout: `image: { type: 'oci-layout', path }` names the layout's directory inside the function, and `files` holds the layout's files. `vercel build` moves those files into the function's directory and writes `image` to the function's `.vc-config.json`. No builder returns a layout yet.
+
+  The CLI also handles a builder that returns a `ContainerImage`: `vercel dev` and a service build that runs in a forked worker restore it, and a queue-backed service keeps its queue subscriptions.
+
+## 15.6.0
+
+### Minor Changes
+
+- f64d637: Add `image` to `services.<name>` and `daemons.<name>` in `vercel.json` to run a prebuilt Vercel Container Registry image instead of building one. An image without a tag or digest runs `:latest`, written explicitly into the Build Output; a tag, a digest, or both are kept as written. An image service or daemon needs no `root` or `entrypoint`, can't set build settings or `functions`, and runs its image even when a Dockerfile is in the same folder. `vercel dev` pulls an image service's image. When the pull fails, it runs a local copy with a warning; with no local copy, it fails and asks you to run `vercel vcr login docker` when the pull isn't authorized.
+
+### Patch Changes
+
+- 5bb1bbf: Schedules with an `entrypoint` accept `bindings` to services in the same deployment, like daemons.
+
+## 15.5.0
+
+### Minor Changes
+
+- 200bff2: Add support for `functions[glob].perimeter` in `vercel.json` and preserve it in function build output.
+
+  ```json
+  {
+    "functions": {
+      "api/private/*.js": {
+        "perimeter": "pmtr_0123456789abcdefghijklmnopqr"
+      }
+    }
+  }
+  ```
+
+  Functions without a perimeter keep their existing behavior.
+
+  Keep functions with different perimeters in separate CLI bundles, including when bundling is forced.
+
+### Patch Changes
+
+- a35a659: A schedule whose `entrypoint` has no `run` must set `runtime`: `"python"` for a module path, such as `"jobs": { "root": "jobs", "entrypoint": "tasks", "runtime": "python" }`, or `"node"` for a `.js`, `.mjs`, `.ts`, `.mts` or `.cts` file, such as `"jobs": { "root": "jobs", "entrypoint": "cleanup.ts", "runtime": "node" }`. The build no longer guesses the runtime from the entrypoint. `runtime` is rejected with `run` or without `entrypoint`.
+- 88289f2: Name schedule functions after their settings with `getScheduleFunction` from `@vercel/build-utils`, which other builders can share. Python schedule functions keep their names.
+
+## 15.4.2
+
+### Patch Changes
+
+- f32d550: The log line for a `pnpm-lock.yaml` with lockfile version 9 lists pnpm@12.x as a possible generator. The line listed only pnpm@9.x, pnpm@10.x and pnpm@11.x, although pnpm 12 writes the same lockfile version.
+
+## 15.4.1
+
+### Patch Changes
+
+- 5101269: Emit package manifests for daemon builds.
+- 9d50eb8: Run JavaScript and TypeScript schedules from a file's default export. A schedule whose `entrypoint` is a `.js`, `.mjs`, `.ts`, `.mts` or `.cts` file, such as `"jobs": { "root": "jobs", "entrypoint": "cleanup.ts" }`, builds as a `@vercel/backends` service named after the schedule, in its `root`. The file's `export const config` sets the `schedule`, `timezone`, `jitter`, `maxDuration` and `regions`, and the schedule is named `<service>.<file name>`, or `<service>.<name>` when `config` sets `name`. Each firing calls the default export with the schedule's metadata. An app build that picks a schedule's entrypoint, such as `server.ts` with the Node preset, fails. Node.js schedules are experimental: the build requires the environment variable `VERCEL_EXPERIMENTAL_NODE_SCHEDULES=1`.
+- 160d952: Run Python schedules in-process from the `@schedule` handlers a module declares. A schedule whose `entrypoint` is a Python module path, such as `"jobs": { "root": "jobs", "entrypoint": "tasks" }`, builds as a service named after the schedule, in its `root` like a command schedule. The build imports the module and creates a schedule for each `@schedule`, named `<service>.<schedule name>`, with its cron, timezone, and jitter. A schedule can set the `max_duration` and `regions` of its function. Schedules with the same settings share a function, which runs the handler of the schedule that each firing names: `schedules` for schedules that set none, and a name from the settings for each other combination, such as `schedules-fra1-15m`. A module entrypoint rejects `schedule`, `timezone`, and `jitter`. Python schedules are experimental: the build requires the environment variable `VERCEL_EXPERIMENTAL_PYTHON_SCHEDULES=1`.
+
+  `@vercel/build-utils` builders can return `schedules` from `build`.
+
+## 15.4.0
+
+### Minor Changes
+
+- 598ca10: Rename `command` to `run` in `vercel.json` schedules. `run` takes the same argument array and has the same rules: it requires a Dockerfile or Containerfile `entrypoint` and a `root`. `command` is no longer accepted. The container builder now passes a schedule's `run` command to the dispatcher as `VERCEL_SCHEDULE_RUN_COMMAND` instead of `VERCEL_SCHEDULE_COMMAND`.
+
+### Patch Changes
+
+- 4a4ac86: With `VERCEL_EXPERIMENTAL_BUILD_CONCURRENCY`, uv workspaces declared with any TOML syntax, and vlt workspaces, are now recognized as shared install scopes, so their services' builds no longer run alongside each other's installs. `readConfigFile()` accepts a `silent` option to skip logging files it can't parse.
+- d92b1fb: Remove schedule entrypoints that run a `.py` or JavaScript file as a script per firing. A schedule with an `entrypoint` now requires `run`, and runs as a command schedule. `vercel dev` warns about command schedules and runs the rest of the project, instead of failing.
+
+  `@vercel/build-utils` no longer exports `getScheduleFunctionPath`, `ScheduleFunctionBuildConfig`, or `ScheduleFunctionEntrypoint`.
+
+## 15.3.0
+
+### Minor Changes
+
+- e29c83e: Container services and daemons can build one stage of a multi-stage Dockerfile by naming it after `#` in `entrypoint`, like `Dockerfile#worker` (`docker build --target worker`), so several of them can share one Dockerfile. Command schedules accept the same `entrypoint` form.
+- e9320e2: Accept the keyless `method` rule in `experimentalBypassFor`.
+
+  ```ts
+  experimentalBypassFor: [{ type: 'method', value: 'POST' }];
+  ```
+
+  Like `host`, a `method` rule matches its `value` against the request itself and
+  takes no `key`. The proxy already honors it, which lets Next.js replace the
+  `next-action` / `content-type` header pair it emits for Server Actions with a
+  single method rule. `PrerenderExperimentalBypassFor` extends the existing bypass
+  rules with method matching while route `HasField` conditions stay unchanged.
+  Method rules must define a `value`; omitted or `undefined` values are rejected.
+
+### Patch Changes
+
+- a995013: Build Dockerfile command schedules as private container services rooted at the schedule's `root`, using existing schedule triggers and Build Output API targets. The service root is the schedule image's build context. Reject top-level `functions` keys that name a command schedule's Dockerfile, and exclude service files from unused-function matching. Keep command schedule sources out of static output like daemon sources, through a new `servicesContext` build meta field. `createStaticPublishFilter` replaces `createDaemonStaticFileFilter` and reads both fields from `meta`. Reject schedule roots and Dockerfiles that resolve outside the project.
+- ffeca14: Remove the expired `VERCEL_ALLOW_DISCONTINUED_NODEJS20` escape hatch.
+- a7f771b: Prevent a static service from publishing other services' source files. Static publishing now skips files under the roots of the project's other services, for example a backend at `server/` when a static service publishes `.`, and warns which service roots were skipped. Publishing a directory that is another service's root fails the build with `INVALID_SERVICE_ROOT`, asking to set `outputDirectory`.
+
+## 15.2.1
+
+### Patch Changes
+
+- 8e49a01: Record each build's workspace in deploy-manifest.json.
+
+## 15.2.0
+
+### Minor Changes
+
+- cd2647b: Use Node.js 26 by default and for matching broad engine ranges without an environment variable.
+
+## 15.1.1
+
+### Patch Changes
+
+- 11a7991: Record service and daemon counts, build concurrency, and per-build timing totals on the `vc.doBuild` span, and the service name, runtime, and kind on each service or daemon `vc.builder` span. Spans now expose their duration once stopped.
+
 ## 15.1.0
 
 ### Minor Changes

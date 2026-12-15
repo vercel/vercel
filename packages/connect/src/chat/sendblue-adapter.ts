@@ -35,6 +35,6 @@ export function connectSendblueAdapter(
 ): ConnectSendblueAdapterConfig {
   return {
     ...createConnectSendblueConfig(connector, params, options),
-    webhookVerifier: createConnectWebhookVerifier(),
+    webhookVerifier: createConnectWebhookVerifier({ connector }),
   };
 }

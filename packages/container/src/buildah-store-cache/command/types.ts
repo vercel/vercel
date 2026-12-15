@@ -3,8 +3,14 @@ export interface BuildahStorePaths {
   blobInfoCache: string;
 }
 
+export interface PrewarmOptions {
+  graphRoot: string;
+  buildahArgs: string[];
+}
+
 export interface ExtractOptions extends BuildahStorePaths {
   archive: string;
+  prewarm: PrewarmOptions;
 }
 
 export interface RestoreOptions extends ExtractOptions {
@@ -12,7 +18,8 @@ export interface RestoreOptions extends ExtractOptions {
   marker: string;
 }
 
-export interface SaveOptions extends ExtractOptions {
+export interface SaveOptions extends BuildahStorePaths {
+  archive: string;
   stateDirectory: string;
   threads: number;
   buildahArgs: string[];
@@ -23,8 +30,13 @@ export interface CleanupOptions {
   buildahArgs: string[];
 }
 
+export interface PrewarmResult {
+  durationMs: number;
+  error?: string;
+}
+
 export type RestoreResult =
-  | { status: 'hit'; bytes: number }
+  | { status: 'hit'; bytes: number; prewarm: PrewarmResult }
   | { status: 'miss'; reason: string }
   | { status: 'warm' | 'skipped' };
 

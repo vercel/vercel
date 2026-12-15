@@ -1,0 +1,18 @@
+{
+  "services": {
+    "py-a": {
+      "root": "services/py-a",
+      "runtime": "python",
+      "framework": "python",
+      "entrypoint": "main.py",
+      "buildCommand": "node ../../barrier.js py-a py-b"
+    },
+    "py-b": {
+      "root": "services/py-b",
+      "runtime": "python",
+      "framework": "python",
+      "entrypoint": "main.py",
+      "buildCommand": "node ../../barrier.js py-b py-a"
+    }
+  }
+}

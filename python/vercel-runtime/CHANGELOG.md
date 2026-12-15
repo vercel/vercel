@@ -1,5 +1,45 @@
 # vercel-runtime
 
+## 0.26.0
+
+### Minor Changes
+
+- 5c8da47: Support serving ASGI applications on Trio, enabled with `async_library = "trio"` under `[tool.vercel]` in pyproject.toml.
+
+## 0.25.1
+
+### Patch Changes
+
+- 4bef20b: Cache optional Vercel SDK module discovery across invocations.
+
+## 0.25.0
+
+### Minor Changes
+
+- d372ba5: Use a lightweight compat wrapper around asyncio/trio
+
+### Patch Changes
+
+- 160d952: Run Python schedules in-process from the `@schedule` handlers a module declares. A schedule whose `entrypoint` is a Python module path, such as `"jobs": { "root": "jobs", "entrypoint": "tasks" }`, builds as a service named after the schedule, in its `root` like a command schedule. The build imports the module and creates a schedule for each `@schedule`, named `<service>.<schedule name>`, with its cron, timezone, and jitter. A schedule can set the `max_duration` and `regions` of its function. Schedules with the same settings share a function, which runs the handler of the schedule that each firing names: `schedules` for schedules that set none, and a name from the settings for each other combination, such as `schedules-fra1-15m`. A module entrypoint rejects `schedule`, `timezone`, and `jitter`. Python schedules are experimental: the build requires the environment variable `VERCEL_EXPERIMENTAL_PYTHON_SCHEDULES=1`.
+
+  `@vercel/build-utils` builders can return `schedules` from `build`.
+
+## 0.24.3
+
+### Patch Changes
+
+- 6779acf: Start the cold-start install of Python dependencies from empty directories. An instance whose install was killed kept the files of that install: the scratch files `uv` left in `/tmp`, and packages that `uv` counted as installed with most of their files missing. The next start installed on top of them, which could fill `/tmp` or produce an environment that could not be imported. `uv` now writes its scratch files to `/tmp/_vc_uv_tmp`, and that directory and `/tmp/_vc_deps` are emptied before every install.
+- 2ecb4f4: Install a uv workspace member's own dependencies when building it as a service, both at build time and when its dependencies are installed at cold start, whether the workspace lockfile is committed or generated during the build, and whichever service locks the workspace first. Previously a service in a workspace whose root is a project of its own could be deployed without its dependencies, and a service in a virtual workspace root could be deployed with every member's dependencies. A service that imports a package only another workspace member depends on must now declare that dependency itself.
+- d92b1fb: Remove schedule entrypoints that run a `.py` or JavaScript file as a script per firing. A schedule with an `entrypoint` now requires `run`, and runs as a command schedule. `vercel dev` warns about command schedules and runs the rest of the project, instead of failing.
+
+  `@vercel/build-utils` no longer exports `getScheduleFunctionPath`, `ScheduleFunctionBuildConfig`, or `ScheduleFunctionEntrypoint`.
+
+## 0.24.2
+
+### Patch Changes
+
+- 13abf39: Only accept `http` or `https` as the suspense cache protocol; any other value falls back to `https`.
+
 ## 0.24.1
 
 ### Patch Changes

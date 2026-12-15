@@ -21,3 +21,8 @@ export {
   type DoBuildRequest,
   type DoBuildResult,
 } from './do-build';
+export {
+  initTurboSetup,
+  type InitTurboSetupOptions,
+  type TurboSetupSession,
+} from './turbo-setup';

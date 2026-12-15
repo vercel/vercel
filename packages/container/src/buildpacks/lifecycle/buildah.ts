@@ -16,7 +16,8 @@ import { join } from 'node:path';
 import { startContainerCleanup } from '../../buildah-store-cache/cleanup';
 import { BuildahImageUsage } from '../../buildah-store-cache/usage';
 import type { BuildahClient } from '../../clients/buildah';
-import { TARGET_PLATFORM } from '../../engines/types';
+import { TARGET_PLATFORM, type RegistryCredentials } from '../../engines/types';
+import { createOciLayoutStagingDir } from '../../oci-layout';
 import {
   DEBUG,
   debug,
@@ -36,10 +37,8 @@ import {
   type BuildpackCacheRestore,
 } from '../cache';
 import type { BuildpackRuntime } from '../registry';
-import type {
-  LifecycleRegistryBuildParams,
-  LifecycleRegistryBuildResult,
-} from './lifecycle';
+import { addBuildUser } from './build-user';
+import type { LifecycleBuildParams, LifecycleOutput } from './lifecycle';
 import {
   BUILD_GROUP_ID,
   BUILD_USER,
@@ -47,12 +46,18 @@ import {
   CACHE_MOUNT_DIR,
   CNB_PLATFORM_API,
   creatorArgs,
+  creatorContainerEnv,
+  creatorExportTarget,
   distributionUrls,
   fetchDistribution,
+  isOciLayoutTarget,
+  LAYOUT_MOUNT_DIR,
   lifecycleFailure,
   ORDER_MOUNT_DIR,
+  pullRunImageLayout,
   readReportDigest,
-  cnbRegistryAuth,
+  RunImagePullFailure,
+  stageOciLayoutOutput,
   writeOrderDir,
   writePlatformEnvDir,
 } from './lifecycle';
@@ -65,6 +70,16 @@ async function cleanUpBuildContainer(name: string): Promise<void> {
     debug(
       `could not clean up Buildah CNB container ${name}: ${(error as Error).message}`
     );
+  }
+}
+
+function removeScratchDirs(dirs: readonly string[]): void {
+  for (const dir of dirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      debug(`Could not remove Buildah build scratch directory ${dir}.`);
+    }
   }
 }
 
@@ -139,15 +154,37 @@ class RegistrySetupFailure extends Error {
   }
 }
 
+/** The build container runs as root, so its mount is visible to this process. */
+async function addBuildUserThroughMount(
+  buildContainer: string,
+  client: BuildahClient
+): Promise<void> {
+  const { stdout } = await client.run(['mount', buildContainer], {
+    quiet: true,
+  });
+  try {
+    addBuildUser(stdout.trim());
+  } finally {
+    try {
+      await client.run(['umount', buildContainer], { quiet: true });
+    } catch (error) {
+      // `buildah rm` unmounts as well, so don't hide the setup result.
+      debug(
+        `could not unmount Buildah CNB container ${buildContainer}: ${(error as Error).message}`
+      );
+    }
+  }
+}
+
 async function prepareBuildContainer(
   buildContainer: string,
   buildpack: BuildpackRuntime,
-  params: LifecycleRegistryBuildParams,
+  params: LifecycleBuildParams,
   client: BuildahClient
 ): Promise<void> {
   const start = Date.now();
   step(
-    `Preparing ${buildpack.runtime} ${params.image.version} stock image and Vercel buildpacks`
+    `Preparing ${buildpack.runtime} ${params.image.version} build image and Vercel buildpacks`
   );
   const usage = await BuildahImageUsage.begin();
   await client.run([
@@ -162,16 +199,7 @@ async function prepareBuildContainer(
   await usage?.record(async () => [
     await inspectBaseImageId(buildContainer, client),
   ]);
-  await client.run([
-    'run',
-    '--network',
-    'host',
-    buildContainer,
-    '--',
-    'sh',
-    '-c',
-    `groupadd -g ${BUILD_GROUP_ID} cnb && useradd -m -u ${BUILD_USER_ID} -g ${BUILD_GROUP_ID} cnb && mkdir -p /layers /platform /workspace && chown -R ${BUILD_USER} /layers /platform /workspace /home/cnb`,
-  ]);
+  await addBuildUserThroughMount(buildContainer, client);
   await client.run([
     'copy',
     '--chown',
@@ -191,6 +219,19 @@ async function fetchDistributionTimed(
   step('Fetching the CNB lifecycle and buildpacks...');
   await fetchDistribution(buildpack, cnbDir);
   done(`fetched the CNB lifecycle and buildpacks in ${elapsed(start)}`);
+}
+
+async function prepareRunImageLayout(
+  runImage: string,
+  credentials: RegistryCredentials,
+  layoutScratch: string,
+  span?: Span
+): Promise<void> {
+  const start = Date.now();
+  step('Fetching the buildpack run image');
+  await pullRunImageLayout(runImage, credentials, layoutScratch, span);
+  chownTree(layoutScratch, BUILD_USER_ID, BUILD_GROUP_ID);
+  done(`fetched the buildpack run image in ${elapsed(start)}`);
 }
 
 interface SavedCacheCopy {
@@ -247,18 +288,20 @@ async function copySavedCache(
 /**
  * Build and publish a buildpack service with buildah — the Vercel build
  * container path. The docker counterpart for local `vercel build` is
- * `buildAndPushWithLifecycleDocker`.
+ * `buildWithLifecycleDocker`.
  */
-export async function buildAndPushWithLifecycle(
+export async function buildWithLifecycle(
   buildpack: BuildpackRuntime,
-  params: LifecycleRegistryBuildParams,
+  params: LifecycleBuildParams,
   client: BuildahClient,
   span?: Span
-): Promise<LifecycleRegistryBuildResult> {
+): Promise<LifecycleOutput> {
   const urls = distributionUrls(buildpack);
   return withSpan(
     span,
-    'container.buildpack.lifecycle_registry_build',
+    isOciLayoutTarget(params.output)
+      ? 'container.buildpack.lifecycle_layout_build'
+      : 'container.buildpack.lifecycle_registry_build',
     {
       'buildpack.runtime': buildpack.runtime,
       'buildpack.runtime_version': params.image.version,
@@ -267,44 +310,64 @@ export async function buildAndPushWithLifecycle(
       'buildpack.lifecycle_url': urls.lifecycle,
       'buildpack.archive_url': urls.buildpacks.join(','),
       'buildpack.node_version': params.nodeToolchain?.version,
-      'image.ref': params.imageRef,
+      ...(!isOciLayoutTarget(params.output) && {
+        'image.ref': params.output.imageRef,
+      }),
     },
     async lifecycleSpan => {
       // Randomized so concurrent service builds cannot collide.
       const suffix = `${process.pid}-${randomBytes(4).toString('hex')}`;
       const buildContainer = `vercel-cnb-${buildpack.runtime}-${suffix}`;
 
-      let cnbDir: string | undefined;
-      let reportDir: string | undefined;
-      let orderDir: string | undefined;
-      let platformEnvDir: string | undefined;
-      let cacheScratch: string | undefined;
+      const scratchDirs: string[] = [];
       let containerCleanup: Promise<void> | undefined;
 
       try {
-        reportDir = mkdtempSync(join(tmpdir(), 'vercel-cnb-report-'));
+        const reportDir = mkdtempSync(join(tmpdir(), 'vercel-cnb-report-'));
+        scratchDirs.push(reportDir);
         const reportPath = join(reportDir, 'report.toml');
         // The creator runs as uid 1001 and writes report.toml into this mount.
         chownSync(reportDir, BUILD_USER_ID, BUILD_GROUP_ID);
         chmodSync(reportDir, 0o755);
-        cnbDir = mkdtempSync(join(tmpdir(), 'vercel-cnb-'));
+        const cnbDir = mkdtempSync(join(tmpdir(), 'vercel-cnb-'));
+        scratchDirs.push(cnbDir);
         chmodSync(cnbDir, 0o755);
-        orderDir = writeOrderDir(buildpack);
-        platformEnvDir = writePlatformEnvDir(params.buildEnv, {
+        const orderDir = writeOrderDir(buildpack);
+        scratchDirs.push(orderDir);
+        const platformEnvDir = writePlatformEnvDir(params.buildEnv, {
           nodeHome: params.nodeToolchain?.home,
           entrypoint: params.entrypoint,
           command: params.command,
+          installCommand: params.installCommand,
+          buildCommand: params.buildCommand,
         });
+        scratchDirs.push(platformEnvDir);
+        const layoutScratch = isOciLayoutTarget(params.output)
+          ? await createOciLayoutStagingDir('vercel-cnb-layout-')
+          : undefined;
+        if (layoutScratch) {
+          scratchDirs.push(layoutScratch);
+        }
 
         const registrySetup = params.prepareRegistry?.();
-        const containerReady = prepareBuildContainer(
-          buildContainer,
-          buildpack,
-          params,
-          client
-        );
+        const containerReady = (async () => {
+          // VCR's authenticated-public base images require login before pulling.
+          if (
+            params.image.buildImage.startsWith(
+              `${params.credentials.registry}/`
+            )
+          ) {
+            await registrySetup;
+          }
+          await prepareBuildContainer(
+            buildContainer,
+            buildpack,
+            params,
+            client
+          );
+        })();
         // Wait for all setup tasks before cleaning up after a failure.
-        const [registry, container, distribution, cacheCopy] =
+        const [registry, container, distribution, cacheCopy, runImage] =
           await Promise.allSettled([
             registrySetup,
             containerReady,
@@ -317,15 +380,32 @@ export async function buildAndPushWithLifecycle(
                   client
                 )
               : undefined,
+            layoutScratch
+              ? prepareRunImageLayout(
+                  params.image.runImage,
+                  params.credentials,
+                  layoutScratch,
+                  lifecycleSpan
+                )
+              : undefined,
           ]);
         const copy =
           cacheCopy.status === 'fulfilled' ? cacheCopy.value : undefined;
-        cacheScratch = copy?.scratch;
+        if (copy?.scratch) {
+          scratchDirs.push(copy.scratch);
+        }
         if (registry.status === 'rejected') {
           throw new RegistrySetupFailure(registry.reason);
         }
         if (container.status === 'rejected') throw container.reason;
         if (distribution.status === 'rejected') throw distribution.reason;
+        if (runImage.status === 'rejected') {
+          throw new RunImagePullFailure(
+            buildpack,
+            params.image.runImage,
+            runImage.reason
+          );
+        }
 
         const imageId = copy?.imageId;
         const cacheDir = copy?.cacheDir;
@@ -333,6 +413,13 @@ export async function buildAndPushWithLifecycle(
           done(describeRestore(copy.restored));
           recordRestore(lifecycleSpan, copy.restored, copy.durationMs);
         }
+
+        const exportTarget = creatorExportTarget(
+          params.output,
+          params.credentials
+        );
+        const { envArgs: exportEnvArgs, env: lifecycleEnv } =
+          creatorContainerEnv(exportTarget);
 
         const platformEnvMount = [
           '--volume',
@@ -347,13 +434,15 @@ export async function buildAndPushWithLifecycle(
         const cacheMount = cacheDir
           ? ['--volume', `${cacheDir}:${CACHE_MOUNT_DIR}`]
           : [];
-        const lifecycleEnv: NodeJS.ProcessEnv = {
-          ...process.env,
-          CNB_REGISTRY_AUTH: cnbRegistryAuth(params.credentials),
-        };
+        const layoutMount = layoutScratch
+          ? ['--volume', `${layoutScratch}:${LAYOUT_MOUNT_DIR}`]
+          : [];
 
+        const buildStart = Date.now();
         step(
-          `Building and publishing ${params.imageRef} via Vercel ${buildpack.runtime} buildpacks`
+          isOciLayoutTarget(params.output)
+            ? `Building image via Vercel ${buildpack.runtime} buildpacks`
+            : `Building and publishing ${params.output.imageRef} via Vercel ${buildpack.runtime} buildpacks`
         );
         await client.run(
           [
@@ -370,8 +459,7 @@ export async function buildAndPushWithLifecycle(
             `CNB_GROUP_ID=${BUILD_GROUP_ID}`,
             '--env',
             `CNB_PLATFORM_API=${CNB_PLATFORM_API}`,
-            '--env',
-            'CNB_REGISTRY_AUTH',
+            ...exportEnvArgs,
             '--volume',
             `${cnbDir}:/cnb:ro`,
             '--volume',
@@ -381,10 +469,11 @@ export async function buildAndPushWithLifecycle(
             ...nodeToolchainMount,
             ...platformEnvMount,
             ...cacheMount,
+            ...layoutMount,
             buildContainer,
             '--',
             '/cnb/lifecycle/creator',
-            ...creatorArgs(params.image, params.imageRef, {
+            ...creatorArgs(params.image, exportTarget, {
               cacheDir: cacheDir ? CACHE_MOUNT_DIR : undefined,
               debug: DEBUG,
               parallelExport: true,
@@ -392,19 +481,28 @@ export async function buildAndPushWithLifecycle(
           ],
           { env: lifecycleEnv }
         );
-        // The report and the cache are host directories, so the container is
-        // done once the creator exits.
+        // The report, layout, and cache are host directories, so the container
+        // is done once the creator exits.
         containerCleanup = cleanUpBuildContainer(buildContainer);
 
-        const digest = readReportDigest(readFileSync(reportPath, 'utf8'));
-        if (!digest) {
-          throw new Error(
-            `${buildpack.runtime} buildpack lifecycle did not report a digest.`
+        let output: LifecycleOutput;
+        if (isOciLayoutTarget(params.output)) {
+          output = await stageOciLayoutOutput(
+            layoutScratch!,
+            buildStart,
+            lifecycleSpan
           );
+        } else {
+          const digest = readReportDigest(readFileSync(reportPath, 'utf8'));
+          if (!digest) {
+            throw new Error(
+              `${buildpack.runtime} buildpack lifecycle did not report a digest.`
+            );
+          }
+          done(`built and published ${params.output.imageRef}@${digest}`);
+          lifecycleSpan?.setAttributes({ 'image.digest': digest });
+          output = { kind: 'registry', digest };
         }
-
-        done(`built and published ${params.imageRef}@${digest}`);
-        lifecycleSpan?.setAttributes({ 'image.digest': digest });
 
         if (params.cache && imageId && cacheDir) {
           const saveStart = Date.now();
@@ -417,15 +515,10 @@ export async function buildAndPushWithLifecycle(
           recordSave(lifecycleSpan, save, Date.now() - saveStart);
         }
 
-        return {
-          imageRef: params.imageRef,
-          digest,
-          buildImage: params.image.buildImage,
-          runImage: params.image.runImage,
-          runtimeVersion: params.image.version,
-        };
+        return output;
       } catch (error) {
         if (error instanceof RegistrySetupFailure) throw error.reason;
+        if (error instanceof RunImagePullFailure) throw error;
         throw lifecycleFailure(error, {
           buildpack,
           via: 'lifecycle/creator',
@@ -435,21 +528,7 @@ export async function buildAndPushWithLifecycle(
         });
       } finally {
         containerCleanup ??= cleanUpBuildContainer(buildContainer);
-        for (const dir of [
-          cnbDir,
-          reportDir,
-          orderDir,
-          platformEnvDir,
-          cacheScratch,
-        ]) {
-          if (dir) {
-            try {
-              rmSync(dir, { recursive: true, force: true });
-            } catch {
-              debug(`Could not remove Buildah build scratch directory ${dir}.`);
-            }
-          }
-        }
+        removeScratchDirs(scratchDirs);
         await containerCleanup;
       }
     }

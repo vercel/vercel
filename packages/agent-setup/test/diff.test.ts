@@ -104,6 +104,17 @@ describe('secret masking', () => {
     expect(out).toBe('- note: vck_••••mnop');
   });
 
+  it('masks AI Gateway Local tokens wherever they appear', () => {
+    const token = 'vgl_claude-code_Q2xhdWRlQ29kZVRva2VuRm9yVGVzdHMx';
+    const out = renderDiff(
+      '{}',
+      `{"headers": {"Authorization": "Bearer ${token}"}}`,
+      { indent: '' }
+    );
+    expect(out).not.toContain(token.slice(4, -4));
+    expect(out).toContain(`vgl_••••${token.slice(-4)}`);
+  });
+
   it.each([
     `export AI_GATEWAY_API_KEY="$(security find-generic-password -s 'Vercel AI Gateway' -a vercel-ai-gateway -w)"`,
     'env_key = "AI_GATEWAY_API_KEY"',

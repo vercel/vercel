@@ -1,0 +1,572 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`drives help > shows 'delete' help 1`] = `
+"▲ vercel drives delete <name>... [options]
+Permanently delete one or more unattached drives
+
+Options:
+  --confirm-name <NAME>       Approve deletion by repeating this option for each
+                              drive name
+  --effects-digest <DIGEST>   The effects digest from the preview. Agents must
+                              pass it; nothing changes if the effects changed
+                              since
+  --json                      Output as JSON
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Delete a drive
+    vercel drives delete cache
+
+  Delete a drive without prompts
+    vercel drives delete cache --scope my-team --confirm-name cache
+
+  Delete several drives without prompts
+    vercel drives delete cache cache-copy --scope my-team --confirm-name cache --confirm-name cache-copy
+"
+`;
+
+exports[`drives help > shows 'export' help 1`] = `
+"▲ vercel drives export <drive> [path] [options]
+Download a drive, or a directory in it, as a tar archive from a new snapshot
+
+Arguments:
+  <drive>  Name of the drive
+  [path]   File or directory to export (default: /)
+
+Options:
+  --force                      Replace the --output file if it exists
+  --json                       Output as JSON
+  -o, --output <PATH>          File or directory to save the archive to, or -
+                               for stdout (default: stdout when it is not a
+                               terminal)
+  -p, --project <NAME_OR_ID>   Project name or ID (default: linked project)
+  --since-snapshot <SNAPSHOT>  Export only the changes since this snapshot from
+                               an earlier export
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Export a drive
+    vercel drives export cache --output cache.tar
+
+  Export the changes since an earlier export
+    vercel drives export cache --since-snapshot drive_snap_HKlJGbQeM5mivwf8QcJU8Ab6JalY --output changes.tar
+
+  Extract a directory
+    vercel drives export cache /data | tar -x
+"
+`;
+
+exports[`drives help > shows 'files' help 1`] = `
+"▲ vercel drives files <command> [options]
+Read and change files in a drive
+
+Commands:
+  list <drive> [path]         List files and directories in a drive
+  inspect <drive> <path>      Show the type, size, mode, modification time, and
+                              link target of a file in a drive
+  download <drive> <path>     Download a file from a drive to stdout or a local
+                              file
+  upload <drive> <path>       Upload a local file or stdin, up to 3.5 MiB, to a
+                              drive and flush the drive
+  delete <drive> <path>       Permanently delete a file, symbolic link, or
+                              directory from a drive and flush the drive
+  rename <drive> <from> <to>  Rename or move a file, symbolic link, or directory
+                              in a drive and flush the drive
+  flush <drive>               Commit the changes to a drive's files that aren't
+                              flushed yet and print the drive's revision
+
+Options:
+  --json  Output as JSON
+
+Global Options: See \`vercel --help\`
+"
+`;
+
+exports[`drives help > shows 'fork' help 1`] = `
+"▲ vercel drives fork <drive> <name> [options]
+Fork a drive with its data, maximum size, and region
+
+Options:
+  --json                      Output as JSON
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Fork a drive
+    vercel drives fork cache cache-copy
+"
+`;
+
+exports[`drives help > shows 'get-or-create' help 1`] = `
+"▲ vercel drives get-or-create <name> [options]
+Create a drive if it does not exist, or retrieve it
+
+Options:
+  --json                      Output as JSON
+  --max-size <SIZE>           Maximum size in bytes or binary units, such as
+                              200GiB or 2TiB. Fixed at creation (default: 1 TiB,
+                              or 1 GiB on Hobby)
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+  --region <REGION>           Region where the drive is created (default: iad1)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Create or retrieve a drive
+    vercel drives get-or-create cache
+
+  Set the size and region at creation
+    vercel drives get-or-create cache --max-size 200GiB --region iad1
+"
+`;
+
+exports[`drives help > shows 'import' help 1`] = `
+"▲ vercel drives import <drive> [path] [options]
+Unpack a tar archive into a directory of a drive and flush the drive. It merges
+with what is there, replacing files and symbolic links at the same paths. A
+large archive goes in pieces, each imported and flushed in turn
+
+Arguments:
+  <drive>  Name of the drive
+  [path]   Directory to unpack into, created when it is missing (default: /)
+
+Options:
+  --confirm-name <NAME>       Approve replacing what's in the directory by
+                              naming it, such as /data. Needs the project ID, or
+                              --project with --scope. Not needed when the
+                              directory is missing or empty
+  --effects-digest <DIGEST>   The effects digest from the preview. Agents must
+                              pass it; nothing changes if the effects changed
+                              since
+  --file <PATH>               Local tar archive to import, or - for stdin
+  --from-piece <NUMBER>       Piece of the archive file to start from, to finish
+                              an import that stopped. Pass the same --piece-size
+  --if-revision <REVISION>    Change the drive only if it's at this revision,
+                              from an earlier flush, with no changes that aren't
+                              flushed
+  --json                      Output as JSON
+  --piece-size <SIZE>         Largest piece of the archive to send in one
+                              request, such as 512MB (default: 1GB, at most 2GB)
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Import an archive
+    vercel drives import cache --file cache.tar
+
+  Finish an import that stopped at its third piece
+    vercel drives import cache --file cache.tar --from-piece 3 --piece-size 1GB
+
+  Import into a directory without prompts
+    vercel drives import cache /data --file data.tar --project my-project --scope my-team --confirm-name /data
+
+  Copy a local directory into a drive
+    tar -c -C ./data . | vercel drives import cache /data --file -
+"
+`;
+
+exports[`drives help > shows 'list' help 1`] = `
+"▲ vercel drives list [options]
+List drives for a project
+
+Options:
+  --json                      Output as JSON
+  -n, --limit <NUMBER>        Number of drives to return, up to 50 (default: 50)
+  --name-prefix <PREFIX>      Filter by name prefix and sort by name
+  --next <CURSOR>             Show the next page using the cursor from the
+                              previous output
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+  --sort-order <ORDER>        Sort order: asc or desc (default: desc)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  List drives
+    vercel drives list
+
+  List drives as JSON
+    vercel drives list --project my-project --json
+
+  Filter drives by name
+    vercel drives list --name-prefix cache --sort-order asc
+"
+`;
+
+exports[`drives help > shows 'mount' help 1`] = `
+"▲ vercel drives mount <drive> <dir> [options]
+Mount a drive snapshot as a read-only folder
+
+Arguments:
+  <drive>  Name of the drive
+  <dir>    Empty folder to mount it on
+
+Options:
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+  --snapshot <SNAPSHOT>       Drive snapshot to mount
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Mount a snapshot until Ctrl-C
+    vercel drives mount cache ./cache --snapshot drive_snap_HKlJGbQeM5mivwf8QcJU8Ab6JalY
+"
+`;
+
+exports[`drives help > shows 'snapshot' help 1`] = `
+"▲ vercel drives snapshot <drive> <snapshot> [options]
+Create a named, read-only snapshot of a drive
+
+Options:
+  --json                      Output as JSON
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Create a drive snapshot
+    vercel drives snapshot cache backup
+"
+`;
+
+exports[`drives help > shows 'snapshots' help 1`] = `
+"▲ vercel drives snapshots <command> [options]
+Manage drive snapshots
+
+Commands:
+  list <drive>            List snapshots for a drive
+  fork <snapshot> <name>  Create a writable drive from a snapshot
+  delete <snapshot>       Permanently delete a drive snapshot
+
+Options:
+  --json                      Output as JSON
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+
+Global Options: See \`vercel --help\`
+"
+`;
+
+exports[`drives help > shows every drive command 1`] = `
+"▲ vercel drives <command> [options]
+Manage persistent drives for a project
+
+Commands:
+  list                         List drives for a project
+  get-or-create <name>         Create a drive if it does not exist, or retrieve
+                               it
+  fork <drive> <name>          Fork a drive with its data, maximum size, and
+                               region
+  delete <name>...             Permanently delete one or more unattached drives
+  snapshot <drive> <snapshot>  Create a named, read-only snapshot of a drive
+  snapshots                    Manage drive snapshots
+  files                        Read and change files in a drive
+  export <drive> [path]        Download a drive, or a directory in it, as a tar
+                               archive from a new snapshot
+  import <drive> [path]        Unpack a tar archive into a directory of a drive
+                               and flush the drive. It merges with what is
+                               there, replacing files and symbolic links at the
+                               same paths. A large archive goes in pieces, each
+                               imported and flushed in turn
+  mount <drive> <dir>          Mount a drive snapshot as a read-only folder
+
+Options:
+  --json  Output as JSON
+
+Global Options: See \`vercel --help\`
+"
+`;
+
+exports[`drives help > shows files 'delete' help 1`] = `
+"▲ vercel drives files delete <drive> <path> [options]
+Permanently delete a file, symbolic link, or directory from a drive and flush
+the drive
+
+Arguments:
+  <drive>  Name of the drive
+  <path>   Path to delete in the drive, such as /data/report.csv. A symbolic
+           link is deleted, not what it points to
+
+Options:
+  --confirm-name <NAME>       Approve deletion by naming the path, such as
+                              /data/report.csv. Needs the project ID, or
+                              --project with --scope
+  --effects-digest <DIGEST>   The effects digest from the preview. Agents must
+                              pass it; nothing changes if the effects changed
+                              since
+  --if-revision <REVISION>    Change the drive only if it's at this revision,
+                              from an earlier flush, with no changes that aren't
+                              flushed
+  --json                      Output as JSON
+  --no-flush                  Leave the change pending instead of flushing the
+                              drive. A flush commits every change that isn't
+                              flushed yet and prints the drive's revision
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+  --recursive                 Delete a directory with everything in it
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Delete a file
+    vercel drives files delete cache /data/report.csv
+
+  Delete a directory without prompts
+    vercel drives files delete cache /data --recursive --project my-project --scope my-team --confirm-name /data
+"
+`;
+
+exports[`drives help > shows files 'download' help 1`] = `
+"▲ vercel drives files download <drive> <path> [options]
+Download a file from a drive to stdout or a local file
+
+Arguments:
+  <drive>  Name of the drive
+  <path>   Path of the file in the drive, such as /data/report.csv
+
+Options:
+  --force                     Replace the --output file if it exists
+  --json                      Output as JSON
+  -o, --output <PATH>         File or directory to save to, or - for raw bytes
+                              on stdout (default: stdout)
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+  --snapshot <SNAPSHOT>       Drive snapshot to read from (default: the live
+                              drive)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Print a file
+    vercel drives files download cache /data/report.csv
+
+  Save a file from a snapshot
+    vercel drives files download cache /data/report.csv --snapshot drive_snap_HKlJGbQeM5mivwf8QcJU8Ab6JalY --output report.csv
+"
+`;
+
+exports[`drives help > shows files 'flush' help 1`] = `
+"▲ vercel drives files flush <drive> [options]
+Commit the changes to a drive's files that aren't flushed yet and print the
+drive's revision
+
+Arguments:
+  <drive>  Name of the drive
+
+Options:
+  --json                      Output as JSON
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Flush a drive
+    vercel drives files flush cache
+
+  Flush a drive and get its revision as JSON
+    vercel drives files flush cache --json
+"
+`;
+
+exports[`drives help > shows files 'inspect' help 1`] = `
+"▲ vercel drives files inspect <drive> <path> [options]
+Show the type, size, mode, modification time, and link target of a file in a
+drive
+
+Arguments:
+  <drive>  Name of the drive
+  <path>   Path of the file in the drive, such as /data/report.csv
+
+Options:
+  --json                      Output as JSON
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+  --snapshot <SNAPSHOT>       Drive snapshot to read from (default: the live
+                              drive)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Inspect a file
+    vercel drives files inspect cache /data/report.csv
+
+  Inspect a file in a snapshot as JSON
+    vercel drives files inspect cache /data/report.csv --snapshot drive_snap_HKlJGbQeM5mivwf8QcJU8Ab6JalY --json
+"
+`;
+
+exports[`drives help > shows files 'list' help 1`] = `
+"▲ vercel drives files list <drive> [path] [options]
+List files and directories in a drive
+
+Arguments:
+  <drive>  Name of the drive
+  [path]   Directory to list (default: /)
+
+Options:
+  --json                      Output as JSON
+  -n, --limit <NUMBER>        Number of entries to return, up to 10000 (default:
+                              1000)
+  --next <CURSOR>             Show the next page using the cursor from the
+                              previous output
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+  --recursive                 List everything below the directory
+  --snapshot <SNAPSHOT>       Drive snapshot to read from (default: the live
+                              drive)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  List the root of a drive
+    vercel drives files list cache
+
+  List a directory of a snapshot recursively
+    vercel drives files list cache /data --recursive --snapshot drive_snap_HKlJGbQeM5mivwf8QcJU8Ab6JalY
+"
+`;
+
+exports[`drives help > shows files 'rename' help 1`] = `
+"▲ vercel drives files rename <drive> <from> <to> [options]
+Rename or move a file, symbolic link, or directory in a drive and flush the
+drive
+
+Arguments:
+  <drive>  Name of the drive
+  <from>   Path to rename, such as /data/draft.csv
+  <to>     New path, such as /data/report.csv. Missing directories are created
+
+Options:
+  --force                     Replace a file at the new path. The check can miss
+                              a file written in the last minute, and without
+                              live reads for the drive the file is replaced
+                              without --force
+  --if-revision <REVISION>    Change the drive only if it's at this revision,
+                              from an earlier flush, with no changes that aren't
+                              flushed
+  --json                      Output as JSON
+  --no-flush                  Leave the change pending instead of flushing the
+                              drive. A flush commits every change that isn't
+                              flushed yet and prints the drive's revision
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Rename a file
+    vercel drives files rename cache /data/draft.csv /data/report.csv
+
+  Move a directory and leave the change pending
+    vercel drives files rename cache /tmp/build /data/build --no-flush
+"
+`;
+
+exports[`drives help > shows files 'upload' help 1`] = `
+"▲ vercel drives files upload <drive> <path> [options]
+Upload a local file or stdin, up to 3.5 MiB, to a drive and flush the drive
+
+Arguments:
+  <drive>  Name of the drive
+  <path>   Path of the file in the drive, such as /data/report.csv. Missing
+           directories are created
+
+Options:
+  --file <PATH>               Local file to upload, or - for stdin
+  --force                     Replace a file at the path. The check can miss a
+                              file written in the last minute, and without live
+                              reads for the drive the file is replaced without
+                              --force
+  --if-revision <REVISION>    Change the drive only if it's at this revision,
+                              from an earlier flush, with no changes that aren't
+                              flushed
+  --json                      Output as JSON
+  --mode <MODE>               Permission bits in octal, such as 644 or 0755
+                              (default: 644 for a new file; a replaced file
+                              keeps its own)
+  --no-flush                  Leave the change pending instead of flushing the
+                              drive. A flush commits every change that isn't
+                              flushed yet and prints the drive's revision
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Upload a file
+    vercel drives files upload cache /data/report.csv --file report.csv
+
+  Upload from stdin as an executable
+    cat run.sh | vercel drives files upload cache /bin/run.sh --file - --mode 755
+
+  Upload a file and leave it pending
+    vercel drives files upload cache /data/report.csv --file report.csv --no-flush
+"
+`;
+
+exports[`drives help > shows snapshot delete help 1`] = `
+"▲ vercel drives snapshots delete <snapshot> [options]
+Permanently delete a drive snapshot
+
+Options:
+  --confirm-name <NAME>       Approve deletion by repeating the snapshot name.
+                              Requires an explicit project
+  --drive <DRIVE>             Name of the drive that owns the snapshot
+                              (required)
+  --effects-digest <DIGEST>   The effects digest from the preview. Agents must
+                              pass it; nothing changes if the effects changed
+                              since
+  --json                      Output as JSON
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Delete a drive snapshot
+    vercel drives snapshots delete backup --drive cache
+
+  Delete a snapshot without prompts
+    vercel drives snapshots delete backup --drive cache --project my-project --scope my-team --confirm-name backup
+"
+`;
+
+exports[`drives help > shows snapshot fork help 1`] = `
+"▲ vercel drives snapshots fork <snapshot> <name> [options]
+Create a writable drive from a snapshot
+
+Options:
+  --drive <DRIVE>             Name of the drive that owns the snapshot
+                              (required)
+  --json                      Output as JSON
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Fork a drive snapshot
+    vercel drives snapshots fork backup cache-copy --drive cache
+"
+`;
+
+exports[`drives help > shows the snapshot list help through its alias 1`] = `
+"▲ vercel drives snapshots list <drive> [options]
+List snapshots for a drive
+
+Options:
+  --json                      Output as JSON
+  -n, --limit <NUMBER>        Number of snapshots to return, up to 50 (default:
+                              50)
+  --name-prefix <PREFIX>      Filter snapshots by name prefix
+  --next <CURSOR>             Show the next page using the cursor from the
+                              previous output
+  -p, --project <NAME_OR_ID>  Project name or ID (default: linked project)
+  --sort-by <FIELD>           Sort by name or createdAt (default: name)
+  --sort-order <ORDER>        Sort order: asc or desc (default: desc)
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  List snapshots
+    vercel drives snapshots list cache
+
+  List recent snapshots as JSON
+    vercel drives snapshots list cache --sort-by createdAt --limit 5 --json
+"
+`;

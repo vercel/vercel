@@ -17,18 +17,18 @@ export const PYCACHE_PREFIX_DIR = '_vc_pycache';
  */
 export const RUNTIME_PYCACHE_PREFIX = `/var/task/${PYCACHE_PREFIX_DIR}`;
 
-function isCompileAllFlagEnabled(): boolean {
+function isCompileAllDisabledByEnv(): boolean {
   const val = process.env.VERCEL_PYTHON_COMPILEALL;
   if (val === undefined || val === '') return false;
 
   const lower = val.toLowerCase();
-  return lower === '1' || lower === 'true';
+  return lower === '0' || lower === 'false';
 }
 
 /**
- * Whether to precompile bytecode, gated by `VERCEL_PYTHON_COMPILEALL`
- * (`1`/`true`). Callers decide the fill capacity based on which deploy path
- * the function takes.
+ * Whether to precompile bytecode. Enabled by default; set
+ * `VERCEL_PYTHON_COMPILEALL` to `0`/`false` to disable it. Callers decide the
+ * fill capacity based on which deploy path the function takes.
  */
 export function shouldCompileAll({
   isDev,
@@ -54,7 +54,7 @@ export function shouldCompileAll({
   // stale and served instead of the updated source. Skip precompilation in that case.
   if (hasPreDeployCommand) return false;
 
-  return isCompileAllFlagEnabled();
+  return !isCompileAllDisabledByEnv();
 }
 
 export interface CompileAllResult {

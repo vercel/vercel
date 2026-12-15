@@ -1,6 +1,6 @@
 {
   "name": "@vercel/python-analysis",
-  "version": "0.15.2",
+  "version": "0.16.1",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -21,7 +21,8 @@
     "access": "public"
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
@@ -31,7 +32,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:wasm": "node scripts/build-wasm.mjs",
-    "generate:schemas": "ts-to-zod --all",
+    "generate:schemas": "ts-to-zod --all && biome format --write src/manifest",
     "test": "vitest run --config ../../vitest.config.mts",
     "type-check": "tsc --noEmit",
     "test-unit": "vitest run --config ../../vitest.config.mts"
@@ -42,15 +43,15 @@
     "js-yaml": "4.1.1",
     "minimatch": "10.1.1",
     "smol-toml": "1.5.2",
-    "zod": "3.22.4"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@bytecodealliance/jco-transpile": "0.1.1",
     "@renovatebot/pep440": "4.2.1",
     "@types/fs-extra": "11.0.4",
     "@types/js-yaml": "4.0.9",
-    "@types/node": "20.11.0",
-    "ts-to-zod": "^3",
+    "@types/node": "22.19.19",
+    "ts-to-zod": "^5.1.0",
     "vitest": "4.1.10"
   }
 }

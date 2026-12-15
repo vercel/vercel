@@ -39,7 +39,8 @@
           "globs": ["turbo-platform-cache-key.json"],
           "from": ["//#generate:cache-keys"]
         },
-        "$TURBO_ROOT$/vitest.config.mts"
+        "$TURBO_ROOT$/vitest.config.mts",
+        "$TURBO_ROOT$/vitest.e2e.config.mts"
       ],
       "outputLogs": "new-only"
     },
@@ -54,7 +55,8 @@
           "globs": ["turbo-platform-cache-key.json"],
           "from": ["//#generate:cache-keys"]
         },
-        "$TURBO_ROOT$/vitest.config.mts"
+        "$TURBO_ROOT$/vitest.config.mts",
+        "$TURBO_ROOT$/vitest.e2e.config.mts"
       ],
       "outputLogs": "new-only"
     },
@@ -69,7 +71,8 @@
           "globs": ["turbo-platform-cache-key.json"],
           "from": ["//#generate:cache-keys"]
         },
-        "$TURBO_ROOT$/vitest.config.mts"
+        "$TURBO_ROOT$/vitest.config.mts",
+        "$TURBO_ROOT$/vitest.e2e.config.mts"
       ],
       "outputLogs": "new-only"
     },
@@ -84,7 +87,8 @@
           "globs": ["turbo-platform-cache-key.json"],
           "from": ["//#generate:cache-keys"]
         },
-        "$TURBO_ROOT$/vitest.config.mts"
+        "$TURBO_ROOT$/vitest.config.mts",
+        "$TURBO_ROOT$/vitest.e2e.config.mts"
       ],
       "outputLogs": "new-only"
     }

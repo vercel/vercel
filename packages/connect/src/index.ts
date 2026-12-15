@@ -31,4 +31,6 @@ export {
 
 export type { ConnectAuthorizationDetail } from './authorization-details.js';
 
+export type { GetAuthHeaders } from './internal/auth-headers.js';
+
 export { getConnectorMetadata, type ConnectorMetadata } from './connector.js';

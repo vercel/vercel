@@ -2,6 +2,21 @@ import { detectServices, isStaticBuild, isRouteOwningBuilder } from '../src';
 import type { ExperimentalServiceV2 } from '../src';
 import VirtualFilesystem from './virtual-file-system';
 
+// Platform files kept out of a static service, as for static projects.
+const STATIC_EXCLUDE_FILES = [
+  'api/**',
+  'node_modules/**',
+  'middleware.[jt]s',
+  'package.json',
+  'package-lock.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lock',
+  'bun.lockb',
+  '.gitignore',
+  'README.md',
+];
+
 function vercelJson(config: object): string {
   return JSON.stringify(config);
 }
@@ -2154,7 +2169,11 @@ describe('detectServices (services)', () => {
       expect(frontend.builder).toEqual({
         src: 'frontend/**',
         use: '@vercel/static',
-        config: { zeroConfig: true, workspace: 'frontend' },
+        config: {
+          zeroConfig: true,
+          workspace: 'frontend',
+          excludeFiles: STATIC_EXCLUDE_FILES,
+        },
       });
       expect(frontend.framework).toBeUndefined();
       expect(frontend.runtime).toBeUndefined();
@@ -2224,11 +2243,38 @@ describe('detectServices (services)', () => {
           zeroConfig: true,
           outputDirectory: 'public',
           workspace: 'frontend',
+          excludeFiles: STATIC_EXCLUDE_FILES,
         },
       });
       expect(frontend.outputDirectory).toBe('public');
       expect(frontend.runtime).toBeUndefined();
       expect(isStaticBuild(frontend)).toBe(true);
+    });
+
+    it('excludes platform files from a static service with outputDirectory "."', async () => {
+      const fs = new VirtualFilesystem({
+        'vercel.json': vercelJson({
+          experimentalServicesV2: {
+            frontend: { root: 'frontend', outputDirectory: '.' },
+          },
+        }),
+        'frontend/index.html': '<h1>Hello static service</h1>',
+      });
+
+      const result = await detectServices({ fs });
+
+      expect(result.errors).toEqual([]);
+      const [frontend] = servicesV2(result.services);
+      expect(frontend.builder).toEqual({
+        src: 'frontend/**',
+        use: '@vercel/static',
+        config: {
+          zeroConfig: true,
+          outputDirectory: '.',
+          workspace: 'frontend',
+          excludeFiles: STATIC_EXCLUDE_FILES,
+        },
+      });
     });
 
     it('errors when a runtime service has no entrypoint', async () => {
@@ -2311,7 +2357,6 @@ describe('detectServices (services)', () => {
 
     it.each([
       '1bad',
-      'bad1',
       'Bad',
       'bad.service',
       'bad_service_',
@@ -2339,6 +2384,8 @@ describe('detectServices (services)', () => {
             ['a'.repeat(64)]: { root: 'svc', framework: 'express' },
             my_service: { root: 'svc', framework: 'express' },
             'my-service': { root: 'svc', framework: 'express' },
+            'api-v2': { root: 'svc', framework: 'express' },
+            web1: { root: 'svc', framework: 'express' },
           },
         }),
         'svc/package.json': '{}',
@@ -2347,7 +2394,7 @@ describe('detectServices (services)', () => {
       const result = await detectServices({ fs });
 
       expect(result.errors).toEqual([]);
-      expect(result.services).toHaveLength(3);
+      expect(result.services).toHaveLength(5);
     });
 
     it('reports errors per service and resolves the valid ones', async () => {

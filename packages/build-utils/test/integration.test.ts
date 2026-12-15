@@ -60,7 +60,7 @@ for (const [index, { fixture, fixturePath }] of deploymentTests.entries()) {
     continue;
   }
 
-  it(`Should build "${fixture}"`, async () => {
+  it.concurrent(`Should build "${fixture}"`, async () => {
     await expect(testDeployment(fixturePath)).resolves.toBeDefined();
   });
 }

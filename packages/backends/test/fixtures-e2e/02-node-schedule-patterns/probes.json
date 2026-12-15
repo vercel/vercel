@@ -1,0 +1,89 @@
+{
+  "probes": [
+    {
+      "path": "/",
+      "status": 200,
+      "mustContain": "\"ok\":true"
+    },
+    {
+      "path": "/invoke/jobs.ping",
+      "method": "POST",
+      "status": 200,
+      "mustContain": "jobs.ping",
+      "retries": 10,
+      "retryDelay": 3000
+    },
+    {
+      "path": "/status/jobs.ping",
+      "status": 200,
+      "mustContain": "\"handler\":\"ping\"",
+      "retries": 15,
+      "retryDelay": 2000
+    },
+    {
+      "path": "/status/jobs.ping",
+      "status": 200,
+      "mustContain": "\"name\":\"jobs.ping\""
+    },
+    {
+      "path": "/status/jobs.ping",
+      "status": 200,
+      "mustContain": "RANDOMNESS_PLACEHOLDER"
+    },
+    {
+      "path": "/status/jobs.ping",
+      "status": 200,
+      "mustContain": "\"expression\":\"0 0 * * *\""
+    },
+    {
+      "path": "/invoke/jobs.cleanup",
+      "method": "POST",
+      "status": 200,
+      "mustContain": "jobs.cleanup",
+      "retries": 10,
+      "retryDelay": 3000
+    },
+    {
+      "path": "/status/jobs.cleanup",
+      "status": 200,
+      "mustContain": "\"handler\":\"cleanup\"",
+      "retries": 15,
+      "retryDelay": 2000
+    },
+    {
+      "path": "/status/jobs.cleanup",
+      "status": 200,
+      "mustContain": "\"name\":\"jobs.cleanup\""
+    },
+    {
+      "path": "/status/jobs.cleanup",
+      "status": 200,
+      "mustContain": "\"expression\":\"0 3 * * *\""
+    },
+    {
+      "path": "/invoke/jobs.daily-digest",
+      "method": "POST",
+      "status": 200,
+      "mustContain": "jobs.daily-digest",
+      "retries": 10,
+      "retryDelay": 3000
+    },
+    {
+      "path": "/status/jobs.daily-digest",
+      "status": 200,
+      "mustContain": "\"handler\":\"daily-digest\"",
+      "retries": 15,
+      "retryDelay": 2000
+    },
+    {
+      "path": "/status/jobs.daily-digest",
+      "status": 200,
+      "mustContain": "\"name\":\"jobs.daily-digest\""
+    },
+    {
+      "path": "/status/jobs.daily-digest",
+      "status": 200,
+      "mustContain": "\"expression\":\"30 4 * * *\""
+    }
+  ]
+}

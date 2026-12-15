@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "@vercel-internals/cli-builder-integration",
-  "version": "1.0.33",
+  "version": "1.9.0",
   "files": [
     "dist"
   ],
@@ -53,6 +53,10 @@
     "./validate-build-output": {
       "types": "./dist/validate-build-output.d.ts",
       "default": "./dist/validate-build-output.js"
+    },
+    "./global-config-snapshots": {
+      "types": "./dist/global-config-snapshots.d.ts",
+      "default": "./dist/global-config-snapshots.js"
     }
   },
   "typesVersions": {
@@ -75,18 +79,20 @@
     "@vercel/client": "workspace:*",
     "@vercel/frameworks": "workspace:*",
     "@vercel/fs-detectors": "workspace:*",
-    "@vercel/prepare-flags-definitions": "0.6.1",
+    "@vercel/prepare-flags-definitions": "0.8.0",
     "@vercel/routing-utils": "workspace:*",
     "@vercel-internals/service-topology": "workspace:*",
     "ajv": "6.12.3",
     "fs-extra": "10.0.0",
+    "json5": "2.2.3",
     "minimatch": "3.1.2",
     "nostics": "1.1.4",
     "semver": "5.7.2",
+    "smol-toml": "1.5.2",
     "title": "3.4.1"
   },
   "devDependencies": {
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "@types/fs-extra": "9.0.13",
     "@types/minimatch": "3.0.3",
     "@types/semver": "6.0.1",

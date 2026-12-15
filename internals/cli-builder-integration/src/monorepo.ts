@@ -146,6 +146,13 @@ export async function applyServicesMonorepoDefaults(
   let announced = false;
 
   for (const [name, config] of Object.entries(services)) {
+    if (config.image !== undefined) {
+      debug(
+        `Skipping monorepo defaults for service "${name}": it runs a prebuilt image.`
+      );
+      continue;
+    }
+
     if (config.buildCommand) {
       debug(
         `Skipping auto-assignment of buildCommand for service "${name}" as it is already set in the services configuration.`

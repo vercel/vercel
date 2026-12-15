@@ -32,12 +32,13 @@ function* workflowSteps() {
   }
 }
 
-function actionPins(actionPrefix, input) {
+function actionPins(actionPrefix, input, skip = () => false) {
   const pins = [];
   for (const { location, step } of workflowSteps()) {
     if (typeof step.uses !== 'string' || !step.uses.startsWith(actionPrefix)) {
       continue;
     }
+    if (skip(step)) continue;
     pins.push({ location, version: step.with?.[input] });
   }
   return pins;
@@ -125,7 +126,13 @@ describe('Vercel CI toolchain pins', () => {
       tool: 'Go',
       key: 'go.version',
       expected: readToolchain().go.version,
-      pins: actionPins('actions/setup-go@', 'go-version'),
+      // The release builds the drive mount helper with the Go in its go.mod.
+      pins: actionPins(
+        'actions/setup-go@',
+        'go-version',
+        step =>
+          step.with?.['go-version-file'] === 'packages/drives-mount/go.mod'
+      ),
       source: 'actions/setup-go steps',
       hint: 'Bump go.sha256 together with go.version.',
     });

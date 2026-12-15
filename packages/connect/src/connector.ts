@@ -1,4 +1,5 @@
-import { getVercelOidcToken } from '@vercel/oidc';
+import { withRequestScope } from './internal/request-scope.js';
+import { fetchWithVercelAuth } from './internal/auth-headers.js';
 import {
   createConnectErrorFromResponse,
   type ConnectOptions,
@@ -40,16 +41,14 @@ export async function getConnectorMetadata(
   connector: string,
   options?: ConnectOptions
 ): Promise<ConnectorMetadata> {
-  const vercelToken = options?.vercelToken ?? (await getVercelOidcToken());
-
   const baseUrl = resolveBaseUrl(options);
   const endpoint = `${baseUrl}/v1/connect/connectors/${encodeURIComponent(connector)}`;
 
-  const response = await fetch(endpoint, {
+  const url = withRequestScope(endpoint, options);
+  const response = await fetchWithVercelAuth(options, url, {
     method: 'GET',
     headers: {
       Accept: 'application/json',
-      Authorization: `Bearer ${vercelToken}`,
     },
   });
 

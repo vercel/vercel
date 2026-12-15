@@ -174,7 +174,7 @@ test('target workflow has only two trusted steps, bounded runtime and read-only 
   assert.equal((workflow.match(/^ {6}- name:/gm) || []).length, 2);
   assert.deepEqual(
     [...workflow.matchAll(/^ {8}uses: (.+)$/gm)].map(m => m[1]),
-    ['actions/checkout@v4', 'actions/github-script@v7']
+    ['actions/checkout@v6', 'actions/github-script@v9']
   );
   assert.match(
     workflow,

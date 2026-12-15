@@ -169,11 +169,13 @@ describe('groupIntoScopeChains()', () => {
     outer: string;
     inner: string;
     serialized?: boolean;
+    preinstalled?: boolean;
   }
   const scopeOf = (i: Item) => ({
     outerKey: i.outer,
     innerKey: i.inner,
     siblingsSkipInstall: !i.serialized,
+    preinstalled: i.preinstalled,
   });
   const siblingNames = (siblingsOf: Map<Item, Item[]>) =>
     Object.fromEntries(
@@ -229,6 +231,73 @@ describe('groupIntoScopeChains()', () => {
     expect(siblingsOf.size).toBe(0);
   });
 
+  it('gives preinstalled workspace members their own chains', () => {
+    const items: Item[] = [
+      {
+        name: 'web',
+        outer: 'node:/repo',
+        inner: '/repo/web',
+        preinstalled: true,
+      },
+      {
+        name: 'api',
+        outer: 'node:/repo',
+        inner: '/repo/api',
+        preinstalled: true,
+      },
+      { name: 'py', outer: 'python:/repo', inner: '/repo/py' },
+    ];
+    const { chains, siblingsOf } = groupIntoScopeChains(items, scopeOf);
+    expect(chains.map(c => c.map(i => i.name))).toEqual([
+      ['web'],
+      ['api'],
+      ['py'],
+    ]);
+    expect(siblingsOf.size).toBe(0);
+  });
+
+  it('keeps preinstalled members in order when another build in their scope still installs', () => {
+    // api's own install would rewrite the dependencies web and worker read.
+    const items: Item[] = [
+      {
+        name: 'web',
+        outer: 'node:/repo',
+        inner: '/repo/web',
+        preinstalled: true,
+      },
+      {
+        name: 'worker',
+        outer: 'node:/repo',
+        inner: '/repo/worker',
+        preinstalled: true,
+      },
+      { name: 'api', outer: 'node:/repo', inner: '/repo/api' },
+    ];
+    const { chains, siblingsOf } = groupIntoScopeChains(items, scopeOf);
+    expect(chains.map(c => c.map(i => i.name))).toEqual([
+      ['web', 'worker', 'api'],
+    ]);
+    expect(siblingsOf.size).toBe(0);
+  });
+
+  it('keeps members that still install chained behind each other', () => {
+    const items: Item[] = [
+      {
+        name: 'web',
+        outer: 'node:/repo',
+        inner: '/repo/web',
+        preinstalled: true,
+      },
+      { name: 'api-a', outer: 'node:/other', inner: '/other/api-a' },
+      { name: 'api-b', outer: 'node:/other', inner: '/other/api-b' },
+    ];
+    const { chains } = groupIntoScopeChains(items, scopeOf);
+    expect(chains.map(c => c.map(i => i.name))).toEqual([
+      ['web'],
+      ['api-a', 'api-b'],
+    ]);
+  });
+
   it('keeps serialized-install extras on the chain instead of fanning out', () => {
     const items: Item[] = [
       { name: 'a', outer: 'o1', inner: 'shared', serialized: true },
@@ -244,7 +313,9 @@ describe('groupIntoScopeChains()', () => {
     expect(siblingsOf.size).toBe(0);
   });
 
-  it('mixes leaders, serialized extras, and deduped siblings correctly', () => {
+  it('keeps deduped siblings in order on the chain when another build in the scope installs', () => {
+    // sib-dedup skips its install, but lead-serial's install would still
+    // rewrite the dependencies sib-dedup reads, so it can't fan out.
     const items: Item[] = [
       { name: 'lead-dedup', outer: 'o1', inner: 'i-dedup' },
       { name: 'lead-serial', outer: 'o1', inner: 'i-serial', serialized: true },
@@ -253,9 +324,22 @@ describe('groupIntoScopeChains()', () => {
     ];
     const { chains, siblingsOf } = groupIntoScopeChains(items, scopeOf);
     expect(chains.map(c => c.map(i => i.name))).toEqual([
-      ['lead-dedup', 'lead-serial', 'sib-serial'],
+      ['lead-dedup', 'lead-serial', 'sib-dedup', 'sib-serial'],
     ]);
-    expect(siblingNames(siblingsOf)).toEqual({ 'lead-dedup': ['sib-dedup'] });
+    expect(siblingsOf.size).toBe(0);
+  });
+
+  it('keeps siblings on the chain when two workspace members each install', () => {
+    const items: Item[] = [
+      { name: 'web', outer: 'node:/repo', inner: '/repo/web' },
+      { name: 'web-worker', outer: 'node:/repo', inner: '/repo/web' },
+      { name: 'api', outer: 'node:/repo', inner: '/repo/api' },
+    ];
+    const { chains, siblingsOf } = groupIntoScopeChains(items, scopeOf);
+    expect(chains.map(c => c.map(i => i.name))).toEqual([
+      ['web', 'web-worker', 'api'],
+    ]);
+    expect(siblingsOf.size).toBe(0);
   });
 
   it('tracks inner sub-scopes per outer scope', () => {
@@ -326,6 +410,122 @@ describe('resolveInstallScopeRoot()', () => {
         ceilingDir: repo,
       })
     ).toBe(repo);
+  });
+
+  it.each([
+    ['a quoted table key', '[tool.uv."workspace"]\nmembers = ["services/*"]\n'],
+    [
+      'an inline table',
+      '[tool.uv]\nworkspace = { members = ["services/*"] }\n',
+    ],
+    ['dotted keys', '[tool]\nuv.workspace.members = ["services/*"]\n'],
+  ])('resolves uv workspace members to a root declared with %s', async (_form, pyproject) => {
+    const repo = await getWriteableDirectory();
+    await fs.outputFile(join(repo, 'pyproject.toml'), pyproject);
+    const member = join(repo, 'services/py-a');
+    await fs.outputFile(
+      join(member, 'pyproject.toml'),
+      '[project]\nname = "py-a"\n'
+    );
+
+    expect(
+      await resolveInstallScopeRoot({
+        toolchain: 'python',
+        serviceDir: member,
+        ceilingDir: repo,
+      })
+    ).toBe(repo);
+  });
+
+  it('does not treat a commented-out uv workspace as a workspace root', async () => {
+    const repo = await getWriteableDirectory();
+    await fs.outputFile(
+      join(repo, 'pyproject.toml'),
+      '# [tool.uv.workspace]\n[project]\nname = "root"\n'
+    );
+    const svc = join(repo, 'services/py-a');
+    await fs.outputFile(join(svc, 'pyproject.toml'), '[project]\nname = "a"\n');
+
+    expect(
+      await resolveInstallScopeRoot({
+        toolchain: 'python',
+        serviceDir: svc,
+        ceilingDir: repo,
+      })
+    ).toBe(svc);
+  });
+
+  it('groups uv services under an unparseable pyproject.toml without printing anything', async () => {
+    const repo = await getWriteableDirectory();
+    await fs.outputFile(join(repo, 'pyproject.toml'), '[tool.uv\nbroken');
+    const svc = join(repo, 'services/py-a');
+    await fs.outputFile(join(svc, 'pyproject.toml'), '[project]\nname = "a"\n');
+    const log = vi.spyOn(console, 'log');
+    try {
+      expect(
+        await resolveInstallScopeRoot({
+          toolchain: 'python',
+          serviceDir: svc,
+          ceilingDir: repo,
+        })
+      ).toBe(repo);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('groups node services under an unparseable vlt.json', async () => {
+    const repo = await getWriteableDirectory();
+    await fs.outputFile(join(repo, 'vlt.json'), '{ "workspaces": ');
+    const svc = join(repo, 'services/api');
+    await fs.outputJSON(join(svc, 'package.json'), { name: 'api' });
+
+    expect(
+      await resolveInstallScopeRoot({
+        toolchain: 'node',
+        serviceDir: svc,
+        ceilingDir: repo,
+      })
+    ).toBe(repo);
+  });
+
+  it('resolves services to the directory of a vlt lockfile above them', async () => {
+    const repo = await getWriteableDirectory();
+    await fs.outputJSON(join(repo, 'vlt-lock.json'), {});
+    const svc = join(repo, 'services/api');
+    await fs.outputJSON(join(svc, 'package.json'), { name: 'api' });
+
+    expect(
+      await resolveInstallScopeRoot({
+        toolchain: 'node',
+        serviceDir: svc,
+        ceilingDir: repo,
+      })
+    ).toBe(repo);
+  });
+
+  it('resolves vlt workspace members to the workspace root', async () => {
+    const repo = await getWriteableDirectory();
+    await fs.outputJSON(join(repo, 'vlt.json'), { workspaces: 'services/*' });
+    await fs.outputJSON(join(repo, 'package.json'), { name: 'root' });
+    await fs.outputJSON(join(repo, 'vlt-lock.json'), {});
+    for (const name of ['api-a', 'api-b']) {
+      await fs.outputJSON(join(repo, 'services', name, 'package.json'), {
+        name,
+      });
+    }
+
+    const roots = await Promise.all(
+      ['api-a', 'api-b'].map(name =>
+        resolveInstallScopeRoot({
+          toolchain: 'node',
+          serviceDir: join(repo, 'services', name),
+          ceilingDir: repo,
+        })
+      )
+    );
+    expect(roots).toEqual([repo, repo]);
   });
 
   it('python and node roots at the same directory stay separate scopes', async () => {
@@ -510,6 +710,96 @@ describe('runBuildsWithConcurrency()', () => {
     await run;
   });
 
+  it('builds preinstalled members of one install scope at the same time', async () => {
+    const preinstalled = (innerKey: string): InstallScope => ({
+      outerKey: 'node:/repo',
+      innerKey,
+      siblingsSkipInstall: true,
+      preinstalled: true,
+    });
+    const h = makeControlledBuilds({
+      web: preinstalled('/repo/web'),
+      api: preinstalled('/repo/api'),
+    });
+    const logs: string[] = [];
+    const run = runBuildsWithConcurrency({
+      ...h.options,
+      log: message => logs.push(message),
+      builds: ['web', 'api'],
+      concurrency: 4,
+      isEligible: () => true,
+      forceSingleChain: false,
+    });
+    await settle();
+    expect([...h.inFlight].sort()).toEqual(['api', 'web']);
+    expect(logs).toEqual([
+      'Running 2 builds across 1 install scope, up to 2 at a time (concurrency 4)',
+    ]);
+    await h.finish('web');
+    await h.finish('api');
+    await run;
+  });
+
+  it.each([
+    [
+      'builds that each install in one scope',
+      { web: scope('A', 'A/web'), api: scope('A', 'A/api') },
+      'Running 2 builds across 1 install scope, up to 1 at a time (concurrency 4)',
+    ],
+    [
+      'a leader and siblings that reuse its install',
+      {
+        leader: scope('A', 'A/shared', true),
+        sibling1: scope('A', 'A/shared', true),
+        sibling2: scope('A', 'A/shared', true),
+      },
+      'Running 3 builds across 1 install scope, up to 2 at a time (concurrency 4)',
+    ],
+  ])('reports how many builds can run at a time for %s', async (_case, scopes, expected) => {
+    const h = makeControlledBuilds(scopes);
+    const logs: string[] = [];
+    const run = runBuildsWithConcurrency({
+      ...h.options,
+      log: message => logs.push(message),
+      builds: Object.keys(scopes),
+      concurrency: 4,
+      isEligible: () => true,
+      forceSingleChain: false,
+    });
+    await settle();
+    expect(logs).toEqual([expected]);
+    for (const name of Object.keys(scopes)) await h.finish(name);
+    await run;
+  });
+
+  it('still caps preinstalled builds at the concurrency limit', async () => {
+    const preinstalled = (innerKey: string): InstallScope => ({
+      outerKey: 'node:/repo',
+      innerKey,
+      siblingsSkipInstall: true,
+      preinstalled: true,
+    });
+    const h = makeControlledBuilds({
+      a: preinstalled('/repo/a'),
+      b: preinstalled('/repo/b'),
+      c: preinstalled('/repo/c'),
+    });
+    const run = runBuildsWithConcurrency({
+      ...h.options,
+      builds: ['a', 'b', 'c'],
+      concurrency: 2,
+      isEligible: () => true,
+      forceSingleChain: false,
+    });
+    await settle();
+    expect(h.started()).toEqual(['a', 'b']);
+    await h.finish('a');
+    expect(h.started()).toEqual(['a', 'b', 'c']);
+    await h.finish('b');
+    await h.finish('c');
+    await run;
+  });
+
   it('fans a deferred sibling out as soon as its leader finishes', async () => {
     const h = makeControlledBuilds({
       leader: scope('A', 'A/shared', true),
@@ -535,28 +825,50 @@ describe('runBuildsWithConcurrency()', () => {
     await run;
   });
 
-  it('holds a deferred sibling until its own leader finishes, even when the pool has idle capacity', async () => {
+  it('holds a deferred sibling until its leader finishes, even when the pool has idle capacity', async () => {
     const h = makeControlledBuilds({
-      a1: scope('A', 'A/1'),
       leader: scope('A', 'A/shared', true),
-      sibling: scope('A', 'A/shared', true),
+      sibling1: scope('A', 'A/shared', true),
+      sibling2: scope('A', 'A/shared', true),
     });
     const run = runBuildsWithConcurrency({
       ...h.options,
-      builds: ['a1', 'leader', 'sibling'],
+      builds: ['leader', 'sibling1', 'sibling2'],
       concurrency: 4,
       isEligible: () => true,
       forceSingleChain: false,
     });
     await settle();
-    // One chain: [a1, leader]. The sibling waits on the leader, not on a1.
-    expect(h.started()).toEqual(['a1']);
-    await h.finish('a1');
-    expect(h.started()).toEqual(['a1', 'leader']);
-    expect(h.inFlight.has('sibling')).toBe(false);
+    expect(h.started()).toEqual(['leader']);
     await h.finish('leader');
-    expect(h.started()).toContain('sibling');
-    await h.finish('sibling');
+    expect(h.started().sort()).toEqual(['leader', 'sibling1', 'sibling2']);
+    await h.finish('sibling1');
+    await h.finish('sibling2');
+    await run;
+  });
+
+  it('never runs a build that skipped its install alongside a later install in the same scope', async () => {
+    // web-b reuses web-a's install, and api's own install (e.g. `npm ci`)
+    // rewrites the same workspace node_modules: web-b must finish first.
+    const h = makeControlledBuilds({
+      'web-a': scope('A', 'A/web', true),
+      'web-b': scope('A', 'A/web', true),
+      api: scope('A', 'A/api', false),
+    });
+    const run = runBuildsWithConcurrency({
+      ...h.options,
+      builds: ['web-a', 'web-b', 'api'],
+      concurrency: 4,
+      isEligible: () => true,
+      forceSingleChain: false,
+    });
+    await settle();
+    expect(h.started()).toEqual(['web-a']);
+    await h.finish('web-a');
+    expect(h.started()).toEqual(['web-a', 'web-b']);
+    await h.finish('web-b');
+    expect(h.started()).toEqual(['web-a', 'web-b', 'api']);
+    await h.finish('api');
     await run;
   });
 

@@ -286,6 +286,38 @@ describe('autoDetectServices', () => {
     });
   });
 
+  describe('NestJS backend that also depends on its platform adapter', () => {
+    it.each([
+      ['express', 'src/index.ts', 'import express from "express";'],
+      ['fastify', 'src/server.ts', 'import Fastify from "fastify";'],
+    ])('should detect NestJS (not %s) in backend/', async (adapter, adapterFile, adapterContent) => {
+      const fs = new VirtualFilesystem({
+        'package.json': JSON.stringify({
+          dependencies: {
+            next: '14.0.0',
+          },
+        }),
+        'backend/package.json': JSON.stringify({
+          dependencies: {
+            '@nestjs/core': '^11.0.0',
+            [adapter]: '^5.0.0',
+          },
+        }),
+        'backend/src/main.ts':
+          'import { NestFactory } from "@nestjs/core";\nbootstrap();',
+        [`backend/${adapterFile}`]: adapterContent,
+      });
+
+      const result = await autoDetectServices({ fs });
+
+      expect(result.errors).toEqual([]);
+      expect(result.services!.backend).toMatchObject({
+        root: 'backend',
+        framework: 'nestjs',
+      });
+    });
+  });
+
   describe('error cases', () => {
     it('should error when multiple frameworks detected at root', async () => {
       const fs = new VirtualFilesystem({

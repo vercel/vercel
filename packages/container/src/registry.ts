@@ -8,9 +8,17 @@ import {
   resolveOidcTokenForBuild,
   tokenFingerprint,
 } from './oidc';
-import { debug, delay, done, readString, step, toTag, withSpan } from './util';
+import {
+  debug,
+  delay,
+  done,
+  resolveApiUrl,
+  step,
+  toTag,
+  withSpan,
+} from './util';
 
-interface RegistryTarget {
+export interface RegistryTarget {
   token: string;
   claims: OidcClaims;
   username: string;
@@ -192,9 +200,7 @@ export async function ensureRepository(
 
   span?.setAttributes({ 'team.id': teamId, 'project.id': projectId });
 
-  const apiUrl = (
-    readString(process.env.VERCEL_API_URL) ?? 'https://api.vercel.com'
-  ).replace(/\/+$/, '');
+  const apiUrl = resolveApiUrl();
   const url = `${apiUrl}/v1/vcr/repository?teamId=${encodeURIComponent(teamId)}`;
   const body = JSON.stringify({ name: repository, projectId });
 

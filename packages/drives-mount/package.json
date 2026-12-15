@@ -1,0 +1,16 @@
+{
+  "name": "@vercel/drives-mount",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Go helper that `vercel drives mount` runs to show a drive snapshot as a read-only folder",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/check-platforms.mjs",
+    "stage": "node scripts/stage-packages.mjs",
+    "test-unit": "node scripts/test-go.mjs"
+  },
+  "files": [
+    "scripts"
+  ]
+}

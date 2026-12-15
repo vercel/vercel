@@ -19,6 +19,7 @@ func dispatchHeader() http.Header {
 		"Ce-Vssschedulename":   "nightly",
 		"Ce-Vssnamespace":      "default",
 		"Ce-Vssschedulesource": "static",
+		"Ce-Vssexpression":     "0 3 * * *",
 	} {
 		header.Set(name, value)
 	}
@@ -37,6 +38,7 @@ func TestEnv(t *testing.T) {
 		"VERCEL_SCHEDULE_NAMESPACE=default",
 		"VERCEL_SCHEDULE_SCHEDULED_AT=2026-09-02T12:00:00.000Z",
 		"VERCEL_SCHEDULE_SOURCE=static",
+		"VERCEL_SCHEDULE_EXPRESSION=0 3 * * *",
 	}
 	if !reflect.DeepEqual(env, want) {
 		t.Fatalf("env = %q, want %q", env, want)

@@ -55,6 +55,6 @@ export function connectGitHubAdapter(
   return {
     installationToken: () =>
       getToken(connector, { ...params, subject: { type: 'app' } }, options),
-    webhookVerifier: createConnectWebhookVerifier(),
+    webhookVerifier: createConnectWebhookVerifier({ connector }),
   };
 }

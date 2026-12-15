@@ -13,7 +13,7 @@ export const INTERNAL_SERVICE_PREFIX = '/_svc';
 /**
  * Valid service names, which are also used as path segments.
  */
-export const SERVICE_NAME_PATTERN = '^[a-z]([a-z_-]*[a-z])?$';
+export const SERVICE_NAME_PATTERN = '^[a-z]([a-z0-9_-]*[a-z0-9])?$';
 
 function normalizeInternalServiceEntrypoint(entrypoint: string): string {
   const normalized = entrypoint

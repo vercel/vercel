@@ -6,7 +6,13 @@ import { go } from './go';
 import { ruby } from './ruby';
 import { rust } from './rust';
 
-export interface BuildpackRuntime {
+export interface BuildpackGroup {
+  runtime: string;
+  /** The CNB order group, in order. Each entry is fetched from the mirror. */
+  buildpacks: readonly PinnedBuildpack[];
+}
+
+export interface BuildpackRuntime extends BuildpackGroup {
   /**
    * Runtime slug. Project detection routes a project here by setting
    * `config.buildpack` to this value. The buildpack detect function
@@ -15,13 +21,14 @@ export interface BuildpackRuntime {
   runtime: ServiceRuntime;
   /** Any one of these files marks a project the buildpack can build. */
   projectMarkers: readonly string[];
-  /** The CNB order group, in order. Each entry is fetched from the mirror. */
-  buildpacks: readonly PinnedBuildpack[];
   /**
    * Resolve the runtime version and complete build and run image references
-   * from the staged service sources.
+   * from the staged service sources and project build environment.
    */
-  resolveImage(workPath: string): Promise<RuntimeImage>;
+  resolveImage(
+    workPath: string,
+    buildEnv?: Record<string, string>
+  ): Promise<RuntimeImage>;
   /**
    * Validate the staged service sources against the project's build env
    * before any build work begins. Throws to fail the build.

@@ -98,6 +98,20 @@ describe('extractImports', () => {
   it('returns an empty list for invalid syntax', async () => {
     expect(await extractImports('def broken(')).toEqual([]);
   });
+
+  it('parses PEP 810 lazy imports as module-level imports', async () => {
+    const stmts = await extractImports(
+      'import a\nlazy import b\nlazy from c import d\n'
+    );
+    expect(stmts).toHaveLength(3);
+    expect(stmts[0]).toMatchObject({ module: 'a', isModuleLevel: true });
+    expect(stmts[1]).toMatchObject({ module: 'b', isModuleLevel: true });
+    expect(stmts[2]).toMatchObject({
+      module: 'c',
+      names: ['d'],
+      isModuleLevel: true,
+    });
+  });
 });
 
 describe('collectImportClosure', () => {
@@ -176,6 +190,31 @@ describe('collectImportClosure', () => {
       'venv/site-packages/vendor_pkg/deep/__init__.py',
       'venv/site-packages/vendor_pkg/deep/mod.py',
       'venv/site-packages/vendor_pkg/thing.py',
+    ]);
+  });
+
+  it('follows PEP 810 lazy imports like eager ones', async () => {
+    write(
+      'app/lazy_seed.py',
+      'import eager_dep\nlazy import lazy_dep\n' +
+        'lazy from lazy_pkg import thing\n'
+    );
+    write('app/eager_dep.py', '');
+    write('app/lazy_dep.py', '');
+    write('app/lazy_pkg/__init__.py', '');
+    write('app/lazy_pkg/thing.py', '');
+
+    const { files } = await collectImportClosure({
+      seeds: [path.join(appRoot, 'lazy_seed.py')],
+      searchRoots: [appRoot],
+    });
+
+    expect(rel(files)).toEqual([
+      'app/eager_dep.py',
+      'app/lazy_dep.py',
+      'app/lazy_pkg/__init__.py',
+      'app/lazy_pkg/thing.py',
+      'app/lazy_seed.py',
     ]);
   });
 

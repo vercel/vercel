@@ -98,6 +98,61 @@ describe('Router', () => {
         env: ['API_HOST'],
       });
     });
+
+    it('should not treat a named condition capture as an env var', () => {
+      const rewrite = router.rewrite('/api/(.*)', '/x?token=$USER_TOKEN', {
+        has: [header('x-token', '^(?<USER_TOKEN>.+)$')],
+      });
+      expect(rewrite).toEqual({
+        source: '/api/(.*)',
+        destination: '/x?token=$USER_TOKEN',
+        has: [header('x-token', '^(?<USER_TOKEN>.+)$')],
+      });
+    });
+
+    it('should not treat an inline named group in source as an env var', () => {
+      const simple = router.rewrite(
+        '/r/((?<SESSION>[^/]+))',
+        'https://x.example/?s=$SESSION'
+      );
+      expect(simple).not.toHaveProperty('env');
+
+      const withTransforms = router.rewrite(
+        '/r/:id((?<SESSION>[^/]+))',
+        `https://${deploymentEnv('API_HOST')}/?s=$SESSION`,
+        {
+          responseHeaders: {
+            'x-session': '$SESSION',
+            'x-combined': ['$SESSION', deploymentEnv('API_KEY')],
+          },
+        }
+      ) as Route;
+      expect(withTransforms.env).toEqual(['API_HOST']);
+      expect(withTransforms.transforms?.[0].env).toBeUndefined();
+      expect(withTransforms.transforms?.[1].env).toEqual(['API_KEY']);
+    });
+
+    it('should exclude has captures from both route.env and transform.env in callback form', () => {
+      let receivedKeys: string[] = [];
+      const route = router.rewrite(
+        '/r/:id((?<SESSION>[^/]+))',
+        `https://${deploymentEnv('API_HOST')}/?s=$SESSION&t=$TOKEN`,
+        params => {
+          receivedKeys = Object.keys(params);
+          return {
+            has: [header('x-token', '^(?<TOKEN>.+)$')],
+            requestHeaders: {
+              'x-token': '$TOKEN',
+              authorization: `Bearer ${deploymentEnv('API_KEY')}`,
+            },
+          };
+        }
+      ) as Route;
+      expect(receivedKeys).toEqual(['id']);
+      expect(route.env).toEqual(['API_HOST']);
+      expect(route.transforms?.[0].env).toBeUndefined();
+      expect(route.transforms?.[1].env).toEqual(['API_KEY']);
+    });
   });
 
   describe('redirect', () => {
@@ -141,6 +196,132 @@ describe('Router', () => {
         destination: 'https://$NEW_HOST/:path*',
         env: ['NEW_HOST'],
       });
+    });
+
+    it('should echo a condition capture, not a same-named env var', () => {
+      const redirect = router.redirect('/login/:id', '/app?session=$SESSION', {
+        has: [header('x-session', '^(?<SESSION>.+)$')],
+      });
+      expect(redirect).toEqual({
+        source: '/login/:id',
+        destination: '/app?session=$SESSION',
+        has: [header('x-session', '^(?<SESSION>.+)$')],
+      });
+    });
+
+    it('should exclude a capture named by both path and has condition without throwing', () => {
+      const redirect = router.redirect(
+        '/login/:SESSION',
+        `https://${deploymentEnv('APP_HOST')}/app?session=$SESSION`,
+        {
+          has: [header('x-session', '^(?<SESSION>.+)$')],
+        }
+      );
+      expect(redirect).toEqual({
+        source: '/login/:SESSION',
+        destination: 'https://$APP_HOST/app?session=$SESSION',
+        has: [header('x-session', '^(?<SESSION>.+)$')],
+        env: ['APP_HOST'],
+      });
+    });
+
+    it('should not treat an object-form condition capture as an env var', () => {
+      const redirect = router.redirect('/login', '/app?session=$SESSION', {
+        has: [header('x-session', { re: '^(?<SESSION>.+)$' })],
+      });
+      expect(redirect).not.toHaveProperty('env');
+    });
+
+    it('should not treat a value-less condition key as an env var', () => {
+      const withQuery = router.redirect('/login', '/app?s=$SESSION', {
+        has: [query('SESSION')],
+      });
+      expect(withQuery).not.toHaveProperty('env');
+
+      const withCookie = router.redirect('/login', '/app?s=$SESSION', {
+        has: [cookie('SESSION')],
+      });
+      expect(withCookie).not.toHaveProperty('env');
+    });
+
+    it('should not treat PCRE named-group syntaxes or host captures in has as env vars', () => {
+      const pythonStyle = router.redirect('/login', '/app?s=$SESSION', {
+        has: [header('x-session', '^(?P<SESSION>.+)$')],
+      });
+      expect(pythonStyle).not.toHaveProperty('env');
+
+      const quoteStyle = router.redirect('/login', '/app?s=$SESSION', {
+        has: [header('x-session', { re: "^(?'SESSION'.+)$" })],
+      });
+      expect(quoteStyle).not.toHaveProperty('env');
+
+      const hostCapture = router.redirect('/login', '/app?sub=$SUBDOMAIN', {
+        has: [host('^(?<SUBDOMAIN>[^.]+)\\.example\\.com$')],
+      });
+      expect(hostCapture).not.toHaveProperty('env');
+    });
+
+    it('should not treat an inline named group in source as an env var', () => {
+      const simple = router.redirect(
+        '/r/:p((?<SESSION>[^/]+))',
+        '/app?s=$SESSION'
+      );
+      expect(simple).not.toHaveProperty('env');
+
+      const withHeaders = router.redirect(
+        '/r/:p((?<SESSION>[^/]+))',
+        `https://${deploymentEnv('APP_HOST')}/app?s=$SESSION&t=$TOKEN`,
+        {
+          has: [header('x-token', '^(?<TOKEN>.+)$')],
+          requestHeaders: {
+            'x-session': '$SESSION',
+            'x-token': '$TOKEN',
+            authorization: `Bearer ${deploymentEnv('API_KEY')}`,
+          },
+        }
+      ) as Route;
+      expect(withHeaders.env).toEqual(['APP_HOST']);
+      expect(withHeaders.transforms?.[0].env).toBeUndefined();
+      expect(withHeaders.transforms?.[1].env).toBeUndefined();
+      expect(withHeaders.transforms?.[2].env).toEqual(['API_KEY']);
+    });
+
+    it('should still extract env var when a missing condition has a matching key or named group', () => {
+      const withMissingKey = router.redirect(
+        '/login',
+        `https://${deploymentEnv('API_HOST')}/auth`,
+        {
+          missing: [query('API_HOST')],
+        }
+      );
+      expect(withMissingKey.env).toEqual(['API_HOST']);
+
+      const withMissingRegex = router.redirect(
+        '/login',
+        `https://${deploymentEnv('API_HOST')}/auth`,
+        {
+          missing: [header('x-host', '^(?<API_HOST>.+)$')],
+        }
+      );
+      expect(withMissingRegex.env).toEqual(['API_HOST']);
+    });
+
+    it('should still extract env var when a has condition has an empty string value', () => {
+      const redirect = router.redirect(
+        '/login',
+        `https://${deploymentEnv('SESSION')}/auth`,
+        {
+          has: [query('SESSION', '')],
+        }
+      );
+      expect(redirect.env).toEqual(['SESSION']);
+    });
+
+    it('should allow a shared capture name that is never referenced', () => {
+      const redirect = router.redirect('/users/:id', 'https://$API_HOST/u', {
+        has: [header('x', '(?<id>.+)')],
+      });
+      expect(redirect).toMatchObject({ env: ['API_HOST'] });
     });
   });
 
@@ -537,6 +718,138 @@ describe('Router', () => {
       // TOKEN is an env var
       expect(route.transforms[1].env).toEqual(['TOKEN']);
     });
+
+    it('should emit request and response header deletions on their own', () => {
+      const route = router.rewrite(
+        '/api/(.*)',
+        'https://backend.example.com/$1',
+        {
+          deleteRequestHeaders: ['authorization', 'cookie'],
+          deleteResponseHeaders: ['x-powered-by'],
+        }
+      );
+
+      expect(route).toMatchObject({
+        transforms: [
+          {
+            type: 'request.headers',
+            op: 'delete',
+            target: { key: 'authorization' },
+          },
+          { type: 'request.headers', op: 'delete', target: { key: 'cookie' } },
+          {
+            type: 'response.headers',
+            op: 'delete',
+            target: { key: 'x-powered-by' },
+          },
+        ],
+      });
+    });
+
+    it('should emit deletions before set and append operations', () => {
+      const route = router.rewrite(
+        '/api/(.*)',
+        'https://backend.example.com/$1',
+        {
+          requestHeaders: { authorization: `Bearer ${deploymentEnv('TOKEN')}` },
+          appendRequestHeaders: { 'x-forwarded-for': 'trusted' },
+          deleteRequestHeaders: ['authorization', 'x-forwarded-for'],
+          deleteRequestQuery: ['debug'],
+        }
+      );
+
+      expect(route).toMatchObject({
+        transforms: [
+          {
+            type: 'request.headers',
+            op: 'delete',
+            target: { key: 'authorization' },
+          },
+          {
+            type: 'request.headers',
+            op: 'delete',
+            target: { key: 'x-forwarded-for' },
+          },
+          { type: 'request.query', op: 'delete', target: { key: 'debug' } },
+          {
+            type: 'request.headers',
+            op: 'set',
+            target: { key: 'authorization' },
+            args: 'Bearer $TOKEN',
+            env: ['TOKEN'],
+          },
+          {
+            type: 'request.headers',
+            op: 'append',
+            target: { key: 'x-forwarded-for' },
+            args: 'trusted',
+          },
+        ],
+      });
+    });
+
+    it('should emit append transforms for headers and query parameters', () => {
+      const route = router.rewrite(
+        '/api/(.*)',
+        'https://backend.example.com/$1',
+        {
+          appendRequestHeaders: { 'x-trace': deploymentEnv('TRACE_ID') },
+          appendRequestQuery: { tag: 'internal' },
+        }
+      );
+
+      expect(route).toMatchObject({
+        transforms: [
+          {
+            type: 'request.headers',
+            op: 'append',
+            target: { key: 'x-trace' },
+            args: '$TRACE_ID',
+            env: ['TRACE_ID'],
+          },
+          {
+            type: 'request.query',
+            op: 'append',
+            target: { key: 'tag' },
+            args: 'internal',
+          },
+        ],
+      });
+    });
+
+    it('should not treat a named has capture as an env var in append transforms', () => {
+      const route = router.rewrite(
+        '/api/(.*)',
+        'https://backend.example.com/$1',
+        {
+          has: [header('x-token', '^(?<TOKEN>.+)$')],
+          appendResponseHeaders: {
+            'x-echo': '$TOKEN',
+            'x-combined': ['$TOKEN', deploymentEnv('API_KEY')],
+          },
+        }
+      ) as Route;
+
+      expect(route.transforms?.[0].env).toBeUndefined();
+      expect(route.transforms?.[1].env).toEqual(['API_KEY']);
+    });
+
+    it('should return a plain Rewrite when transform options are empty', () => {
+      const rewrite = router.rewrite(
+        '/api/(.*)',
+        'https://backend.example.com/$1',
+        {
+          requestHeaders: {},
+          appendRequestHeaders: {},
+          deleteRequestHeaders: [],
+        }
+      );
+
+      expect(rewrite).toEqual({
+        source: '/api/(.*)',
+        destination: 'https://backend.example.com/$1',
+      });
+    });
   });
 
   describe('redirect with transforms', () => {
@@ -651,6 +964,51 @@ describe('Router', () => {
       router.route(route);
 
       expect(route.transforms[0].env).toEqual(['LOCALE']);
+    });
+
+    it('should not treat a named group in a regex src as an env var', () => {
+      const route = {
+        src: '^/login/(?<SESSION>[^/]+)$',
+        transforms: [
+          {
+            type: 'request.headers' as const,
+            op: 'set' as const,
+            target: { key: 'x-session' },
+            args: '$SESSION',
+          },
+        ],
+      };
+
+      router.route(route);
+
+      expect(route.transforms[0].env).toBeUndefined();
+    });
+
+    it('should exclude has captures but keep env vars matching missing conditions in transforms', () => {
+      const route = {
+        src: '^/api/(.*)$',
+        has: [header('x-session', '^(?<SESSION>.+)$')],
+        missing: [query('API_KEY')],
+        transforms: [
+          {
+            type: 'request.headers' as const,
+            op: 'set' as const,
+            target: { key: 'x-session' },
+            args: '$SESSION',
+          },
+          {
+            type: 'request.headers' as const,
+            op: 'set' as const,
+            target: { key: 'authorization' },
+            args: `Bearer ${deploymentEnv('API_KEY')}`,
+          },
+        ],
+      };
+
+      router.route(route);
+
+      expect(route.transforms[0].env).toBeUndefined();
+      expect(route.transforms[1].env).toEqual(['API_KEY']);
     });
   });
 

@@ -1,6 +1,6 @@
 {
   "name": "@vercel/vc-native",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "Native Vercel CLI npm package staging tools",
   "license": "Apache-2.0",
@@ -20,7 +20,7 @@
     "scripts"
   ],
   "devDependencies": {
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "glob": "10.2.3",
     "vitest": "4.1.10"
   }

@@ -1,6 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 const { exec } = require('./exec');
+const { commitStagedChanges } = require('./github-signed-commit');
 
 const branch = `update/gatsby-fixtures`;
 
@@ -10,10 +11,9 @@ const branch = `update/gatsby-fixtures`;
  * @returns
  */
 module.exports = async ({ github, context }) => {
-  exec('git', ['config', '--global', 'user.email', 'infra+release@vercel.com']);
-  exec('git', ['config', '--global', 'user.name', 'vercel-cli-release-bot']);
   try {
-    // Branch may exist if there's already an existing PR
+    // Branch may exist if there's already an existing PR. Checking it out
+    // makes its tip the parent of the new commit.
     exec('git', ['checkout', branch]);
   } catch {
     exec('git', ['checkout', '-b', branch]);
@@ -72,8 +72,15 @@ module.exports = async ({ github, context }) => {
     exec('git', ['diff', '--quiet']);
   } catch {
     exec('git', ['add', '-A']);
-    exec('git', ['commit', '-m', branch]);
-    exec('git', ['push', 'origin', branch]);
+    // Commits through the GitHub API so that GitHub signs them, which the
+    // repository's rulesets require. This adds to the existing branch, or
+    // creates it from main.
+    await commitStagedChanges({
+      github,
+      repo: context.repo,
+      branchName: branch,
+      message: branch,
+    });
 
     const { repo, owner } = context.repo;
 

@@ -1,35 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { vercelBuildpack } from './distribution';
+import { BUILDPACK_IMAGES, vercelBuildpack } from './distribution';
 import type { BuildpackRuntime } from './registry';
 
-/**
- * Image tag used when go.mod declares no Go version a stock image provides:
- * the latest Go 1 release, which still builds older modules.
- */
+// Diagnostic fallback when go.mod leaves toolchain selection to the buildpack.
 const DEFAULT_GO_VERSION = '1';
 
-const GO_IMAGE_REPOSITORY = 'docker.io/library/golang';
-
-/**
- * A `CGO_ENABLED=1` build links against the build image's glibc, so build on
- * the Debian release the run image is based on.
- */
-const GO_BUILD_IMAGE_DISTRO = 'bookworm';
-
-/**
- * Distroless Debian 12 with glibc, libssl, libgcc and libstdc++, so cgo
- * executables that link C or C++ libraries run as well as static ones. It
- * has no shell or package manager.
- */
-const GO_RUN_IMAGE = 'gcr.io/distroless/cc-debian12';
-
-/**
- * Every release from Go 1.21 on has a `-bookworm` image. Older directives
- * resolve to the default tag instead: the `go` directive is a minimum, and
- * the latest toolchain builds older modules.
- */
-const OLDEST_IMAGE_MINOR = 21;
+// Before Go 1.21, the go directive named a language version, not a release.
+const OLDEST_TOOLCHAIN_MINOR = 21;
 
 /**
  * `@vercel/go`'s standalone server entrypoints, in the order it tries them.
@@ -41,7 +19,7 @@ export const GO_CANDIDATE_ENTRYPOINTS = [
   'cmd/server/main.go',
 ] as const;
 
-/** A numeric Go release, as a stock image tag names it: `1.25` or `1.25.3`. */
+/** A numeric Go release: `1.25` or `1.25.3`. */
 const VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?$/;
 
 const GO_DIRECTIVE_RE = /^\s*go[ \t]+(\S+)[ \t]*(?:\/\/[^\r\n]*)?$/m;
@@ -49,25 +27,20 @@ const TOOLCHAIN_DIRECTIVE_RE =
   /^\s*toolchain[ \t]+go(\S+)[ \t]*(?:\/\/[^\r\n]*)?$/m;
 
 interface ImageVersion {
-  /** As declared, which is also its stock image tag. */
+  /** As declared, for diagnostics. */
   tag: string;
   /** Major, minor, patch (0 when undeclared), for ordering. */
   parts: [number, number, number];
 }
 
-/**
- * The stock image version a `go` or `toolchain` directive names, when it
- * names one: a numeric release no older than the oldest `-bookworm` image.
- * Pre-releases, custom toolchain suffixes, and anything Go itself would
- * reject never select an image tag.
- */
+/** The numeric toolchain request to report in diagnostics, matching the buildpack. */
 function parseImageVersion(
   value: string | undefined
 ): ImageVersion | undefined {
   if (value === undefined || !VERSION_RE.test(value)) return undefined;
   const parts = value.split('.').map(Number);
   if (!parts.every(Number.isSafeInteger)) return undefined;
-  if (parts[0] > 1 || (parts[0] === 1 && parts[1] >= OLDEST_IMAGE_MINOR)) {
+  if (parts[0] > 1 || (parts[0] === 1 && parts[1] >= OLDEST_TOOLCHAIN_MINOR)) {
     return { tag: value, parts: [parts[0], parts[1], parts[2] ?? 0] };
   }
   return undefined;
@@ -83,10 +56,8 @@ function compareImageVersions(a: ImageVersion, b: ImageVersion): number {
 }
 
 /**
- * The stock image tag for the Go a module builds with. The buildpack defaults
- * to `GOTOOLCHAIN=local`, so the image's Go is the toolchain that builds the
- * module and must satisfy go.mod: select the newer of the numeric `toolchain`
- * and `go` versions, with a bare `1.N` selecting that minor's latest release.
+ * Report the newer of go.mod's numeric toolchain and minimum versions. The
+ * buildpack resolves and caches the toolchain independently of the base image.
  */
 function selectGoVersion(workPath: string): string {
   const goMod = join(workPath, 'go.mod');
@@ -111,12 +82,14 @@ export const go: BuildpackRuntime = {
   runtime: 'go',
   projectMarkers: ['go.mod'],
   buildpacks: [vercelBuildpack('go')],
-  async resolveImage(workPath) {
-    const version = selectGoVersion(workPath);
+  async resolveImage(workPath, buildEnv) {
+    const cgo = buildEnv?.CGO_ENABLED === '1';
     return {
-      version,
-      buildImage: `${GO_IMAGE_REPOSITORY}:${version}-${GO_BUILD_IMAGE_DISTRO}`,
-      runImage: GO_RUN_IMAGE,
+      version: selectGoVersion(workPath),
+      buildImage: cgo
+        ? BUILDPACK_IMAGES.goBuild
+        : BUILDPACK_IMAGES.goBuildStatic,
+      runImage: cgo ? BUILDPACK_IMAGES.run : BUILDPACK_IMAGES.runStatic,
     };
   },
   defaultEntrypoint({ workPath, zeroConfig }) {

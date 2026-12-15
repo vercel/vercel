@@ -1,4 +1,9 @@
-import { getVercelOidcToken } from '@vercel/oidc';
+import { withRequestScope } from '../internal/request-scope.js';
+import {
+  fetchWithVercelAuth,
+  resolveAuthHeaders,
+  type VercelRequestInit,
+} from '../internal/auth-headers.js';
 import {
   eventRequest,
   type EventRequestOptions,
@@ -82,7 +87,10 @@ export interface McpSubscriptionLookupInput {
    */
   expectedSubject?: ConnectTokenParams['subject'];
 }
-export type McpEventOptions = Pick<ConnectOptions, 'vercelToken' | 'region'> &
+export type McpEventOptions = Pick<
+  ConnectOptions,
+  'vercelToken' | 'getAuthHeaders' | 'region' | 'teamId' | 'orgId'
+> &
   EventRequestOptions;
 
 export function discoverEvents(
@@ -220,22 +228,24 @@ async function request<T>(
 
 function send<T>(
   url: URL,
-  init: RequestInit,
+  init: VercelRequestInit,
   options?: McpEventOptions
 ): Promise<T> {
-  const { vercelToken } = options ?? {};
+  const { vercelToken, getAuthHeaders } = options ?? {};
+  const auth = { vercelToken, getAuthHeaders };
   return eventRequest(options, async signal => {
     signal?.throwIfAborted();
-    const token = vercelToken ?? (await getVercelOidcToken());
+    const requestUrl = withRequestScope(url.toString(), options);
+    const authHeaders = await resolveAuthHeaders(auth, init.method, requestUrl);
     signal?.throwIfAborted();
-    const response = await fetch(url.toString(), {
+    const response = await fetchWithVercelAuth(auth, requestUrl, {
       ...init,
       redirect: 'error',
       headers: {
         Accept: 'application/json',
         ...init.headers,
-        Authorization: `Bearer ${token}`,
       },
+      authHeaders,
       ...(signal === undefined ? {} : { signal }),
     });
     if (!response.ok)

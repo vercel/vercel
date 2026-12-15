@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { intoChunks } = require('../../../utils/chunk-tests');
+const { intoStripedChunks } = require('../../../utils/chunk-tests');
 
 const {
   testDeployment,
@@ -16,28 +16,18 @@ module.exports = function setupTests(groupIndex) {
       '11-fail-build-invalid-python36',
       'Python version "3.6" detected in Pipfile.lock is discontinued and must be upgraded.',
     ],
+    // The fixture's own manifest blocks a harmless package, so this also
+    // proves VERCEL_MALWARE_MANIFEST_PATH is read and blocking is enforced.
+    ['66-pypi-blocked-package', 'Test manifest blocked cowpy==1.1.5.'],
   ]);
-  const allFixtures = fs.readdirSync(fixturesPath);
+  const allFixtures = fs.readdirSync(fixturesPath).sort();
   const skipFixtures = [];
-  const originalCompileAllEnv = process.env.VERCEL_PYTHON_COMPILEALL;
-
-  beforeAll(() => {
-    process.env.VERCEL_PYTHON_COMPILEALL = '1';
-  });
-
-  afterAll(() => {
-    if (originalCompileAllEnv === undefined) {
-      delete process.env.VERCEL_PYTHON_COMPILEALL;
-    } else {
-      process.env.VERCEL_PYTHON_COMPILEALL = originalCompileAllEnv;
-    }
-  });
 
   let chunkedFixtures = allFixtures.filter(
     fixture => !skipFixtures.includes(fixture)
   );
   if (typeof groupIndex !== 'undefined') {
-    chunkedFixtures = intoChunks(1, 2, chunkedFixtures)[groupIndex - 1];
+    chunkedFixtures = intoStripedChunks(7, chunkedFixtures)[groupIndex - 1];
 
     console.log('testing group', groupIndex, chunkedFixtures);
   }
@@ -46,13 +36,15 @@ module.exports = function setupTests(groupIndex) {
     const errMsg = testsThatFailToBuild.get(fixture);
     if (errMsg) {
       it.concurrent(`should fail to build ${fixture}`, async () => {
+        let err;
         try {
           await testDeployment(path.join(fixturesPath, fixture));
-        } catch (err) {
-          expect(err).toBeTruthy();
-          expect(err.deployment).toBeTruthy();
-          expect(err.deployment.errorMessage).toContain(errMsg);
+        } catch (caught) {
+          err = caught;
         }
+        // A fixture listed here must actually fail: a build that succeeds
+        // leaves `err` undefined and fails the assertion below.
+        expect(err?.deployment?.errorMessage).toContain(errMsg);
       });
       continue;
     }

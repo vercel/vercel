@@ -69,6 +69,6 @@ export function connectDiscordAdapter(
   return {
     applicationId: async () => (await resolveCredentials()).applicationId,
     botToken: async () => (await resolveCredentials()).botToken,
-    webhookVerifier: createConnectWebhookVerifier(),
+    webhookVerifier: createConnectWebhookVerifier({ connector }),
   };
 }

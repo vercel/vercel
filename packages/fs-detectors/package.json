@@ -1,11 +1,12 @@
 {
   "name": "@vercel/fs-detectors",
-  "version": "7.11.1",
+  "version": "7.16.5",
   "description": "Vercel filesystem detectors",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
@@ -37,7 +38,7 @@
     "@types/glob": "7.2.0",
     "@types/js-yaml": "4.0.5",
     "@types/minimatch": "3.0.5",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "@types/semver": "7.3.10",
     "vitest": "4.1.10"
   }

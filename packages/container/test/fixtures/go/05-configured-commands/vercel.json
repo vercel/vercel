@@ -1,0 +1,28 @@
+{
+  "name": "05-go-configured-commands",
+  "uploadNowJson": true,
+  "projectSettings": {
+    "framework": "services"
+  },
+  "build": {
+    "env": {
+      "VERCEL_EXPERIMENTAL_BUILDPACK_GO": "1"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "api"
+      }
+    }
+  ],
+  "services": {
+    "api": {
+      "root": "api/",
+      "runtime": "go",
+      "installCommand": "printf 'package main\\n\\nconst installed = \"installed\"\\n' > installed.go",
+      "buildCommand": "go build -ldflags=\"-X main.builtBy=the-build-command\" -o \"$VERCEL_OUTPUT_FILE\" ."
+    }
+  }
+}

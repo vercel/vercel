@@ -13,7 +13,7 @@ import { platforms } from './platforms.mjs';
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(packageRoot, '..', '..');
-const cliRoot = join(repoRoot, 'packages', 'cli');
+const cliRoot = join(repoRoot, 'internals', 'cli-core');
 const cliPackageJson = JSON.parse(
   await readFile(join(cliRoot, 'package.json'), 'utf8')
 );
@@ -66,7 +66,7 @@ for (const platform of platforms) {
     os: platform.os,
     cpu: platform.cpu,
     ...(platform.libc ? { libc: platform.libc } : {}),
-    files: ['bin'],
+    files: ['bin', 'CHANGELOG.md'],
     publishConfig: { access: 'public' },
   });
   packageDirs.push(packageDir);
@@ -102,7 +102,7 @@ await writePackageJson(wrapperDir, {
   optionalDependencies: Object.fromEntries(
     stagedPlatforms.map(platform => [platform.name, version])
   ),
-  files: ['bin', 'postinstall.mjs'],
+  files: ['bin', 'postinstall.mjs', 'CHANGELOG.md'],
   publishConfig: { access: 'public' },
 });
 packageDirs.push(wrapperDir);

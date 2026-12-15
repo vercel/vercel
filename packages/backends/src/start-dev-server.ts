@@ -5,6 +5,11 @@ import type {
   StartDevServerSuccess,
 } from '@vercel/build-utils';
 import { getNodeVersion, isBunVersion } from '@vercel/build-utils';
+import {
+  getDevImportLoader,
+  getFrameworkPreset,
+  resolveProjectAdapter,
+} from './adapters/index.js';
 import { findEntrypointWithHintOrThrow } from './find-entrypoint.js';
 import { spawnSrvx } from './dev/spawn-srvx.js';
 
@@ -165,9 +170,14 @@ export const startDevServer: StartDevServer = async opts => {
     return null;
   }
 
+  const adapter = await resolveProjectAdapter(
+    opts.workPath,
+    getFrameworkPreset(opts.config)
+  );
   const entrypoint = await findEntrypointWithHintOrThrow(
     opts.workPath,
-    opts.entrypoint
+    opts.entrypoint,
+    { adapter }
   );
   const runtimeVersion = await getNodeVersion(
     opts.workPath,
@@ -176,6 +186,11 @@ export const startDevServer: StartDevServer = async opts => {
     opts.meta
   );
   const runtime = isBunVersion(runtimeVersion) ? 'bun' : 'node';
+  // Bun runs TypeScript itself, so only Node.js needs the adapter's loader.
+  const importLoader =
+    runtime === 'node'
+      ? await getDevImportLoader(adapter, opts.workPath)
+      : undefined;
   const key = `${opts.workPath}::${opts.entrypoint ?? '<detect>'}::${runtime}`;
   const env = { ...opts.meta?.env };
   installCleanupHandlers();
@@ -228,6 +243,7 @@ export const startDevServer: StartDevServer = async opts => {
     const promise = spawnSrvx({
       workPath: opts.workPath,
       entrypoint,
+      importLoader,
       publicDir: opts.publicDir ?? 'public',
       env,
       signal: controller.signal,

@@ -15,8 +15,8 @@ vi.mock('jose5', async importOriginal => {
         (keys.resolver as (...args: unknown[]) => unknown)(...args),
   };
 });
-vi.mock('@vercel/oidc', () =>
-  vi.importActual('../../../oidc/src/verify-vercel-oidc-token.ts')
+vi.mock('@vercel/oidc-verify', () =>
+  vi.importActual('../../../oidc-verify/src/verify-vercel-oidc-token.ts')
 );
 
 const config = {

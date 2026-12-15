@@ -11,8 +11,7 @@ const runnersMap = new Map([
       max: 1,
       testScript: 'test-unit',
       runners: ['ubuntu-latest', 'macos-15', 'windows-latest'],
-      nodeVersions: ['20', '22', '24'],
-      excludeRunnerNodeVersions: { 'windows-latest': ['20'] },
+      nodeVersions: ['22', '24'],
     },
   ],
   [
@@ -22,14 +21,7 @@ const runnersMap = new Map([
       max: 1,
       testScript: 'test',
       runners: ['ubuntu-latest', 'macos-15', 'windows-latest'],
-      nodeVersions: ['20', '22', '24'],
-      // Skip Node 20 on Windows: it's the slowest runner with the highest
-      // per-job overhead and the oldest supported Node, so the Windows/Node 20
-      // unit cells are the lowest-value coverage. Node 20 still runs on Linux
-      // and macOS; Node 22 (current primary) still runs on all three. This
-      // keeps the full (run-all) unit matrix under GitHub Actions' 256-config
-      // limit.
-      excludeRunnerNodeVersions: { 'windows-latest': ['20'] },
+      nodeVersions: ['22', '24'],
     },
   ],
   [
@@ -46,8 +38,9 @@ const runnersMap = new Map([
     {
       min: 1,
       max: 7,
-      testScript: 'test',
+      testScript: 'test-e2e-artifacts',
       runners: ['ubuntu-latest'],
+      useVitestShards: true,
     },
   ],
   [
@@ -76,7 +69,7 @@ const runnersMap = new Map([
       max: 7,
       testScript: 'test',
       runners: ['ubuntu-latest'],
-      nodeVersions: ['20', '22', '24'],
+      nodeVersions: ['22', '24'],
     },
   ],
   [
@@ -106,18 +99,20 @@ const runnersMap = new Map([
     // CLI `vc build` fixture tests (real package installs). Kept out of
     // `test-unit` so local unit runs stay fast, but run on the same
     // runner/Node coverage as the CLI unit lane because the tests have
-    // platform-specific behavior. One chunk per file.
+    // platform-specific behavior. One chunk per file on Linux.
+    // Windows spends about 4 minutes on setup per job and still finishes well
+    // before the slowest Linux jobs, so it packs the files into fewer jobs.
+    // macOS runs all files in one job: they take about 12 minutes together,
+    // and each extra job waits on the small shared macOS runner pool.
     'test-build-integration',
     {
       min: 1,
-      max: 3,
+      max: 7,
+      maxByRunner: { 'windows-latest': 4, 'macos-15': 1 },
       testScript: 'test',
       runners: ['ubuntu-latest', 'macos-15', 'windows-latest'],
-      nodeVersions: ['20', '22', '24'],
-      excludeRunnerNodeVersions: {
-        'macos-15': ['20', '22'],
-        'windows-latest': ['20'],
-      },
+      nodeVersions: ['22', '24'],
+      excludeRunnerNodeVersions: { 'macos-15': ['22'] },
     },
   ],
   [
@@ -152,6 +147,7 @@ const packageOptionsOverrides = {
       'test-e2e-artifacts': {
         testScript: 'test-e2e-artifacts',
         includeTestPaths: false,
+        useVitestShards: false,
       },
     },
     schedulePriority: { 'test-e2e-artifacts': 3 },
@@ -171,9 +167,23 @@ const packageOptionsOverrides = {
   //   max=2 (old): ~22 min    max=4: ~10 min    max=7: ~9 min    max=14: ~8.5 min
   // The nightly matrix is capped below its total job count. Prioritize the CLI
   // cells so these consistently long jobs are not queued behind shorter work.
-  vercel: {
+  // The CLI's tests (the vercel and @vercel/cli-support source package).
+  '@vercel-internals/cli-core': {
     max: 7,
     useEnvPaths: true,
+    taskOptions: {
+      // `vc dev` integration tests (test/dev/*.test.ts) run several minutes
+      // per file, close to the 20-minute chunk watchdog in scripts/test.mjs.
+      // Keep one file per job: `max` must be at least the number of test/dev
+      // test files, or intoChunks puts two files in one job. This override
+      // must live here because the package-level `max: 7` above wins over
+      // the lane-level value in runnersMap.
+      'test-dev-artifacts': { max: 23 },
+      'test-e2e-artifacts': {
+        testScript: 'test',
+        useVitestShards: false,
+      },
+    },
     schedulePriority: {
       'test-unit': 3,
       'test-dev-artifacts': 3,
@@ -181,7 +191,10 @@ const packageOptionsOverrides = {
     },
   },
 
-  examples: { schedulePriority: { 'test-e2e-artifacts': 2 } },
+  examples: {
+    max: 10,
+    schedulePriority: { 'test-e2e-artifacts': 2 },
+  },
   '@vercel/python': { schedulePriority: { 'test-e2e-builder': 1 } },
   '@vercel/remix-builder': {
     schedulePriority: { 'test-e2e-builder': 1 },
@@ -194,10 +207,14 @@ const packageOptionsOverrides = {
   // smaller chunks to stay within the per-job timeout.
   '@vercel/next': {
     max: 20,
+    // The artifact matrix starts at most 75 jobs at once (max-parallel in
+    // test.yml). Next's builder shards are among the longest in it, so start
+    // them before shorter suites; otherwise they queue and finish last.
     schedulePriority: {
       'test-unit': 2,
       'test-next-local': 1,
       'test-next-local-windows': 1,
+      'test-e2e-builder': 2,
     },
     taskOptions: {
       'test-e2e-builder': {
@@ -240,6 +257,7 @@ const packageOptionsOverrides = {
   '@vercel/container': {
     runners: ['ubuntu-latest'],
     nodeVersions: ['22'],
+    schedulePriority: { 'test-e2e-artifacts': 1 },
   },
 };
 
@@ -398,6 +416,11 @@ function getScriptTestPatterns(packageJson, scriptName, taskCommand) {
     return normalizeTestPatterns(scriptName, vitestPatterns);
   }
 
+  const vitestMjsPatterns = getPatternsAfterCommand(script, 'vitest.mjs run');
+  if (vitestMjsPatterns.length > 0) {
+    return normalizeTestPatterns(scriptName, vitestMjsPatterns);
+  }
+
   const nodeRunner = script.match(/^node scripts\/(?:vitest-run|test)\.mjs/);
   if (nodeRunner) {
     return normalizeTestPatterns(
@@ -551,7 +574,7 @@ function getPackageDisplayName(packageName) {
   switch (packageName) {
     case '//':
       return 'Root';
-    case 'vercel':
+    case '@vercel-internals/cli-core':
       return 'CLI';
     default:
       return packageName;
@@ -659,6 +682,7 @@ async function getChunkedTests() {
           runners,
           min,
           max,
+          maxByRunner = {},
           testScript,
           nodeVersions = ['22'],
           useEnvPaths = false,
@@ -678,56 +702,71 @@ async function getChunkedTests() {
               )
           )
           .sort((a, b) => a.localeCompare(b));
-        const testPathChunks =
-          sortedTestPaths.length === 0
-            ? [[]]
-            : intoChunks(min, max, sortedTestPaths);
-        return testPathChunks.flatMap((chunk, chunkNumber, allChunks) => {
-          return nodeVersions.flatMap(nodeVersion => {
-            return runners.flatMap(runner => {
-              // Skip (runner, nodeVersion) combinations explicitly excluded
-              // for this lane (e.g. Node 20 on Windows).
-              if (
-                (excludeRunnerNodeVersions[runner] || []).includes(nodeVersion)
-              ) {
-                return [];
-              }
-              const runnerShort = getRunnerShort(runner);
-              const packageDisplayName = getPackageDisplayName(packageName);
-              const chunkSuffix =
-                allChunks.length > 1
-                  ? ` [${chunkNumber + 1}/${allChunks.length}]`
-                  : '';
-              const label = `${packageDisplayName} (${runnerShort}/node${nodeVersion})${chunkSuffix}`;
-              const relativeTestPaths = useVitestShards
-                ? allChunks.length > 1
-                  ? [`--shard=${chunkNumber + 1}/${allChunks.length}`]
-                  : []
-                : includeTestPaths
-                  ? chunk.map(testFile =>
-                      path.relative(
-                        path.join(__dirname, '../', packagePath),
-                        testFile
+        // Chunks are computed per runner so a runner can use a smaller
+        // `maxByRunner` cap than `max`. The loop order below (chunk, then
+        // Node version, then runner) keeps the matrix order unchanged.
+        const chunksByRunner = new Map(
+          runners.map(runner => [
+            runner,
+            sortedTestPaths.length === 0
+              ? [[]]
+              : intoChunks(min, maxByRunner[runner] ?? max, sortedTestPaths),
+          ])
+        );
+        const chunkCount = Math.max(
+          ...[...chunksByRunner.values()].map(chunks => chunks.length)
+        );
+        return Array.from({ length: chunkCount }, (_, i) => i).flatMap(
+          chunkNumber => {
+            return nodeVersions.flatMap(nodeVersion => {
+              return runners.flatMap(runner => {
+                const allChunks = chunksByRunner.get(runner) || [];
+                if (
+                  chunkNumber >= allChunks.length ||
+                  (excludeRunnerNodeVersions[runner] || []).includes(
+                    nodeVersion
+                  )
+                ) {
+                  return [];
+                }
+                const chunk = allChunks[chunkNumber];
+                const runnerShort = getRunnerShort(runner);
+                const packageDisplayName = getPackageDisplayName(packageName);
+                const chunkSuffix =
+                  allChunks.length > 1
+                    ? ` [${chunkNumber + 1}/${allChunks.length}]`
+                    : '';
+                const label = `${packageDisplayName} (${runnerShort}/node${nodeVersion})${chunkSuffix}`;
+                const relativeTestPaths = useVitestShards
+                  ? allChunks.length > 1
+                    ? [`--shard=${chunkNumber + 1}/${allChunks.length}`]
+                    : []
+                  : includeTestPaths
+                    ? chunk.map(testFile =>
+                        path.relative(
+                          path.join(__dirname, '../', packagePath),
+                          testFile
+                        )
                       )
-                    )
-                  : [];
-              return {
-                runner,
-                packagePath,
-                packageName,
-                scriptName,
-                testScript,
-                nodeVersion,
-                testPaths: relativeTestPaths,
-                chunkNumber: chunkNumber + 1,
-                allChunksLength: allChunks.length,
-                useEnvPaths,
-                needsGo,
-                label,
-              };
+                    : [];
+                return {
+                  runner,
+                  packagePath,
+                  packageName,
+                  scriptName,
+                  testScript,
+                  nodeVersion,
+                  testPaths: relativeTestPaths,
+                  chunkNumber: chunkNumber + 1,
+                  allChunksLength: allChunks.length,
+                  useEnvPaths,
+                  needsGo,
+                  label,
+                };
+              });
             });
-          });
-        });
+          }
+        );
       });
     }
   );
@@ -779,6 +818,28 @@ function intoChunks(minChunks, maxChunks, arr) {
   return chunks.filter(x => x.length > 0);
 }
 
+/**
+ * Distribute items across up to `maxChunks` buckets by round-robin striping
+ * (`index % chunkCount`) so alphabetically adjacent slow fixtures do not
+ * cluster into a single shard.
+ *
+ * @template T
+ * @param {number} maxChunks maximum number of chunks
+ * @param {T[]} arr
+ * @returns {T[][]}
+ */
+function intoStripedChunks(maxChunks, arr) {
+  const chunkCount = Math.min(maxChunks, arr.length);
+  if (chunkCount <= 0) {
+    return [];
+  }
+  const chunks = Array.from({ length: chunkCount }, () => []);
+  for (let i = 0; i < arr.length; i++) {
+    chunks[i % chunkCount].push(arr[i]);
+  }
+  return chunks;
+}
+
 async function main() {
   try {
     const chunks = await getChunkedTests();
@@ -798,6 +859,7 @@ if (module === require.main || !module.parent) {
 module.exports = {
   getChunkedTests,
   intoChunks,
+  intoStripedChunks,
   getScriptTestPatterns,
   sortBySchedulePriority,
 };

@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "builds": [
+    {
+      "src": "package.json",
+      "use": "@vercel/next",
+      "config": {
+        "sharedLambdas": true
+      }
+    }
+  ],
+  "functions": {
+    "pages/**/private-a.js": {
+      "perimeter": "pmtr_0123456789abcdefghijklmnopqr"
+    },
+    "pages/**/private-b.js": {
+      "perimeter": "pmtr_abcdefghijklmnopqr0123456789"
+    }
+  }
+}

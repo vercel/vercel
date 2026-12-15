@@ -61,7 +61,7 @@ export function connectTeamsCredentials(
       );
       return { accessToken: response.token, expiresAt: response.expiresAt };
     },
-    webhookVerifier: createConnectWebhookVerifier(),
+    webhookVerifier: createConnectWebhookVerifier({ connector }),
   };
 }
 

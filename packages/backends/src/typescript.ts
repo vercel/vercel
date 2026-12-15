@@ -1,25 +1,36 @@
 import { createRequire } from 'node:module';
-import { dirname, extname, join, resolve } from 'node:path';
+import { dirname, extname, resolve } from 'node:path';
 import { Colors as c } from './cervel/utils.js';
-import { existsSync } from 'node:fs';
 import type {
   CompilerOptions,
   Diagnostic,
   FormatDiagnosticsHost,
 } from 'typescript';
 import type { TypescriptOptions } from './cervel/types.js';
+import {
+  defaultExportCheck,
+  defaultScriptTargetName,
+  findDefaultExportMismatch,
+  findNearestTsconfig,
+  hasModuleSuffixes,
+  IGNORED_DIAGNOSTIC_CODES,
+  type TypecheckResult,
+} from './typescript-shared.js';
+
+export { findNearestTsconfig, type TypecheckResult };
 
 const require_ = createRequire(import.meta.url);
 
 type TypeScriptModule = typeof import('typescript');
 
-// Diagnostic codes that `@vercel/node` ignores:
-// 6059: "'rootDir' is expected to contain all source files."
-// 18002: "The 'files' list in config file is empty."
-// 18003: "No inputs were found in config file."
-const IGNORED_DIAGNOSTIC_CODES = new Set([6059, 18002, 18003]);
-
-export const typescript = (args: TypescriptOptions) => {
+/**
+ * Typecheck `args.entrypoints` (or `args.entrypoint`), and throw on their type
+ * errors. Resolves to a result only when a default export fails
+ * `args.defaultExport`.
+ */
+export const typescript = (
+  args: TypescriptOptions
+): Promise<TypecheckResult | null | undefined> => {
   const { span } = args;
   const tsSpan = span.child('vc.builder.backends.tsCompile');
 
@@ -45,14 +56,42 @@ export const typescript = (args: TypescriptOptions) => {
       return null;
     }
 
+    // typescript@7 (native compiler) exposes no legacy compiler API from its
+    // root export, so there is nothing to typecheck with.
+    if (!hasLegacyCompilerApi(ts)) {
+      console.log(
+        c.gray(
+          `${c.bold(c.cyan('✓'))} Typecheck skipped ${c.gray(
+            `(TypeScript ${ts.version ?? 'unknown'} has no compiler API)`
+          )}`
+        )
+      );
+      return null;
+    }
+
     return doTypeCheck(args, ts);
   });
 };
 
+function hasLegacyCompilerApi(compiler: unknown): compiler is TypeScriptModule {
+  if (typeof compiler !== 'object' || compiler === null) return false;
+
+  const ts = compiler as Partial<TypeScriptModule>;
+  return (
+    ts.sys !== undefined &&
+    typeof ts.readConfigFile === 'function' &&
+    typeof ts.parseJsonConfigFileContent === 'function' &&
+    typeof ts.createCompilerHost === 'function' &&
+    typeof ts.createProgram === 'function' &&
+    typeof ts.getPreEmitDiagnostics === 'function'
+  );
+}
+
 async function doTypeCheck(
-  args: { entrypoint: string; workPath: string; nodeVersionMajor?: number },
+  args: Omit<TypescriptOptions, 'span'>,
   ts: TypeScriptModule
-): Promise<void> {
+): Promise<TypecheckResult | undefined> {
+  const entrypoints = args.entrypoints ?? [args.entrypoint];
   const entryAbsolute = resolve(args.workPath, args.entrypoint);
   const tsconfig = findNearestTsconfig(dirname(entryAbsolute));
 
@@ -77,7 +116,9 @@ async function doTypeCheck(
   };
 
   let options: CompilerOptions;
-  const rootNames = [entryAbsolute];
+  const rootNames = entrypoints.map(entrypoint =>
+    resolve(args.workPath, entrypoint)
+  );
 
   if (tsconfig) {
     const configRead = ts.readConfigFile(tsconfig, ts.sys.readFile);
@@ -137,7 +178,10 @@ async function doTypeCheck(
     // Ambient declaration files matched by the tsconfig contribute global
     // types even when never imported; include them as extra program roots.
     for (const fileName of parsed.fileNames) {
-      if (/\.d\.(ts|mts|cts)$/.test(fileName) && fileName !== entryAbsolute) {
+      if (
+        /\.d\.(ts|mts|cts)$/.test(fileName) &&
+        !rootNames.includes(fileName)
+      ) {
         rootNames.push(fileName);
       }
     }
@@ -157,51 +201,95 @@ async function doTypeCheck(
   const compilerHost = ts.createCompilerHost(options);
   compilerHost.getCurrentDirectory = () => args.workPath;
 
+  const checks = new Map<
+    string,
+    { entrypoint: string; fileName: string; source: string }
+  >();
+  if (args.defaultExport && !hasModuleSuffixes(options.moduleSuffixes)) {
+    for (const entrypoint of entrypoints) {
+      const check = defaultExportCheck(
+        resolve(args.workPath, entrypoint),
+        args.defaultExport
+      );
+      checks.set(diagnosticHost.getCanonicalFileName(check.fileName), {
+        entrypoint,
+        ...check,
+      });
+      rootNames.push(check.fileName);
+    }
+  }
+  const getCheck = (fileName: string | undefined) =>
+    fileName !== undefined
+      ? checks.get(diagnosticHost.getCanonicalFileName(resolve(fileName)))
+      : undefined;
+  if (checks.size > 0) {
+    // The checks are served from memory, so nothing is written to the project.
+    const { fileExists, getSourceFile } = compilerHost;
+    compilerHost.fileExists = fileName =>
+      getCheck(fileName) !== undefined || fileExists(fileName);
+    compilerHost.getSourceFile = (fileName, languageVersion, ...rest) => {
+      const check = getCheck(fileName);
+      return check
+        ? ts.createSourceFile(fileName, check.source, languageVersion)
+        : getSourceFile(fileName, languageVersion, ...rest);
+    };
+  }
+
   const program = ts.createProgram(rootNames, options, compilerHost);
   const diagnostics = filterIgnored(ts.getPreEmitDiagnostics(program));
   const errors = diagnostics.filter(
     d => d.category === ts.DiagnosticCategory.Error
   );
-
-  if (errors.length === 0) {
-    console.log(c.gray(`${c.bold(c.cyan('✓'))} Typecheck complete`));
-    return;
+  const ownErrors = errors.filter(d => !getCheck(d.file?.fileName));
+  if (ownErrors.length > 0) {
+    fail(ownErrors);
+  }
+  for (const [checkFileName, check] of checks) {
+    const mismatch = findDefaultExportMismatch(
+      errors.filter(
+        d =>
+          d.file?.fileName !== undefined &&
+          diagnosticHost.getCanonicalFileName(resolve(d.file.fileName)) ===
+            checkFileName
+      )
+    );
+    if (mismatch) {
+      return {
+        defaultExportError: {
+          entrypoint: check.entrypoint,
+          message: ts.flattenDiagnosticMessageText(mismatch.messageText, '\n'),
+        },
+      };
+    }
   }
 
-  fail(errors);
+  console.log(c.gray(`${c.bold(c.cyan('✓'))} Typecheck complete`));
+  return undefined;
 }
 
 function defaultScriptTarget(
   ts: TypeScriptModule,
   nodeVersionMajor = 16
 ): import('typescript').ScriptTarget {
-  if (nodeVersionMajor >= 16) return ts.ScriptTarget.ES2021;
-  if (nodeVersionMajor >= 14) return ts.ScriptTarget.ES2020;
-  return ts.ScriptTarget.ES2019;
+  switch (defaultScriptTargetName(nodeVersionMajor)) {
+    case 'es2021':
+      return ts.ScriptTarget.ES2021;
+    case 'es2020':
+      return ts.ScriptTarget.ES2020;
+    case 'es2019':
+      return ts.ScriptTarget.ES2019;
+  }
 }
 
-function resolveTypeScriptModule(startDir: string): TypeScriptModule | null {
+function resolveTypeScriptModule(
+  startDir: string
+): Partial<TypeScriptModule> | null {
   try {
     const id = require_.resolve('typescript', { paths: [startDir] });
-    const ts = require_(id) as TypeScriptModule;
+    const ts = require_(id) as Partial<TypeScriptModule>;
     console.log(`Using TypeScript ${ts.version} (local user-provided)`);
     return ts;
   } catch (_e) {
     return null;
   }
 }
-
-export const findNearestTsconfig = (startDir: string): string | undefined => {
-  let dir = resolve(startDir);
-  for (;;) {
-    const tsconfigPath = join(dir, 'tsconfig.json');
-    if (existsSync(tsconfigPath)) {
-      return tsconfigPath;
-    }
-    const parent = dirname(dir);
-    if (parent === dir) {
-      return undefined;
-    }
-    dir = parent;
-  }
-};

@@ -13,9 +13,25 @@ import {
 } from '@vercel/build-utils';
 import { getRuntimeFramework } from '@vercel-internals/runtimes/framework';
 
+/**
+ * The key of a build in the project and deploy manifests: `<builder>:<workspace>`
+ * for apps, or `<builder>:<build-type>:<target>` more generally. Builds with the
+ * same key share one manifest entry.
+ */
+export function getManifestBuildKey(
+  builderUse: string,
+  workspace: string,
+  daemonName?: string
+): string {
+  return daemonName === undefined
+    ? `${builderUse}:${workspace}`
+    : `${builderUse}:daemon:${daemonName}`;
+}
+
 export async function writeManifests(
   packageManifests: Array<{
     workspace: string;
+    root: string;
     key: string;
     diagnosticsValues?: DiagnosticsValues;
     manifest: PackageManifest;
@@ -34,12 +50,13 @@ export async function writeManifests(
 
   for (const {
     workspace,
+    root,
+    key,
     diagnosticsValues,
     manifest,
     service,
     builderUse,
   } of packageManifests) {
-    const key = `${builderUse}:${workspace}`;
     const framework = diagnosticsValues?.framework ?? manifest.framework;
     projectManifest[key] = {
       ...manifest,
@@ -58,7 +75,8 @@ export async function writeManifests(
     deployManifestBuilds[key] = {
       ...manifestWithoutVersion,
       framework,
-      root: workspace,
+      root,
+      workspace,
       builder: builderUse,
     };
 
@@ -118,11 +136,11 @@ export async function writeManifests(
 export function getBuildDiagnosticsFramework({
   service,
   configFramework,
-  apiDirFramework,
+  detectedFramework,
 }: {
   service: Service | undefined;
   configFramework: string | null | undefined;
-  apiDirFramework: string | undefined;
+  detectedFramework: string | undefined;
 }): string | undefined {
   return (
     service?.framework ??
@@ -131,6 +149,6 @@ export function getBuildDiagnosticsFramework({
     (configFramework === 'services' ? undefined : configFramework) ??
     // Services without a framework report their runtime's preset (e.g. "python").
     getRuntimeFramework(service?.runtime) ??
-    apiDirFramework
+    detectedFramework
   );
 }

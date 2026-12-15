@@ -1,0 +1,12 @@
+{
+  "name": "06-go-cgo",
+  "projectSettings": {
+    "framework": "go"
+  },
+  "build": {
+    "env": {
+      "VERCEL_EXPERIMENTAL_BUILDPACK_GO": "1",
+      "CGO_ENABLED": "1"
+    }
+  }
+}

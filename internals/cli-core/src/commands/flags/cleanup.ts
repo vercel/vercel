@@ -1,0 +1,648 @@
+import chalk from 'chalk';
+import ms from 'ms';
+import plural from 'pluralize';
+import type Client from '../../util/client';
+import { parseArguments } from '../../util/get-args';
+import { getFlagsSpecification } from '../../util/get-flags-specification';
+import { printError } from '../../util/error';
+import { canPromptOnTerminal } from '../../util/can-prompt';
+import { isPromptCanceledError } from '../../util/input/prompt-cancellation';
+import { getCommandName, packageName } from '../../util/pkg-name';
+import {
+  buildCommandWithGlobalFlags,
+  outputAgentError,
+} from '../../util/agent-output';
+import { AGENT_REASON, AGENT_STATUS } from '../../util/agent-output-constants';
+import formatTable from '../../util/format-table';
+import stamp from '../../util/output/stamp';
+import { remoteText } from '../../util/output/remote-text';
+import output from '../../output-manager';
+import sleep from '../../util/sleep';
+import { isAPIError } from '../../util/errors-ts';
+import {
+  getCleanupCommand,
+  hasPendingPullRequest,
+} from '../../util/flags/cleanup-commands';
+import { getFlagDashboardUrl } from '../../util/flags/dashboard-url';
+import { getFlag } from '../../util/flags/get-flags';
+import { formatRepository } from '../../util/git/connected-repository';
+import {
+  getFlagCleanup,
+  getFlagCleanupRun,
+  startFlagCleanup,
+} from '../../util/flags/flag-cleanup';
+import { quoteArg } from '../../util/flags/quote-arg';
+import { formatVariantValue } from '../../util/flags/resolve-variant';
+import type {
+  Flag,
+  FlagCleanup,
+  FlagCleanupCheck,
+  FlagCleanupRecommendation,
+  FlagCleanupReplacement,
+  FlagCleanupRun,
+} from '../../util/flags/types';
+import { printAlignedLabel } from '../../util/output/print-aligned-label';
+import { formatProject } from '../../util/projects/format-project';
+import { FlagsCleanupTelemetryClient } from '../../util/telemetry/commands/flags/cleanup';
+import { cleanupSubcommand } from './command';
+import { getLinkedFlagsProject, getProjectNameFromFlags } from './project';
+
+const DEFAULT_WAIT_TIMEOUT = '15m';
+const WAIT_POLL_INTERVAL_MS = 5_000;
+
+interface Recommendation extends FlagCleanupRecommendation {
+  command: string | null;
+  when: string | null;
+}
+
+export default async function cleanup(
+  client: Client,
+  argv: string[]
+): Promise<number> {
+  const telemetryClient = new FlagsCleanupTelemetryClient({
+    opts: {
+      store: client.telemetryEventStore,
+    },
+  });
+
+  let parsedArgs;
+  const flagsSpecification = getFlagsSpecification(cleanupSubcommand.options);
+  try {
+    parsedArgs = parseArguments(argv, flagsSpecification);
+  } catch (err) {
+    printError(err);
+    return 2;
+  }
+
+  const { args, flags } = parsedArgs;
+  const [flagArg] = args;
+  const json = flags['--json'] as boolean | undefined;
+  const useVercelAgent = flags['--vercel-agent'] as boolean | undefined;
+  const force = flags['--force'] as boolean | undefined;
+  const wait = flags['--wait'] as boolean | undefined;
+  const timeoutArg = flags['--timeout'] as string | undefined;
+  const projectName = getProjectNameFromFlags(flags);
+
+  if (!flagArg) {
+    outputAgentError(client, {
+      status: AGENT_STATUS.ERROR,
+      reason: AGENT_REASON.MISSING_ARGUMENTS,
+      message: 'Missing required argument: flag.',
+      next: [
+        {
+          command: buildCommandWithGlobalFlags(
+            client.argv,
+            'flags cleanup <FLAG>'
+          ),
+          when: 'Replace <FLAG> with a flag slug or ID from `flags list`',
+        },
+      ],
+    });
+    output.error(
+      `Missing required argument: flag. Usage: ${getCommandName('flags cleanup <flag>')}`
+    );
+    return 2;
+  }
+
+  telemetryClient.trackCliArgumentFlag(flagArg);
+  telemetryClient.trackCliOptionProject(projectName);
+  telemetryClient.trackCliFlagJson(json);
+  telemetryClient.trackCliFlagVercelAgent(useVercelAgent);
+  telemetryClient.trackCliFlagForce(force);
+  telemetryClient.trackCliFlagWait(wait);
+  telemetryClient.trackCliOptionTimeout(timeoutArg);
+
+  if (timeoutArg !== undefined && !wait) {
+    output.error('--timeout requires --wait.');
+    return 2;
+  }
+  const timeout = ms(timeoutArg ?? DEFAULT_WAIT_TIMEOUT);
+  if (typeof timeout !== 'number' || timeout <= 0) {
+    output.error(
+      `Invalid timeout "${timeoutArg}". Pass a duration such as 10m or 1h.`
+    );
+    return 2;
+  }
+
+  const link = await getLinkedFlagsProject(client, projectName);
+  if (link.status === 'error') {
+    return link.exitCode;
+  } else if (link.status === 'not_linked') {
+    outputAgentError(
+      client,
+      {
+        status: AGENT_STATUS.ERROR,
+        reason: AGENT_REASON.NOT_LINKED,
+        message:
+          "Your codebase isn't linked to a project on Vercel. Pass --project, or link it first.",
+        next: [
+          {
+            command: buildCommandWithGlobalFlags(client.argv, 'link'),
+            when: 'link the project',
+          },
+        ],
+      },
+      1
+    );
+    output.error(
+      `Your codebase isn't linked to a project on Vercel. Pass --project <name>, or run ${getCommandName('link')} to link it.`
+    );
+    return 1;
+  }
+
+  client.config.currentTeam =
+    link.org.type === 'team' ? link.org.id : undefined;
+
+  const { project, org } = link;
+  const checkStamp = stamp();
+
+  let flag: Flag;
+  try {
+    flag = await getFlag(client, project.id, flagArg);
+  } catch (err) {
+    printError(err);
+    return 1;
+  }
+
+  if (!json) {
+    output.spinner(`Checking ${flag.slug} for cleanup`);
+  }
+  let cleanup: FlagCleanup;
+  try {
+    cleanup = await getFlagCleanup(client, project.id, flag.id);
+  } catch (err) {
+    if (isAPIError(err) && err.status === 404) {
+      output.error("Flag cleanup isn't available for this team yet.");
+      return 1;
+    }
+    printError(err);
+    return 1;
+  } finally {
+    output.stopSpinner();
+  }
+
+  let startedRun: FlagCleanupRun | null = null;
+  // Vercel Agent already opened a pull request: show it, and only start a new
+  // run after a confirmation or with --force.
+  const existingRun =
+    useVercelAgent && !force && cleanup.run?.result?.pullRequestUrl
+      ? cleanup.run
+      : null;
+  if (useVercelAgent && !existingRun) {
+    const run = await startVercelAgentCleanup(
+      client,
+      project.id,
+      flag,
+      cleanup.run,
+      json
+    );
+    if (typeof run === 'number') {
+      return run;
+    }
+    startedRun = run;
+    cleanup = withStartedRun(cleanup, run);
+  }
+
+  let exitCode = 0;
+  if (wait) {
+    const waited = await waitForRun(client, project.id, flag, cleanup, {
+      timeout,
+      json,
+    });
+    cleanup = waited.cleanup;
+    exitCode = waited.exitCode;
+  }
+
+  if (json) {
+    const recommendations = formatRecommendations(client, flag, cleanup);
+    if (existingRun) {
+      recommendations.push(getRetryRecommendation(client, flag.slug));
+    }
+    client.stdout.write(
+      `${JSON.stringify(
+        {
+          flag: {
+            id: flag.id,
+            slug: flag.slug,
+            kind: flag.kind,
+            state: flag.state,
+            permanent: flag.permanent ?? false,
+            description: flag.description ?? null,
+            url: getFlagDashboardUrl(org.slug, project.name, flag.slug),
+          },
+          project: {
+            id: project.id,
+            name: project.name,
+            repository: formatRepository(project.link),
+          },
+          ready: cleanup.ready,
+          checks: cleanup.checks,
+          replacement: cleanup.replacement,
+          run: cleanup.run,
+          ...(startedRun
+            ? { outcome: 'started' }
+            : existingRun
+              ? { outcome: 'unchanged' }
+              : {}),
+          recommendations,
+          next: recommendations.flatMap(({ command, when }) =>
+            command ? [when ? { command, when } : { command }] : []
+          ),
+        },
+        null,
+        2
+      )}\n`
+    );
+    return exitCode;
+  }
+
+  output.log(
+    `Cleanup checks for ${chalk.bold(flag.slug)} in ${formatProject(org.slug, project.name)} ${chalk.gray(checkStamp())}`
+  );
+  client.stdout.write(`\n${formatChecksTable(cleanup.checks)}\n`);
+  printSummary(cleanup);
+  const isNewRun = startedRun !== null && cleanup.run?.status === 'running';
+  if (!isNewRun) {
+    printVercelAgent(cleanup.run, false);
+  }
+
+  // Offer the choice between cleaning up by hand and starting Vercel Agent.
+  // Without a terminal, both stay in the next steps instead.
+  let choice: CleanupChoice | null = null;
+  if (existingRun && canPromptOnTerminal(client)) {
+    output.print('\n');
+    try {
+      const retry = await client.withEscapePromptCancellation(() =>
+        client.input.confirm(
+          'Vercel Agent already opened a pull request for this flag. Start a new cleanup?',
+          false
+        )
+      );
+      if (retry) {
+        choice = 'agent';
+      }
+    } catch (err) {
+      if (isPromptCanceledError(err)) {
+        output.print('  Canceled.\n');
+        return 0;
+      }
+      throw err;
+    }
+  } else if (
+    !useVercelAgent &&
+    canPromptOnTerminal(client) &&
+    cleanup.recommendations.some(
+      recommendation => recommendation.action === 'start_agent_cleanup'
+    )
+  ) {
+    output.print('\n');
+    try {
+      choice = await promptCleanupChoice(client, flag.slug, cleanup.ready);
+    } catch (err) {
+      if (isPromptCanceledError(err)) {
+        output.print('  Canceled.\n');
+        return 0;
+      }
+      throw err;
+    }
+  }
+
+  if (choice === 'agent') {
+    const run = await startVercelAgentCleanup(
+      client,
+      project.id,
+      flag,
+      cleanup.run,
+      json
+    );
+    if (typeof run === 'number') {
+      return run;
+    }
+    startedRun = run;
+    cleanup = withStartedRun(cleanup, run);
+    if (wait) {
+      const waited = await waitForRun(client, project.id, flag, cleanup, {
+        timeout,
+        json,
+      });
+      cleanup = waited.cleanup;
+      exitCode = waited.exitCode;
+      if (cleanup.run?.status !== 'running') {
+        printVercelAgent(cleanup.run, false);
+      }
+    }
+  }
+
+  const recommendations = formatRecommendations(client, flag, cleanup).filter(
+    recommendation =>
+      choice !== 'manual' || recommendation.action !== 'start_agent_cleanup'
+  );
+  if (existingRun && !startedRun) {
+    recommendations.push(getRetryRecommendation(client, flag.slug));
+  }
+  if (startedRun && cleanup.run?.status === 'running') {
+    printVercelAgent(cleanup.run, true);
+  }
+  printRecommendations(recommendations);
+  if (startedRun && (!client.stdout.isTTY || client.nonInteractive)) {
+    client.stdout.write(`${startedRun.id}\n`);
+  }
+
+  return exitCode;
+}
+
+type CleanupChoice = 'manual' | 'agent';
+
+async function promptCleanupChoice(
+  client: Client,
+  slug: string,
+  ready: boolean
+): Promise<CleanupChoice> {
+  return client.withEscapePromptCancellation(() =>
+    client.input.select<CleanupChoice>({
+      message: `How do you want to clean up ${slug}?`,
+      choices: [
+        {
+          name: 'Manually',
+          value: 'manual',
+          description: ready
+            ? 'Show the steps to remove the flag from code'
+            : 'Show what to review before removing the flag',
+        },
+        {
+          name: 'With Vercel Agent',
+          value: 'agent',
+          description: ready
+            ? 'Vercel Agent removes the flag from code and opens a draft pull request'
+            : 'Vercel Agent verifies the safe value, removes the flag from code, and opens a draft pull request',
+        },
+      ],
+    })
+  );
+}
+
+/**
+ * Starts a Vercel Agent cleanup run, or returns the exit code when it can't
+ * start: a run is already running, or the request failed.
+ */
+async function startVercelAgentCleanup(
+  client: Client,
+  projectId: string,
+  flag: Flag,
+  latestRun: FlagCleanupRun | null,
+  json: boolean | undefined
+): Promise<FlagCleanupRun | number> {
+  if (latestRun?.status === 'running') {
+    output.error(
+      `A Vercel Agent cleanup is already running for this flag. Run ${getCommandName(`flags cleanup ${quoteArg(flag.slug)}`)} to check on it.`
+    );
+    return 1;
+  }
+
+  try {
+    if (!json) {
+      output.spinner(`Starting Vercel Agent cleanup for ${flag.slug}`);
+    }
+    // A completed run would be returned as is, so asking for a new cleanup
+    // after one finished has to force a new run.
+    return await startFlagCleanup(client, projectId, flag.id, {
+      force: latestRun?.status === 'completed',
+    });
+  } catch (err) {
+    printError(err);
+    return 1;
+  } finally {
+    output.stopSpinner();
+  }
+}
+
+/**
+ * The checklist with the run that just started. Starting a run doesn't
+ * change the checks, so the only next step is to check on the run later.
+ */
+function withStartedRun(
+  cleanup: FlagCleanup,
+  run: FlagCleanupRun
+): FlagCleanup {
+  return {
+    ...cleanup,
+    run,
+    recommendations: [
+      {
+        action: 'wait',
+        message:
+          'Vercel Agent cleanup is running. Check again later for its pull request.',
+      },
+    ],
+  };
+}
+
+/**
+ * Polls the latest cleanup run until it finishes or `timeout` passes, then
+ * loads the checklist again so the next steps match the finished run. Exits
+ * 1 when the run failed or the wait timed out, like `inspect --wait`.
+ */
+async function waitForRun(
+  client: Client,
+  projectId: string,
+  flag: Flag,
+  cleanup: FlagCleanup,
+  { timeout, json }: { timeout: number; json: boolean | undefined }
+): Promise<{ cleanup: FlagCleanup; exitCode: number }> {
+  let run = cleanup.run;
+  if (run?.status !== 'running') {
+    return { cleanup, exitCode: run?.status === 'failed' ? 1 : 0 };
+  }
+
+  const until = Date.now() + timeout;
+  if (!json) {
+    output.spinner('Waiting for Vercel Agent cleanup to finish');
+  }
+  try {
+    while (run?.status === 'running') {
+      if (Date.now() >= until) {
+        output.stopSpinner();
+        output.warning(
+          `Stopped waiting after ${ms(timeout, { long: true })}. Vercel Agent cleanup is still running. Run ${getCommandName(`flags cleanup ${quoteArg(flag.slug)} --wait`)} to keep waiting.`
+        );
+        return { cleanup: { ...cleanup, run }, exitCode: 1 };
+      }
+      await sleep(WAIT_POLL_INTERVAL_MS);
+      run = await getFlagCleanupRun(client, projectId, flag.id);
+    }
+  } catch (err) {
+    output.stopSpinner();
+    printError(err);
+    return { cleanup: { ...cleanup, run }, exitCode: 1 };
+  } finally {
+    output.stopSpinner();
+  }
+
+  let finished: FlagCleanup = { ...cleanup, run };
+  try {
+    finished = await getFlagCleanup(client, projectId, flag.id);
+  } catch (err) {
+    output.debug(
+      `Could not reload the flag cleanup: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+  return { cleanup: finished, exitCode: run?.status === 'failed' ? 1 : 0 };
+}
+
+function getRetryRecommendation(client: Client, slug: string): Recommendation {
+  return {
+    action: 'start_agent_cleanup',
+    message: 'Start a new Vercel Agent cleanup instead.',
+    command: buildCommandWithGlobalFlags(
+      client.argv,
+      `flags cleanup ${quoteArg(slug)} --vercel-agent --force`,
+      packageName,
+      { preserveProject: true }
+    ),
+    when: 'Only if the existing pull request should be replaced',
+  };
+}
+
+function formatRecommendations(
+  client: Client,
+  flag: Flag,
+  cleanup: FlagCleanup
+): Recommendation[] {
+  const pendingPullRequest = hasPendingPullRequest(cleanup);
+  return cleanup.recommendations.map((recommendation): Recommendation => {
+    const { args: commandArgs, when } = getCleanupCommand(recommendation, {
+      slug: flag.slug,
+      state: flag.state,
+      checks: cleanup.checks,
+      pendingPullRequest,
+    });
+    return {
+      ...recommendation,
+      command: commandArgs
+        ? buildCommandWithGlobalFlags(
+            client.argv,
+            commandArgs.map(quoteArg).join(' '),
+            packageName,
+            { preserveProject: true }
+          )
+        : null,
+      when: when ?? null,
+    };
+  });
+}
+
+function formatChecksTable(checks: FlagCleanupCheck[]): string {
+  return formatTable(
+    ['Check', 'Status', 'Result'],
+    ['l', 'l', 'l'],
+    [
+      {
+        rows: checks.map(check => [
+          chalk.bold(formatCheckName(check.id)),
+          formatCheckStatus(check.status),
+          check.message,
+        ]),
+      },
+    ]
+  );
+}
+
+function printSummary(result: FlagCleanup) {
+  output.print('\n');
+  if (result.ready) {
+    output.print(
+      `  Ready for cleanup.${result.replacement ? ` Replace the flag with ${formatReplacement(result.replacement)}.` : ''}\n`
+    );
+    return;
+  }
+
+  const pending = result.checks.filter(check => check.status !== 'passed');
+  output.warning(
+    `Not ready for cleanup: ${plural('check', pending.length, true)} did not pass.`
+  );
+  if (result.replacement) {
+    output.print(
+      `  ${result.replacement.source === 'production' ? 'Production serves' : 'Code defaults to'} ${formatReplacement(result.replacement)}.\n`
+    );
+  }
+}
+
+function printVercelAgent(run: FlagCleanupRun | null, started: boolean) {
+  if (!run) {
+    return;
+  }
+
+  output.print('\n');
+  if (started) {
+    output.print(
+      '  Started Vercel Agent cleanup. It opens a draft pull request when it finishes.\n'
+    );
+    printAlignedLabel('Run ID', run.id);
+    return;
+  }
+
+  const pullRequestUrl = run.result?.pullRequestUrl;
+  printAlignedLabel(
+    'Vercel Agent',
+    pullRequestUrl
+      ? `Opened ${remoteText(pullRequestUrl)}`
+      : run.status === 'running'
+        ? 'Cleanup running'
+        : run.status === 'failed'
+          ? 'Last cleanup failed'
+          : 'Last cleanup finished without a pull request'
+  );
+}
+
+function printRecommendations(recommendations: Recommendation[]) {
+  if (recommendations.length === 0) {
+    return;
+  }
+
+  output.print(`\n  Next steps:\n`);
+  for (const recommendation of recommendations) {
+    const when = recommendation.when
+      ? chalk.gray(` (${recommendation.when})`)
+      : '';
+    output.print(`    ${recommendation.message}${when}\n`);
+    for (const [index, step] of (recommendation.steps ?? []).entries()) {
+      output.print(`      ${index + 1}. ${step}\n`);
+    }
+    if (recommendation.command) {
+      output.print(`      ${chalk.cyan(recommendation.command)}\n`);
+    }
+  }
+}
+
+function formatReplacement(replacement: FlagCleanupReplacement): string {
+  const value = remoteText(formatVariantValue(replacement.value));
+  return replacement.label
+    ? `${value} (${remoteText(replacement.label)})`
+    : value;
+}
+
+function formatCheckName(id: FlagCleanupCheck['id']): string {
+  switch (id) {
+    case 'intent':
+      return 'Intent';
+    case 'configuration':
+      return 'Configuration';
+    case 'archived-state':
+      return 'State';
+    case 'deployment':
+      return 'Deployment';
+    case 'evaluations':
+      return 'Evaluations';
+  }
+}
+
+function formatCheckStatus(status: FlagCleanupCheck['status']): string {
+  switch (status) {
+    case 'passed':
+      return chalk.green('passed');
+    case 'warning':
+      return chalk.yellow('warning');
+    case 'unavailable':
+      return chalk.gray('unavailable');
+  }
+}

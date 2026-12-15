@@ -280,6 +280,7 @@ async function deploymentGet(deploymentId) {
 
 let token;
 let tokenCreated = 0;
+let tokenPromise = null;
 // temporary tokens last for 25 minutes
 const MAX_TOKEN_AGE = 25 * 60 * 1000;
 
@@ -303,10 +304,15 @@ async function fetchWithAuth(url, opts = {}) {
  * @returns { Promise<String> }
  */
 async function fetchCachedToken() {
-  if (!token || tokenCreated < Date.now() - MAX_TOKEN_AGE) {
-    return fetchTokenWithRetry();
+  if (token && tokenCreated >= Date.now() - MAX_TOKEN_AGE) {
+    return token;
   }
-  return token;
+  if (!tokenPromise) {
+    tokenPromise = fetchTokenWithRetry().finally(() => {
+      tokenPromise = null;
+    });
+  }
+  return tokenPromise;
 }
 
 /**
@@ -342,9 +348,15 @@ async function fetchTokenWithRetry(retries = 5) {
     });
     if (!res.ok) {
       const text = await res.text();
-      throw new Error(
+      const err = new Error(
         `Unexpected status (${res.status}) from registration: ${text}`
       );
+      if (res.status === 429) {
+        err.retryAfterMs = fetch.parseRetryAfterMs(
+          res.headers.get('retry-after')
+        );
+      }
+      throw err;
     }
     const data = await res.json();
     if (!data) {
@@ -369,7 +381,11 @@ async function fetchTokenWithRetry(retries = 5) {
       console.log(error);
       throw error;
     }
-    await sleep(500);
+    const backoffMs =
+      error.retryAfterMs != null
+        ? error.retryAfterMs + Math.floor(Math.random() * 500)
+        : 500 * 2 ** Math.max(0, 5 - retries) + Math.floor(Math.random() * 250);
+    await sleep(backoffMs);
     return fetchTokenWithRetry(retries - 1);
   }
 }
@@ -386,19 +402,18 @@ async function fetchApi(url, opts = {}) {
     if (body) console.log(encodeURIComponent(body).slice(0, 80));
   }
 
-  if (!opts.headers) opts.headers = {};
+  const requestOpts = {
+    ...opts,
+    headers: {
+      Accept: 'application/json',
+      ...opts.headers,
+      'x-now-trace-priority': '1',
+    },
+    timeout: typeof opts.timeout === 'undefined' ? ms('30s') : opts.timeout,
+    retryOn429: true,
+  };
 
-  if (!opts.headers.Accept) {
-    opts.headers.Accept = 'application/json';
-  }
-
-  if (typeof opts.timeout === 'undefined') {
-    opts.timeout = ms('30s');
-  }
-
-  opts.headers['x-now-trace-priority'] = '1';
-
-  return await fetch(urlWithHost, opts);
+  return await fetch(urlWithHost, requestOpts);
 }
 
 module.exports = {
