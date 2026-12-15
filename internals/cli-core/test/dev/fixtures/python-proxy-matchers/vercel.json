@@ -1,0 +1,7 @@
+{
+  "framework": null,
+  "proxy": {
+    "entrypoint": "proxy:proxy",
+    "matcher": ["/about/:path*", "/dashboard/:path*"]
+  }
+}

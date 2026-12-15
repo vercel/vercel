@@ -206,9 +206,15 @@ Defined in: node\_modules/.pnpm/@types+ws@8.18.1/node\_modules/@types/ws/index.d
 
 ### \[captureRejectionSymbol\]()?
 
-> `optional` **\[captureRejectionSymbol\]**(`error`, `event`, ...`args`): `void`
+> `optional` **\[captureRejectionSymbol\]**\<`K`\>(`error`, `event`, ...`args`): `void`
 
-Defined in: node\_modules/.pnpm/@types+node@20.11.0/node\_modules/@types/node/events.d.ts:112
+Defined in: node\_modules/.pnpm/@types+node@22.19.19/node\_modules/@types/node/events.d.ts:103
+
+#### Type Parameters
+
+##### K
+
+`K`
 
 #### Parameters
 
@@ -218,11 +224,11 @@ Defined in: node\_modules/.pnpm/@types+node@20.11.0/node\_modules/@types/node/ev
 
 ##### event
 
-`string`
+`string` \| `symbol`
 
 ##### args
 
-...`any`[]
+...`AnyRest`
 
 #### Returns
 
@@ -510,7 +516,7 @@ Defined in: node\_modules/.pnpm/@types+ws@8.18.1/node\_modules/@types/ws/index.d
 
 ##### data?
 
-`string` \| `Buffer`
+`string` \| `Buffer`\<`ArrayBufferLike`\>
 
 #### Returns
 
@@ -524,11 +530,11 @@ Defined in: node\_modules/.pnpm/@types+ws@8.18.1/node\_modules/@types/ws/index.d
 
 ### emit()
 
-> **emit**(`eventName`, ...`args`): `boolean`
+> **emit**\<`K`\>(`eventName`, ...`args`): `boolean`
 
-Defined in: node\_modules/.pnpm/@types+node@20.11.0/node\_modules/@types/node/events.d.ts:807
+Defined in: node\_modules/.pnpm/@types+node@22.19.19/node\_modules/@types/node/events.d.ts:904
 
-Synchronously calls each of the listeners registered for the event named`eventName`, in the order they were registered, passing the supplied arguments
+Synchronously calls each of the listeners registered for the event named `eventName`, in the order they were registered, passing the supplied arguments
 to each.
 
 Returns `true` if the event had listeners, `false` otherwise.
@@ -566,6 +572,12 @@ myEmitter.emit('event', 1, 2, 3, 4, 5);
 // event with parameters 1, 2, 3, 4, 5 in third listener
 ```
 
+#### Type Parameters
+
+##### K
+
+`K`
+
 #### Parameters
 
 ##### eventName
@@ -574,7 +586,7 @@ myEmitter.emit('event', 1, 2, 3, 4, 5);
 
 ##### args
 
-...`any`[]
+...`AnyRest`
 
 #### Returns
 
@@ -594,7 +606,7 @@ v0.1.26
 
 > **eventNames**(): (`string` \| `symbol`)[]
 
-Defined in: node\_modules/.pnpm/@types+node@20.11.0/node\_modules/@types/node/events.d.ts:870
+Defined in: node\_modules/.pnpm/@types+node@22.19.19/node\_modules/@types/node/events.d.ts:967
 
 Returns an array listing the events for which the emitter has registered
 listeners. The values in the array are strings or `Symbol`s.
@@ -631,10 +643,10 @@ v6.0.0
 
 > **getMaxListeners**(): `number`
 
-Defined in: node\_modules/.pnpm/@types+node@20.11.0/node\_modules/@types/node/events.d.ts:722
+Defined in: node\_modules/.pnpm/@types+node@22.19.19/node\_modules/@types/node/events.d.ts:819
 
 Returns the current max listener value for the `EventEmitter` which is either
-set by `emitter.setMaxListeners(n)` or defaults to defaultMaxListeners.
+set by `emitter.setMaxListeners(n)` or defaults to EventEmitter.defaultMaxListeners.
 
 #### Returns
 
@@ -652,13 +664,19 @@ v1.0.0
 
 ### listenerCount()
 
-> **listenerCount**(`eventName`, `listener?`): `number`
+> **listenerCount**\<`K`\>(`eventName`, `listener?`): `number`
 
-Defined in: node\_modules/.pnpm/@types+node@20.11.0/node\_modules/@types/node/events.d.ts:816
+Defined in: node\_modules/.pnpm/@types+node@22.19.19/node\_modules/@types/node/events.d.ts:913
 
 Returns the number of listeners listening for the event named `eventName`.
 If `listener` is provided, it will return how many times the listener is found
 in the list of the listeners of the event.
+
+#### Type Parameters
+
+##### K
+
+`K`
 
 #### Parameters
 
@@ -690,9 +708,9 @@ v3.2.0
 
 ### listeners()
 
-> **listeners**(`eventName`): [`Function`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Function)[]
+> **listeners**\<`K`\>(`eventName`): [`Function`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Function)[]
 
-Defined in: node\_modules/.pnpm/@types+node@20.11.0/node\_modules/@types/node/events.d.ts:735
+Defined in: node\_modules/.pnpm/@types+node@22.19.19/node\_modules/@types/node/events.d.ts:832
 
 Returns a copy of the array of listeners for the event named `eventName`.
 
@@ -703,6 +721,12 @@ server.on('connection', (stream) => {
 console.log(util.inspect(server.listeners('connection')));
 // Prints: [ [Function] ]
 ```
+
+#### Type Parameters
+
+##### K
+
+`K`
 
 #### Parameters
 
@@ -958,10 +982,10 @@ Defined in: node\_modules/.pnpm/@types+ws@8.18.1/node\_modules/@types/ws/index.d
 
 Defined in: node\_modules/.pnpm/@types+ws@8.18.1/node\_modules/@types/ws/index.d.ts:132
 
-Adds the `listener` function to the end of the listeners array for the
-event named `eventName`. No checks are made to see if the `listener` has
-already been added. Multiple calls passing the same combination of `eventName`and `listener` will result in the `listener` being added, and called, multiple
-times.
+Adds the `listener` function to the end of the listeners array for the event
+named `eventName`. No checks are made to see if the `listener` has already
+been added. Multiple calls passing the same combination of `eventName` and
+`listener` will result in the `listener` being added, and called, multiple times.
 
 ```js
 server.on('connection', (stream) => {
@@ -971,7 +995,7 @@ server.on('connection', (stream) => {
 
 Returns a reference to the `EventEmitter`, so that calls can be chained.
 
-By default, event listeners are invoked in the order they are added. The`emitter.prependListener()` method can be used as an alternative to add the
+By default, event listeners are invoked in the order they are added. The `emitter.prependListener()` method can be used as an alternative to add the
 event listener to the beginning of the listeners array.
 
 ```js
@@ -1211,7 +1235,7 @@ Defined in: node\_modules/.pnpm/@types+ws@8.18.1/node\_modules/@types/ws/index.d
 
 Defined in: node\_modules/.pnpm/@types+ws@8.18.1/node\_modules/@types/ws/index.d.ts:145
 
-Adds a **one-time**`listener` function for the event named `eventName`. The
+Adds a **one-time** `listener` function for the event named `eventName`. The
 next time `eventName` is triggered, this listener is removed and then invoked.
 
 ```js
@@ -1222,7 +1246,7 @@ server.once('connection', (stream) => {
 
 Returns a reference to the `EventEmitter`, so that calls can be chained.
 
-By default, event listeners are invoked in the order they are added. The`emitter.prependOnceListener()` method can be used as an alternative to add the
+By default, event listeners are invoked in the order they are added. The `emitter.prependOnceListener()` method can be used as an alternative to add the
 event listener to the beginning of the listeners array.
 
 ```js
@@ -1536,14 +1560,14 @@ Defined in: node\_modules/.pnpm/@types+ws@8.18.1/node\_modules/@types/ws/index.d
 
 ### prependListener()
 
-> **prependListener**(`eventName`, `listener`): `this`
+> **prependListener**\<`K`\>(`eventName`, `listener`): `this`
 
-Defined in: node\_modules/.pnpm/@types+node@20.11.0/node\_modules/@types/node/events.d.ts:834
+Defined in: node\_modules/.pnpm/@types+node@22.19.19/node\_modules/@types/node/events.d.ts:931
 
 Adds the `listener` function to the _beginning_ of the listeners array for the
 event named `eventName`. No checks are made to see if the `listener` has
-already been added. Multiple calls passing the same combination of `eventName`and `listener` will result in the `listener` being added, and called, multiple
-times.
+already been added. Multiple calls passing the same combination of `eventName`
+and `listener` will result in the `listener` being added, and called, multiple times.
 
 ```js
 server.prependListener('connection', (stream) => {
@@ -1552,6 +1576,12 @@ server.prependListener('connection', (stream) => {
 ```
 
 Returns a reference to the `EventEmitter`, so that calls can be chained.
+
+#### Type Parameters
+
+##### K
+
+`K`
 
 #### Parameters
 
@@ -1583,9 +1613,9 @@ v6.0.0
 
 ### prependOnceListener()
 
-> **prependOnceListener**(`eventName`, `listener`): `this`
+> **prependOnceListener**\<`K`\>(`eventName`, `listener`): `this`
 
-Defined in: node\_modules/.pnpm/@types+node@20.11.0/node\_modules/@types/node/events.d.ts:850
+Defined in: node\_modules/.pnpm/@types+node@22.19.19/node\_modules/@types/node/events.d.ts:947
 
 Adds a **one-time**`listener` function for the event named `eventName` to the _beginning_ of the listeners array. The next time `eventName` is triggered, this
 listener is removed, and then invoked.
@@ -1597,6 +1627,12 @@ server.prependOnceListener('connection', (stream) => {
 ```
 
 Returns a reference to the `EventEmitter`, so that calls can be chained.
+
+#### Type Parameters
+
+##### K
+
+`K`
 
 #### Parameters
 
@@ -1628,9 +1664,9 @@ v6.0.0
 
 ### rawListeners()
 
-> **rawListeners**(`eventName`): [`Function`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Function)[]
+> **rawListeners**\<`K`\>(`eventName`): [`Function`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Function)[]
 
-Defined in: node\_modules/.pnpm/@types+node@20.11.0/node\_modules/@types/node/events.d.ts:766
+Defined in: node\_modules/.pnpm/@types+node@22.19.19/node\_modules/@types/node/events.d.ts:863
 
 Returns a copy of the array of listeners for the event named `eventName`,
 including any wrappers (such as those created by `.once()`).
@@ -1660,6 +1696,12 @@ newListeners[0]();
 emitter.emit('log');
 ```
 
+#### Type Parameters
+
+##### K
+
+`K`
+
 #### Parameters
 
 ##### eventName
@@ -1682,9 +1724,9 @@ v9.4.0
 
 ### removeAllListeners()
 
-> **removeAllListeners**(`event?`): `this`
+> **removeAllListeners**(`eventName?`): `this`
 
-Defined in: node\_modules/.pnpm/@types+node@20.11.0/node\_modules/@types/node/events.d.ts:706
+Defined in: node\_modules/.pnpm/@types+node@22.19.19/node\_modules/@types/node/events.d.ts:803
 
 Removes all listeners, or those of the specified `eventName`.
 
@@ -1696,7 +1738,7 @@ Returns a reference to the `EventEmitter`, so that calls can be chained.
 
 #### Parameters
 
-##### event?
+##### eventName?
 
 `string` \| `symbol`
 
@@ -1754,7 +1796,7 @@ Defined in: node\_modules/.pnpm/@types+ws@8.18.1/node\_modules/@types/ws/index.d
 
 Defined in: node\_modules/.pnpm/@types+ws@8.18.1/node\_modules/@types/ws/index.d.ts:184
 
-Removes the specified `listener` from the listener array for the event named`eventName`.
+Removes the specified `listener` from the listener array for the event named `eventName`.
 
 ```js
 const callback = (stream) => {
@@ -1771,7 +1813,7 @@ listener array for the specified `eventName`, then `removeListener()` must be
 called multiple times to remove each instance.
 
 Once an event is emitted, all listeners attached to it at the
-time of emitting are called in order. This implies that any`removeListener()` or `removeAllListeners()` calls _after_ emitting and _before_ the last listener finishes execution
+time of emitting are called in order. This implies that any `removeListener()` or `removeAllListeners()` calls _after_ emitting and _before_ the last listener finishes execution
 will not remove them from`emit()` in progress. Subsequent events behave as expected.
 
 ```js
@@ -1814,7 +1856,7 @@ the `emitter.listeners()` method will need to be recreated.
 
 When a single function has been added as a handler multiple times for a single
 event (as in the example below), `removeListener()` will remove the most
-recently added instance. In the example the `once('ping')`listener is removed:
+recently added instance. In the example the `once('ping')` listener is removed:
 
 ```js
 import { EventEmitter } from 'node:events';
@@ -2143,12 +2185,12 @@ Defined in: node\_modules/.pnpm/@types+ws@8.18.1/node\_modules/@types/ws/index.d
 
 > **setMaxListeners**(`n`): `this`
 
-Defined in: node\_modules/.pnpm/@types+node@20.11.0/node\_modules/@types/node/events.d.ts:716
+Defined in: node\_modules/.pnpm/@types+node@22.19.19/node\_modules/@types/node/events.d.ts:813
 
 By default `EventEmitter`s will print a warning if more than `10` listeners are
 added for a particular event. This is a useful default that helps finding
 memory leaks. The `emitter.setMaxListeners()` method allows the limit to be
-modified for this specific `EventEmitter` instance. The value can be set to`Infinity` (or `0`) to indicate an unlimited number of listeners.
+modified for this specific `EventEmitter` instance. The value can be set to `Infinity` (or `0`) to indicate an unlimited number of listeners.
 
 Returns a reference to the `EventEmitter`, so that calls can be chained.
 

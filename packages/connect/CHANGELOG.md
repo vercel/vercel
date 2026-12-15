@@ -1,5 +1,151 @@
 # @vercel/connect
 
+## 3.0.1
+
+### Patch Changes
+
+- Updated dependencies [b4a6492]
+  - @vercel/oidc@6.0.1
+
+## 3.0.0
+
+### Major Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+
+### Minor Changes
+
+- 48b7b98: `getToken` and `getTokenResponse` now cache errors that a retry cannot fix, and honor `Retry-After`. This stops apps that retry a failed token call in a loop from using the rate limit of their team.
+
+  - After HTTP 400, 401, 403, or 404, a call with the same connector and token parameters throws the same error again for 10 seconds, without a request to Vercel Connect.
+  - After HTTP 429, a call with the same arguments throws the same error again until the `Retry-After` time, without a request. The wait is 10 seconds at most, and 10 seconds when the header is missing.
+  - HTTP 5xx errors and network errors are not cached.
+  - `forceRefresh`, `deleteTokenCacheEntry`, and a successful `startAuthorization` remove a cached error for the same arguments. After HTTP 429, `forceRefresh` and a success end the wait, but `deleteTokenCacheEntry` and `startAuthorization` do not.
+  - In `@vercel/connect/eve`, `completeAuthorization` always asks Vercel Connect again, so that an error from before the consent does not hide the new grant.
+
+### Patch Changes
+
+- Updated dependencies [9e9c9e6]
+  - @vercel/oidc@6.0.0
+  - @vercel/oidc-verify@1.0.0
+
+## 2.10.0
+
+### Minor Changes
+
+- c17a688: Add the `getAuthHeaders` option, which takes the place of `vercelToken` for a Vercel credential that is not one fixed token. It is a function that builds the auth headers for each request to Vercel Connect, such as the function that `createVercelAppAuthHeaders` from `@vercel/oidc` returns. The function gets the method and the URL of the request, so it can also sign a DPoP proof, and a request that the server rejects for an old DPoP nonce is sent once more. The token cache keeps the tokens of each credential apart by the headers that the function returns, so the function is called before each cache lookup. `connectAuthProvider` accepts `getAuthHeaders` too.
+
+### Patch Changes
+
+- Updated dependencies [c17a688]
+  - @vercel/oidc@5.1.0
+
+## 2.9.9
+
+### Patch Changes
+
+- 11cb198: `createConnectWebhookVerifier()` now requires the `trigger` claim Vercel Connect signs into forwarded webhook tokens, and the chat adapter and eve channel credential helpers only accept deliveries signed for the connector they were configured with.
+- Updated dependencies [789ee22]
+  - @vercel/oidc@5.0.2
+
+## 2.9.8
+
+### Patch Changes
+
+- a09aec4: Cached Connect tokens are now keyed by the connector they were requested for. Token params outside the documented `ConnectTokenParams` fields are no longer forwarded to Vercel Connect or used in the cache key, so an extra `connector` property can no longer make two connectors share a cached token.
+
+## 2.9.7
+
+### Patch Changes
+
+- Updated dependencies [c8d09ae]
+  - @vercel/oidc@5.0.1
+
+## 2.9.6
+
+### Patch Changes
+
+- cd62cfc: `createConnectWebhookVerifier` now always rejects tokens re-minted by Vercel's audience exchange (tokens with an `act` claim), including when `audience` is configured. It also throws when `projectId` is `'*'` without a trusted `ownerId`, so an audience can no longer be the only tenant restriction. To accept several projects, pass an explicit `projectId` allowlist or pair `projectId: '*'` with `ownerId`. The bundled adapters and eve helpers use the project-scoped default and are unaffected.
+- 73e3c99: Move `verifyVercelOidcToken` from `@vercel/oidc` to the new `@vercel/oidc-verify` package, so `@vercel/oidc` no longer depends on `jose`. Import `verifyVercelOidcToken` from `@vercel/oidc-verify` instead.
+- 0732ce1: `verifyVercelOidcToken` now requires `ownerId` when `projectId` is `'*'`; an `audience` alone is no longer accepted as the only tenant restriction. To accept tokens from any team, pass `ownerId: '*'` together with an `audience` and check `owner_id` yourself. `createConnectWebhookVerifier` rejects `ownerId: '*'` with `projectId: '*'`.
+- Updated dependencies [8066211]
+- Updated dependencies [73e3c99]
+- Updated dependencies [0732ce1]
+  - @vercel/oidc-verify@0.1.0
+  - @vercel/oidc@5.0.0
+
+## 2.9.5
+
+### Patch Changes
+
+- 5fe0dbd: Keep cached Connect tokens fetched with different `vercelToken` credentials apart, so a process that calls Connect for several teams or projects never receives another credential's token. `deleteTokenCacheEntry` accepts an optional `{ vercelToken }` to drop only that credential's entry; without it, it drops the matching entry for every credential. `getTokenResponse` now throws a `ConnectError` when a successful response is not JSON or is missing `token` or `expiresAt`, and does not cache it.
+
+## 2.9.4
+
+### Patch Changes
+
+- 7d4af1a: Fix `getToken` and `getTokenResponse` throwing when called without a `subject`. A request without one is sent without one again, so Connect resolves the caller: the Vercel user for a user's own token, the app for OIDC. Such tokens are never cached, because the cache key does not include the caller's credential.
+
+## 2.9.3
+
+### Patch Changes
+
+- 74e5601: Accept optional teamId and orgId on Connect API options and forward them as query parameters, with scoped token and connector caches.
+
+## 2.9.2
+
+### Patch Changes
+
+- @vercel/oidc@4.0.9
+
+## 2.9.1
+
+### Patch Changes
+
+- @vercel/oidc@4.0.8
+
+## 2.9.0
+
+### Minor Changes
+
+- 98f9528: Add Resend helpers for Chat SDK and Eve applications. `connectResendAdapter` in `@vercel/connect/chat` and `connectResendCredentials` in `@vercel/connect/eve` supply a lazy, app-scoped Resend `apiKey` and verify Connect trigger-forwarded Resend webhooks with Vercel OIDC, so the Svix signing secret stays within Connect.
+
+### Patch Changes
+
+- @vercel/oidc@4.0.7
+
+## 2.8.0
+
+### Minor Changes
+
+- 0f81216: Add `@vercel/connect/aws` with `getAwsCredentials` and `connectAwsCredentialsProvider` for AWS OIDC connectors, including optional role selection and AWS SDK credential refresh support.
+
+### Patch Changes
+
+- @vercel/oidc@4.0.6
+
+## 2.7.0
+
+### Minor Changes
+
+- b6e9504: Add `connectTelegramCredentials` to `@vercel/connect/eve`. It resolves the bot token from a Telegram connector and verifies Telegram updates forwarded by Connect triggers.
+
+### Patch Changes
+
+- 16be779: Accept eve 1.0 prereleases in the optional `eve` peer range, so npm installs `@vercel/connect` alongside `eve@1.0.0-rc.*` without an `ERESOLVE` conflict.
+
+## 2.6.0
+
+### Minor Changes
+
+- 2a4af94: `connect()` with `autoProvision: true` now provisions managed OAuth connectors by project-local UID, so the same `connect('linear')` source gets a separate connector in each project. For a few minutes after provisioning, it uses the returned connector id for token, authorization, revocation, and eviction calls, so a newly created connector works before its UID is indexed. It reports setup that needs user action as a non-retryable `connector_setup_required` failure; the `ConnectorSetupRequiredError` passed to `onError` carries Vercel Connect's `reason` and, when known, the affected `connectorId`. Teams without project-local UIDs, and callers authenticating with an explicit user or team API token, keep provisioning by team UID.
+
+### Patch Changes
+
+- Updated dependencies [dc2c86d]
+- Updated dependencies [dc2c86d]
+  - @vercel/oidc@4.0.5
+
 ## 2.5.6
 
 ### Patch Changes

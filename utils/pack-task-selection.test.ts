@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   hoistRegistryDependenciesFromWorkspaceTarballs,
+  pinWorkspaceDependencyTarballs,
   pinWorkspacePeerDependencies,
   selectPackageTasks,
   toSemverPreviewIdentifier,
@@ -57,6 +58,47 @@ describe('pinWorkspacePeerDependencies', () => {
     expect(packageObj.peerDependencies).toEqual({
       '@vercel/build-utils': '14.5.0-2816496',
       react: '^18.0.0',
+    });
+  });
+});
+
+describe('pinWorkspaceDependencyTarballs', () => {
+  test('pins workspace dependencies in every install field to preview tarballs', () => {
+    const pkg = {
+      dependencies: { '@vercel/build-utils': 'workspace:*', chalk: '5.0.0' },
+      devDependencies: { '@vercel-internals/cli-core': 'workspace:*' },
+      // vercel's JS CLI: a preview must install this commit's build.
+      optionalDependencies: { '@vercel/cli-support': 'workspace:*' },
+      builders: { '@vercel/node': '5.0.0' },
+    };
+    pinWorkspaceDependencyTarballs(
+      pkg,
+      [
+        '@vercel/build-utils',
+        '@vercel-internals/cli-core',
+        '@vercel/cli-support',
+        '@vercel/node',
+        '@vercel/not-a-dependency',
+      ],
+      name => `https://preview.example/tarballs/${name}.tgz`
+    );
+    expect(pkg).toEqual({
+      dependencies: {
+        '@vercel/build-utils':
+          'https://preview.example/tarballs/@vercel/build-utils.tgz',
+        chalk: '5.0.0',
+      },
+      devDependencies: {
+        '@vercel-internals/cli-core':
+          'https://preview.example/tarballs/@vercel-internals/cli-core.tgz',
+      },
+      optionalDependencies: {
+        '@vercel/cli-support':
+          'https://preview.example/tarballs/@vercel/cli-support.tgz',
+      },
+      builders: {
+        '@vercel/node': 'https://preview.example/tarballs/@vercel/node.tgz',
+      },
     });
   });
 });

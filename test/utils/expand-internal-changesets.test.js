@@ -78,6 +78,14 @@ describe('publicBundlersByInternal', () => {
     ]);
     expect(bundlers.has('@vercel-internals/tsconfig')).toBe(false);
   });
+
+  it('maps listed public packages to the public packages that bundle them', () => {
+    const bundlers = publicBundlersByInternal(workspace, {
+      '@vercel/next': ['@vercel/go'],
+    });
+    expect([...bundlers.get('@vercel/go')]).toEqual(['@vercel/next']);
+    expect(bundlers.has('@vercel/rust')).toBe(false);
+  });
 });
 
 describe('expandChangesetReleases', () => {
@@ -150,6 +158,35 @@ describe('expandChangesetReleases', () => {
       '@vercel/go',
       '@vercel/rust',
     ]);
+  });
+
+  it('adds a patch release for packages that bundle a released public package', () => {
+    const { releases, added } = expandChangesetReleases(
+      {
+        releases: [{ name: '@vercel/go', type: 'minor' }],
+        summary: 'Go toolchain',
+      },
+      publicBundlersByInternal(workspace, { '@vercel/next': ['@vercel/go'] })
+    );
+    expect(added).toEqual([
+      { name: '@vercel/next', type: 'patch', because: '@vercel/go' },
+    ]);
+    expect(releases).toContainEqual({ name: '@vercel/go', type: 'minor' });
+  });
+
+  it('keeps a higher bump already listed for the package that bundles a public package', () => {
+    const { releases, changed } = expandChangesetReleases(
+      {
+        releases: [
+          { name: '@vercel/go', type: 'major' },
+          { name: '@vercel/next', type: 'minor' },
+        ],
+        summary: 'Both',
+      },
+      publicBundlersByInternal(workspace, { '@vercel/next': ['@vercel/go'] })
+    );
+    expect(changed).toBe(false);
+    expect(releases).toContainEqual({ name: '@vercel/next', type: 'minor' });
   });
 
   it('does not add public packages for unrelated changesets', () => {

@@ -1,5 +1,7 @@
 import assert from 'assert';
+import { queueTopicsOverlap } from './function-triggers';
 import { validateMaxConcurrency } from './max-concurrency';
+import { PERIMETER_ID_PATTERN } from './schemas';
 import Sema from 'async-sema';
 import { ZipFile } from 'yazl';
 import minimatch from 'minimatch';
@@ -104,6 +106,10 @@ export interface LambdaOptionsBase {
    * When true, the Lambda runtime can be terminated mid-execution if the request is cancelled.
    */
   supportsCancellation?: boolean;
+  /**
+   * ID of the perimeter (`pmtr_...`) this function runs inside.
+   */
+  perimeter?: string;
 
   /**
    * Whether to disable automatic fetch instrumentation.
@@ -206,6 +212,10 @@ export class Lambda {
    * When true, the Lambda runtime can be terminated mid-execution if the request is cancelled.
    */
   supportsCancellation?: boolean;
+  /**
+   * ID of the perimeter (`pmtr_...`) this function runs inside.
+   */
+  perimeter?: string;
 
   /**
    * Whether to disable automatic fetch instrumentation.
@@ -235,6 +245,7 @@ export class Lambda {
       framework,
       experimentalTriggers,
       supportsCancellation,
+      perimeter,
       shouldDisableAutomaticFetchInstrumentation,
     } = opts;
     if ('files' in opts) {
@@ -355,6 +366,7 @@ export class Lambda {
         '"experimentalTriggers" is not an Array'
       );
 
+      let hasCompiledQueueTrigger = false;
       for (let i = 0; i < experimentalTriggers.length; i++) {
         const trigger = experimentalTriggers[i];
         const prefix = `"experimentalTriggers[${i}]"`;
@@ -368,9 +380,55 @@ export class Lambda {
         assert(
           trigger.type === 'queue/v1beta' ||
             trigger.type === 'queue/v2beta' ||
-            trigger.type === 'schedule/v1beta',
-          `${prefix}.type must be "queue/v1beta", "queue/v2beta", or "schedule/v1beta"`
+            trigger.type === 'schedule/v1beta' ||
+            trigger.type === 'queue/v1',
+          `${prefix}.type must be "queue/v1beta", "queue/v2beta", "schedule/v1beta", or "queue/v1"`
         );
+
+        if (trigger.type === 'queue/v1') {
+          const keys = Object.keys(trigger);
+          if (keys.length === 1 && keys[0] === 'type') continue;
+
+          assert(
+            keys.every(key =>
+              [
+                'type',
+                'topic',
+                'consumer',
+                'maxDeliveries',
+                'maxConcurrency',
+              ].includes(key)
+            ),
+            `${prefix} has unsupported queue/v1 fields`
+          );
+          assert(
+            'topic' in trigger &&
+              typeof trigger.topic === 'string' &&
+              trigger.topic.length > 0 &&
+              Array.from(trigger.topic).length <= 256,
+            `${prefix}.topic must be a string between 1 and 256 characters`
+          );
+          assert(
+            typeof trigger.consumer === 'string' &&
+              trigger.consumer.length > 0 &&
+              Array.from(trigger.consumer).length <= 256,
+            `${prefix}.consumer must be a string between 1 and 256 characters`
+          );
+          for (const [key, max] of [
+            ['maxDeliveries', 1_048_576],
+            ['maxConcurrency', 1024],
+          ] as const) {
+            if (trigger[key] === undefined) continue;
+            const value = trigger[key];
+            assert(
+              typeof value === 'number' &&
+                Number.isInteger(value) &&
+                value >= 1 &&
+                value <= max,
+              `${prefix}.${key} must be an integer between 1 and ${max}`
+            );
+          }
+        }
 
         if (
           trigger.type === 'queue/v1beta' ||
@@ -440,6 +498,26 @@ export class Lambda {
             );
           }
         }
+
+        if (
+          'topic' in trigger &&
+          (trigger.type === 'queue/v1' || hasCompiledQueueTrigger)
+        ) {
+          for (let j = 0; j < i; j++) {
+            const previous = experimentalTriggers[j];
+            if (
+              (trigger.type === 'queue/v1' || previous.type === 'queue/v1') &&
+              'topic' in previous &&
+              trigger.consumer === previous.consumer
+            ) {
+              assert(
+                !queueTopicsOverlap(trigger.topic, previous.topic),
+                `${prefix}.topic overlaps with experimentalTriggers[${j}] for consumer "${trigger.consumer}"`
+              );
+            }
+          }
+          hasCompiledQueueTrigger ||= trigger.type === 'queue/v1';
+        }
       }
     }
 
@@ -447,6 +525,14 @@ export class Lambda {
       assert(
         typeof supportsCancellation === 'boolean',
         '"supportsCancellation" is not a boolean'
+      );
+    }
+
+    if (perimeter !== undefined) {
+      assert(
+        typeof perimeter === 'string' &&
+          new RegExp(PERIMETER_ID_PATTERN).test(perimeter),
+        '"perimeter" must be a perimeter ID ("pmtr_" followed by 28 lowercase letters or digits)'
       );
     }
 
@@ -477,6 +563,7 @@ export class Lambda {
         : undefined;
     this.experimentalTriggers = experimentalTriggers;
     this.supportsCancellation = supportsCancellation;
+    this.perimeter = perimeter;
     this.shouldDisableAutomaticFetchInstrumentation =
       shouldDisableAutomaticFetchInstrumentation;
   }
@@ -600,6 +687,7 @@ export async function getLambdaOptionsFromFunction({
     | 'functionFailoverRegions'
     | 'experimentalTriggers'
     | 'supportsCancellation'
+    | 'perimeter'
   >
 > {
   const match = findMatchingFunction(config?.functions, [sourceFile]);
@@ -614,18 +702,33 @@ export async function getLambdaOptionsFromFunction({
     const consumer = sanitizeConsumerName(
       serviceName ? `${serviceName}~${pattern}` : pattern
     );
-    const experimentalTriggers: TriggerEvent[] | undefined =
-      fn.experimentalTriggers?.map(
-        (trigger: TriggerEventInput): TriggerEvent => {
-          if (trigger.type === 'queue/v2beta') {
-            return {
-              ...trigger,
-              consumer,
-            };
-          }
-          return trigger;
-        }
+    if (fn.triggers !== undefined && fn.experimentalTriggers !== undefined) {
+      throw new Error(
+        `functions["${pattern}"] cannot set both \`triggers\` and \`experimentalTriggers\``
       );
+    }
+    const triggersKey =
+      fn.triggers !== undefined ? 'triggers' : 'experimentalTriggers';
+    const experimentalTriggers: TriggerEvent[] | undefined = fn[
+      triggersKey
+    ]?.map((trigger: TriggerEventInput): TriggerEvent => {
+      if (trigger.type === 'queue/v2beta') {
+        return {
+          ...trigger,
+          consumer,
+        };
+      }
+      return trigger;
+    });
+    if (
+      experimentalTriggers &&
+      experimentalTriggers.length > 1 &&
+      experimentalTriggers.some(trigger => trigger.type === 'queue/v1')
+    ) {
+      throw new Error(
+        `functions[${JSON.stringify(pattern)}].${triggersKey} must contain only one item when using queue/v1`
+      );
+    }
 
     // User-configured functions can only have one v2beta trigger.
     // Services may attach multiple triggers programmatically.
@@ -635,7 +738,7 @@ export async function getLambdaOptionsFromFunction({
       experimentalTriggers.some(t => t.type === 'queue/v2beta')
     ) {
       throw new Error(
-        `functions["${pattern}"].experimentalTriggers can only have one item for queue/v2beta`
+        `functions["${pattern}"].${triggersKey} can only have one item for queue/v2beta`
       );
     }
 
@@ -648,7 +751,7 @@ export async function getLambdaOptionsFromFunction({
       )
     ) {
       throw new Error(
-        `functions["${pattern}"].experimentalTriggers conflicts with the schedule entrypoint trigger`
+        `functions["${pattern}"].${triggersKey} conflicts with the schedule entrypoint trigger`
       );
     }
 
@@ -664,6 +767,7 @@ export async function getLambdaOptionsFromFunction({
         ? [{ type: 'schedule/v1beta' }]
         : experimentalTriggers,
       supportsCancellation: fn.supportsCancellation,
+      perimeter: fn.perimeter,
     };
   }
 

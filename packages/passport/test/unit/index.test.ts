@@ -420,6 +420,127 @@ describe('getIdentity', () => {
     );
   });
 
+  test('verifies a { token } input by default on Vercel', async () => {
+    vi.stubEnv('VERCEL', '1');
+    vi.stubEnv('VERCEL_ENV', 'production');
+    const token = createToken(payload);
+
+    try {
+      await expect(
+        getIdentity({ token }, { verifyOptions })
+      ).resolves.toMatchObject({ token, tokenSource: 'local', verified: true });
+      expect(jwtVerify).toHaveBeenCalledWith(
+        token,
+        'jwks',
+        expect.objectContaining({ algorithms: ['RS256'] })
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test('rejects a forged { token } input on Vercel', async () => {
+    vi.stubEnv('VERCEL', '1');
+    vi.stubEnv('VERCEL_ENV', 'production');
+    const forged = createToken({
+      ...payload,
+      external_sub: 'attacker',
+      scope: 'owner:team-slug:connector:scl_123:principal:attacker',
+      sub: 'owner:team-slug:connector:scl_123:principal:attacker',
+    });
+    vi.mocked(jwtVerify).mockRejectedValueOnce(
+      new Error('signature verification failed')
+    );
+    vi.mocked(jwtVerify).mockRejectedValueOnce(
+      new Error('signature verification failed')
+    );
+
+    try {
+      await expect(
+        getIdentity({ token: forged }, { development: false })
+      ).rejects.toThrow('signature verification failed');
+      await expect(
+        requireIdentity({ token: forged }, { development: false })
+      ).rejects.toThrow('signature verification failed');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test('decodes a { token } input without verifying in local development', async () => {
+    const token = createToken(payload);
+    vi.mocked(jwtVerify).mockClear();
+
+    await expect(getIdentity({ token })).resolves.toMatchObject({
+      token,
+      tokenSource: 'local',
+      verified: false,
+    });
+    expect(jwtVerify).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    'forged',
+    '',
+  ])('reads a header record with a token header as headers: %j', async forged => {
+    const token = createToken(payload);
+    const headers = {
+      host: 'my-project.vercel.app',
+      [PASSPORT_HEADER_NAME]: token,
+      token: forged,
+    };
+
+    await expect(
+      getIdentity(headers, { development: false, verifyOptions })
+    ).resolves.toMatchObject({ token, tokenSource: 'header', verified: true });
+    await expect(
+      requireIdentity(headers, { development: false, verifyOptions })
+    ).resolves.toMatchObject({ token, tokenSource: 'header' });
+  });
+
+  test('ignores a token header on a header record without a Passport token', async () => {
+    const headers = {
+      host: 'my-project.vercel.app',
+      token: createToken(payload),
+    };
+
+    await expect(
+      getIdentity(headers, { development: false })
+    ).resolves.toBeNull();
+  });
+
+  test('ignores the environment token on Vercel outside development', async () => {
+    vi.stubEnv('VERCEL', '1');
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('VERCEL_PASSPORT_TOKEN', createToken(payload));
+
+    try {
+      await expect(getIdentity()).resolves.toBeNull();
+      await expect(requireIdentity()).rejects.toThrow(
+        new PassportIdentityError('Passport identity token was not found.')
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test('decodes the environment token without verifying by default', async () => {
+    const token = createToken(payload);
+    vi.stubEnv('VERCEL_PASSPORT_TOKEN', token);
+    vi.mocked(jwtVerify).mockClear();
+
+    try {
+      await expect(getIdentity()).resolves.toMatchObject({
+        token,
+        tokenSource: 'local',
+        verified: false,
+      });
+      expect(jwtVerify).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test('uses explicit local identity when no request identity exists', async () => {
     const identity = await getIdentity(undefined, { localIdentity: payload });
 
@@ -507,6 +628,22 @@ describe('getIdentity', () => {
     vi.unstubAllEnvs();
   });
 
+  test('does not synthesize a development identity in a production runtime', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+
+    try {
+      await expect(getIdentity()).resolves.toBeNull();
+      await expect(
+        getIdentity(undefined, { development: true })
+      ).resolves.toBeNull();
+
+      vi.stubEnv('VERCEL_PASSPORT_DEV', '1');
+      await expect(getIdentity()).resolves.toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test('returns null when development identity is disabled', async () => {
     expect(await getIdentity(undefined, { development: false })).toBeNull();
   });
@@ -564,7 +701,7 @@ describe('requireIdentity', () => {
     const token = createToken(payload);
 
     await expect(
-      requireIdentity({ token }, { allowUnverified: false })
+      requireIdentity({ token }, { allowUnverified: false, verify: false })
     ).rejects.toThrow(
       new PassportIdentityError(
         'Passport identity token verification is disabled and unverified tokens are not allowed.'

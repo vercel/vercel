@@ -9,6 +9,7 @@ const {
   statSync,
   writeFileSync,
 } = require('fs');
+const { commitStagedChanges } = require('./github-signed-commit');
 
 /** directory paths to search when updating to canary tag */
 const PATHS_CANARY = [
@@ -18,8 +19,8 @@ const PATHS_CANARY = [
 
 /** directory paths to search when updating to latest tag */
 const PATHS_LATEST = [
-  'packages/cli/test/dev/fixtures',
-  'packages/cli/test/fixtures/unit',
+  'internals/cli-core/test/dev/fixtures',
+  'internals/cli-core/test/fixtures/unit',
   'packages/fs-detectors/test/fixtures',
   'packages/static-build/test/fixtures',
 ];
@@ -124,32 +125,38 @@ async function createPullRequest(
   });
 }
 
-function updateExamples(github, newVersion, branch) {
+function updateExamples(github, newVersion) {
   let updatedCount = 0;
 
   const oldVersion = require('../examples/nextjs/package.json').dependencies
     .next;
   if (github && oldVersion !== newVersion) {
     updatedCount++;
-    const changeset = join(__dirname, '..', '.changeset', `${branch}.md`);
-    writeFileSync(changeset, `---\n---\n\n`, 'utf-8');
     exec('rm', ['-rf', './examples/nextjs']);
     exec('npx', ['--yes', 'create-next-app@latest', './examples/nextjs']);
-    exec('git', [
-      'config',
-      '--global',
-      'user.email',
-      'infra+release@vercel.com',
-    ]);
-    exec('git', ['config', '--global', 'user.name', 'vercel-cli-release-bot']);
-    exec('git', ['checkout', 'main']);
-    exec('git', ['checkout', '-b', branch]);
-    exec('git', ['add', '-A']);
-    exec('git', ['commit', '-m', branch]);
-    exec('git', ['push', 'origin', branch]);
   }
 
   return updatedCount;
+}
+
+async function commitChanges(github, branch, contextRepo) {
+  if (!github || !contextRepo) {
+    throw new Error(
+      'Cannot commit changes because github or context is not provided.'
+    );
+  }
+
+  const changeset = join(__dirname, '..', '.changeset', `${branch}.md`);
+  writeFileSync(changeset, `---\n---\n\n`, 'utf-8');
+  exec('git', ['add', '-A']);
+  // Commits through the GitHub API so that GitHub signs them, which the
+  // repository's rulesets require.
+  await commitStagedChanges({
+    github,
+    repo: contextRepo,
+    branchName: branch,
+    message: branch,
+  });
 }
 
 function getTestPaths(tag) {
@@ -177,7 +184,7 @@ module.exports = async ({ github, context, tag } = {}) => {
   let updatedCount = 0;
 
   if (tag === 'latest') {
-    updatedCount += updateExamples(github, newVersion, branch);
+    updatedCount += updateExamples(github, newVersion);
   }
 
   // update tests
@@ -213,6 +220,8 @@ module.exports = async ({ github, context, tag } = {}) => {
       updatedCount === 1 ? '' : 's'
     } to Next.js version ${newVersion}`
   );
+
+  await commitChanges(github, branch, context?.repo);
 
   await createPullRequest(
     github,

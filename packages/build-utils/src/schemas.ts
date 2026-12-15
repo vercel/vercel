@@ -1,6 +1,9 @@
 import { getMaxDurationSchema } from './max-duration';
 import { MAX_CONCURRENCY } from './max-concurrency';
 
+/** A perimeter ID: `pmtr_` followed by 28 lowercase letters or digits. */
+export const PERIMETER_ID_PATTERN = '^pmtr_[a-z0-9]{28}$';
+
 const triggerEventSchemaV1 = {
   type: 'object',
   properties: {
@@ -81,11 +84,24 @@ const scheduleTriggerEventSchemaV1 = {
   additionalProperties: false,
 };
 
+const queueTriggerMarkerSchema = {
+  type: 'object',
+  properties: {
+    type: {
+      type: 'string',
+      const: 'queue/v1',
+    },
+  },
+  required: ['type'],
+  additionalProperties: false,
+};
+
 const triggerEventSchema = {
   oneOf: [
     triggerEventSchemaV1,
     triggerEventSchemaV2,
     scheduleTriggerEventSchemaV1,
+    queueTriggerMarkerSchema,
   ],
 };
 
@@ -152,12 +168,20 @@ export const getFunctionsSchema = () => ({
           type: 'string',
           maxLength: 256,
         },
+        triggers: {
+          type: 'array',
+          items: triggerEventSchema,
+        },
         experimentalTriggers: {
           type: 'array',
           items: triggerEventSchema,
         },
         supportsCancellation: {
           type: 'boolean',
+        },
+        perimeter: {
+          type: 'string',
+          pattern: PERIMETER_ID_PATTERN,
         },
       },
     },
@@ -226,9 +250,9 @@ export const packageManifestSchema = {
     },
     buildType: {
       type: 'string',
-      enum: ['app', 'api-dir', 'middleware'],
+      enum: ['app', 'api-dir', 'middleware', 'daemon'],
       description:
-        'What triggered this build: "app" (full application build), "api-dir" (api/ directory build), or "middleware" (middleware build).',
+        'What triggered this build: "app" (full application build), "api-dir" (api/ directory build), "middleware" (middleware build), or "daemon" (vercel.json daemon build).',
     },
     runtimeVersion: {
       type: 'object',

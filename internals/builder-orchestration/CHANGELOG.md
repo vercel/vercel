@@ -1,5 +1,270 @@
 # @vercel-internals/builder-orchestration
 
+## 1.2.10
+
+### Patch Changes
+
+- Updated dependencies [22e53a8]
+- Updated dependencies [47944f4]
+- Updated dependencies [75c70c6]
+  - @vercel/build-utils@15.14.0
+  - @vercel/client@19.1.1
+  - @vercel/fs-detectors@7.16.5
+
+## 1.2.9
+
+### Patch Changes
+
+- Updated dependencies [a5dd3aa]
+- Updated dependencies [dcc9399]
+  - @vercel/build-utils@15.13.0
+  - @vercel/client@19.1.0
+  - @vercel/fs-detectors@7.16.4
+
+## 1.2.8
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+- Updated dependencies [c45cb60]
+- Updated dependencies [9e9c9e6]
+  - @vercel/fs-detectors@7.16.3
+  - @vercel/build-utils@15.12.1
+  - @vercel/client@19.0.0
+  - @vercel/error-utils@2.2.2
+  - @vercel/frameworks@3.35.2
+
+## 1.2.7
+
+### Patch Changes
+
+- Updated dependencies [247d749]
+- Updated dependencies [ffcf491]
+  - @vercel/build-utils@15.12.0
+  - @vercel/fs-detectors@7.16.2
+  - @vercel/client@18.15.2
+
+## 1.2.6
+
+### Patch Changes
+
+- Updated dependencies [683841a]
+  - @vercel/build-utils@15.11.0
+  - @vercel/client@18.15.1
+  - @vercel/fs-detectors@7.16.1
+
+## 1.2.5
+
+### Patch Changes
+
+- Updated dependencies [90e6a7f]
+  - @vercel/client@18.15.0
+
+## 1.2.4
+
+### Patch Changes
+
+- Updated dependencies [be58945]
+- Updated dependencies [bfbd4ee]
+- Updated dependencies [443328a]
+- Updated dependencies [b0e7468]
+  - @vercel/build-utils@15.10.0
+  - @vercel/fs-detectors@7.16.0
+  - @vercel/client@18.14.3
+
+## 1.2.3
+
+### Patch Changes
+
+- b693c20: `vercel deploy` now uploads `.dockerignore` files, so a container build from the CLI applies the same ignore rules as a build from Git. `@vercel/static` and `@vercel/static-build` leave `.dockerignore` and `.containerignore` out of the static files they collect from the project root or an output directory.
+- Updated dependencies [b693c20]
+  - @vercel/client@18.14.2
+
+## 1.2.2
+
+### Patch Changes
+
+- Updated dependencies [d4d8d04]
+  - @vercel/build-utils@15.9.0
+  - @vercel/client@18.14.1
+  - @vercel/fs-detectors@7.15.1
+
+## 1.2.1
+
+### Patch Changes
+
+- Updated dependencies [a2c81d5]
+- Updated dependencies [fe950dd]
+  - @vercel/build-utils@15.8.0
+  - @vercel/client@18.14.0
+  - @vercel/fs-detectors@7.15.0
+
+## 1.2.0
+
+### Minor Changes
+
+- a05e371: `vc build` now builds the proxy of each service.
+- 04322ca: A `ContainerImage` output can carry its image as an OCI image layout: `image: { type: 'oci-layout', path }` names the layout's directory inside the function, and `files` holds the layout's files. `vercel build` moves those files into the function's directory and writes `image` to the function's `.vc-config.json`. No builder returns a layout yet.
+
+  The CLI also handles a builder that returns a `ContainerImage`: `vercel dev` and a service build that runs in a forked worker restore it, and a queue-backed service keeps its queue subscriptions.
+
+### Patch Changes
+
+- db4712d: Support excludeFiles in @vercel/static-build.
+- Updated dependencies [4f832e2]
+- Updated dependencies [a05e371]
+- Updated dependencies [04322ca]
+- Updated dependencies [21cc44c]
+- Updated dependencies [ae61513]
+  - @vercel/build-utils@15.7.0
+  - @vercel/client@18.13.0
+  - @vercel/fs-detectors@7.14.0
+
+## 1.1.0
+
+### Minor Changes
+
+- 1333f3e: Exclude platform files for static builder services.
+
+### Patch Changes
+
+- Updated dependencies [b369c53]
+- Updated dependencies [7ee1d5b]
+- Updated dependencies [19b1c0c]
+- Updated dependencies [34b0b74]
+- Updated dependencies [6367e77]
+- Updated dependencies [5bb1bbf]
+- Updated dependencies [f64d637]
+- Updated dependencies [1333f3e]
+  - @vercel/fs-detectors@7.13.0
+  - @vercel/frameworks@3.35.1
+  - @vercel/client@18.12.5
+  - @vercel/build-utils@15.6.0
+
+## 1.0.40
+
+### Patch Changes
+
+- 200bff2: Add support for `functions[glob].perimeter` in `vercel.json` and preserve it in function build output.
+
+  ```json
+  {
+    "functions": {
+      "api/private/*.js": {
+        "perimeter": "pmtr_0123456789abcdefghijklmnopqr"
+      }
+    }
+  }
+  ```
+
+  Functions without a perimeter keep their existing behavior.
+
+  Keep functions with different perimeters in separate CLI bundles, including when bundling is forced.
+
+- Updated dependencies [200bff2]
+- Updated dependencies [a35a659]
+- Updated dependencies [88289f2]
+  - @vercel/build-utils@15.5.0
+  - @vercel/fs-detectors@7.12.4
+  - @vercel/client@18.12.4
+
+## 1.0.39
+
+### Patch Changes
+
+- Updated dependencies [f32d550]
+  - @vercel/build-utils@15.4.2
+  - @vercel/client@18.12.3
+  - @vercel/fs-detectors@7.12.3
+
+## 1.0.38
+
+### Patch Changes
+
+- Updated dependencies [5101269]
+- Updated dependencies [9d50eb8]
+- Updated dependencies [160d952]
+  - @vercel/build-utils@15.4.1
+  - @vercel/fs-detectors@7.12.2
+  - @vercel/client@18.12.2
+
+## 1.0.37
+
+### Patch Changes
+
+- d92b1fb: Remove schedule entrypoints that run a `.py` or JavaScript file as a script per firing. A schedule with an `entrypoint` now requires `run`, and runs as a command schedule. `vercel dev` warns about command schedules and runs the rest of the project, instead of failing.
+
+  `@vercel/build-utils` no longer exports `getScheduleFunctionPath`, `ScheduleFunctionBuildConfig`, or `ScheduleFunctionEntrypoint`.
+
+- Updated dependencies [4623010]
+- Updated dependencies [4a4ac86]
+- Updated dependencies [d92b1fb]
+- Updated dependencies [598ca10]
+  - @vercel/client@18.12.1
+  - @vercel/build-utils@15.4.0
+  - @vercel/fs-detectors@7.12.1
+
+## 1.0.36
+
+### Patch Changes
+
+- Updated dependencies [112700d]
+  - @vercel/client@18.12.0
+
+## 1.0.35
+
+### Patch Changes
+
+- a995013: Build Dockerfile command schedules as private container services rooted at the schedule's `root`, using existing schedule triggers and Build Output API targets. The service root is the schedule image's build context. Reject top-level `functions` keys that name a command schedule's Dockerfile, and exclude service files from unused-function matching. Keep command schedule sources out of static output like daemon sources, through a new `servicesContext` build meta field. `createStaticPublishFilter` replaces `createDaemonStaticFileFilter` and reads both fields from `meta`. Reject schedule roots and Dockerfiles that resolve outside the project.
+- a7f771b: Prevent a static service from publishing other services' source files. Static publishing now skips files under the roots of the project's other services, for example a backend at `server/` when a static service publishes `.`, and warns which service roots were skipped. Publishing a directory that is another service's root fails the build with `INVALID_SERVICE_ROOT`, asking to set `outputDirectory`.
+- 8bf649b: Add tracing spans to the `writeBuildResult` step for builders that return a build output directory, so that the time to merge or clean the build output is visible.
+- Updated dependencies [a995013]
+- Updated dependencies [e29c83e]
+- Updated dependencies [1e40241]
+- Updated dependencies [e9320e2]
+- Updated dependencies [ffeca14]
+- Updated dependencies [a7f771b]
+  - @vercel/build-utils@15.3.0
+  - @vercel/fs-detectors@7.12.0
+  - @vercel/client@18.11.2
+
+## 1.0.34
+
+### Patch Changes
+
+- @vercel/fs-detectors@7.11.5
+
+## 1.0.33
+
+### Patch Changes
+
+- Updated dependencies [8e49a01]
+  - @vercel/build-utils@15.2.1
+  - @vercel/client@18.11.1
+  - @vercel/fs-detectors@7.11.4
+
+## 1.0.32
+
+### Patch Changes
+
+- Updated dependencies [dc2c86d]
+- Updated dependencies [dc2c86d]
+- Updated dependencies [dc2c86d]
+- Updated dependencies [cd2647b]
+  - @vercel/client@18.11.0
+  - @vercel/build-utils@15.2.0
+  - @vercel/fs-detectors@7.11.3
+
+## 1.0.31
+
+### Patch Changes
+
+- Updated dependencies [11a7991]
+  - @vercel/build-utils@15.1.1
+  - @vercel/client@18.10.1
+  - @vercel/frameworks@3.35.0
+  - @vercel/fs-detectors@7.11.2
+
 ## 1.0.30
 
 ### Patch Changes

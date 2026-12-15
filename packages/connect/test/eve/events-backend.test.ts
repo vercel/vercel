@@ -4,6 +4,9 @@ import { connect } from '../../src/eve/index.js';
 
 vi.mock('@vercel/oidc', () => ({
   getVercelOidcToken: vi.fn(),
+}));
+
+vi.mock('@vercel/oidc-verify', () => ({
   verifyVercelOidcToken: vi.fn(),
 }));
 afterEach(() => {

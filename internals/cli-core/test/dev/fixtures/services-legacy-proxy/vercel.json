@@ -1,0 +1,17 @@
+{
+  "experimentalServices": {
+    "web": {
+      "framework": "fastapi",
+      "entrypoint": "web",
+      "routePrefix": "/"
+    },
+    "api": {
+      "framework": "fastapi",
+      "entrypoint": "api",
+      "routePrefix": "/api"
+    }
+  },
+  "proxy": {
+    "entrypoint": "proxy.js"
+  }
+}

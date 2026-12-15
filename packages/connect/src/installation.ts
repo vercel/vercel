@@ -1,4 +1,11 @@
-import { getVercelOidcToken } from '@vercel/oidc';
+import {
+  withRequestScope,
+  type ConnectRequestScope,
+} from './internal/request-scope.js';
+import {
+  fetchWithVercelAuth,
+  type GetAuthHeaders,
+} from './internal/auth-headers.js';
 import {
   isDetachedInteractiveAuth,
   validateCallbackUrl,
@@ -10,8 +17,13 @@ import { resolveBaseUrl } from './internal/base-url.js';
 
 export type ConnectInstallationParams = Omit<ConnectTokenParams, 'subject'>;
 
-export interface ConnectInstallationOptions {
+export interface ConnectInstallationOptions extends ConnectRequestScope {
   vercelToken?: string;
+  /**
+   * Builds the auth headers for the request to Vercel Connect, and takes the
+   * place of `vercelToken`. See {@link ConnectOptions.getAuthHeaders}.
+   */
+  getAuthHeaders?: GetAuthHeaders;
   returnUrl?: string;
   webhook?: string;
   tenantId?: string;
@@ -75,7 +87,6 @@ export async function experimental_startInstallation(
     validateWebhookUrl(options.webhook);
   }
 
-  const vercelToken = options?.vercelToken ?? (await getVercelOidcToken());
   const baseUrl = resolveBaseUrl(options);
   const endpoint = `${baseUrl}/v1/connect/install/${encodeURIComponent(connector)}`;
   const deviceCode =
@@ -85,12 +96,12 @@ export async function experimental_startInstallation(
       ? { returnUrl: options.returnUrl }
       : {};
 
-  const response = await fetch(endpoint, {
+  const url = withRequestScope(endpoint, options);
+  const response = await fetchWithVercelAuth(options, url, {
     method: 'POST',
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${vercelToken}`,
     },
     body: JSON.stringify({
       ...params,

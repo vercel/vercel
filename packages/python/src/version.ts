@@ -57,6 +57,7 @@ function makePythonVersion(
 
 // The order must be most recent first
 const allOptions: PythonVersion[] = [
+  makePythonVersion(3, 15),
   makePythonVersion(3, 14),
   makePythonVersion(3, 13),
   makePythonVersion(3, 12),
@@ -65,6 +66,26 @@ const allOptions: PythonVersion[] = [
   makePythonVersion(3, 9),
   makePythonVersion(3, 6, new Date('2022-07-18')),
 ];
+
+// A version newer than this is used only when no older installed version
+// satisfies the project, so supporting a new Python version does not move
+// existing projects to it.
+const NEWEST_AUTO_SELECTED_PYTHON_VERSION: PythonVersion = makePythonVersion(
+  3,
+  14
+);
+
+function selectionRank(version: PythonVersion): number {
+  if (versionsEqual(version, DEFAULT_PYTHON_VERSION)) return 0;
+  return versionLessOrEqual(version, NEWEST_AUTO_SELECTED_PYTHON_VERSION)
+    ? 1
+    : 2;
+}
+
+// The sort is stable, so each rank keeps the order of allOptions.
+const optionsInSelectionOrder: PythonVersion[] = [...allOptions].sort(
+  (a, b) => selectionRank(a) - selectionRank(b)
+);
 
 function getDevPythonVersion(): PythonVersion {
   // Omitting major/minor lets uv resolve the interpreter via its own
@@ -90,15 +111,7 @@ export function getDefaultPythonVersion({
     return getDevPythonVersion();
   }
 
-  const defaultOption = allOptions.find(
-    opt => versionsEqual(opt, DEFAULT_PYTHON_VERSION) && isInstalled(opt)
-  );
-  if (defaultOption) {
-    return defaultOption;
-  }
-
-  // Fallback to the latest installed version if the default isn't available
-  const selection = allOptions.find(isInstalled);
+  const selection = optionsInSelectionOrder.find(isInstalled);
   if (!selection) {
     throw new NowBuildError({
       code: 'PYTHON_NOT_FOUND',
@@ -138,25 +151,13 @@ function toPythonBuild(opt: PythonVersion): PythonBuild {
 }
 
 /**
- * Build the list of available Python builds for selectPythonVersion().
- *
- * Ordered with DEFAULT_PYTHON_VERSION first, then remaining versions in
- * descending order. Only includes installed, non-discontinued versions.
- * This preserves the "3.12 preferred" behavior since selectPythonVersion
+ * Build the list of available Python builds for selectPythonVersion(), which
  * returns the first match.
  */
 function getAvailablePythonBuilds(): PythonBuild[] {
-  const installed = allOptions.filter(
-    opt => !isDiscontinued(opt) && isInstalled(opt)
-  );
-  const defaultOpt = installed.find(opt =>
-    versionsEqual(opt, DEFAULT_PYTHON_VERSION)
-  );
-  const rest = installed.filter(
-    opt => !versionsEqual(opt, DEFAULT_PYTHON_VERSION)
-  );
-  const ordered = defaultOpt ? [defaultOpt, ...rest] : rest;
-  return ordered.map(toPythonBuild);
+  return optionsInSelectionOrder
+    .filter(opt => !isDiscontinued(opt) && isInstalled(opt))
+    .map(toPythonBuild);
 }
 
 /**
@@ -208,6 +209,7 @@ export function resolvePythonVersion({
   let selection: PythonVersion;
   let source: string | undefined;
   let autoUpgraded = false;
+  let selectedByDefault = true;
 
   if (!constraints || constraints.length === 0) {
     console.log(
@@ -229,7 +231,8 @@ export function resolvePythonVersion({
     });
 
     source = result.source;
-    selection = getPythonVersionForBuild(result.build) ?? defaultPv;
+    const resolvedVersion = getPythonVersionForBuild(result.build);
+    selection = resolvedVersion ?? defaultPv;
 
     // Auto-upgrade: when the constraint comes from a converted manifest
     // (e.g. Pipfile.lock) and resolves to a version below the default,
@@ -264,10 +267,11 @@ export function resolvePythonVersion({
       console.log(`Using python version: ${pythonVersionString(selection)}`);
     } else if (result.invalidConstraint) {
       console.warn(
-        `Warning: Python version "${result.invalidConstraint.versionString}" detected in ${source} is invalid and will be ignored. https://vercel.link/python-version`
+        `Python version "${result.invalidConstraint.versionString}" detected in ${source} is invalid and will be ignored. https://vercel.link/python-version`
       );
       console.log(`Using python version: ${pythonVersionString(selection)}`);
     } else {
+      selectedByDefault = resolvedVersion === undefined;
       console.log(
         `Using Python ${pythonVersionString(selection)} from ${source}`
       );
@@ -280,6 +284,12 @@ export function resolvePythonVersion({
       link: 'https://vercel.link/python-version',
       message: `Python version "${pythonVersionString(selection)}" declared in project configuration is discontinued and must be upgraded.`,
     });
+  }
+
+  if (selectedByDefault && versionsEqual(selection, DEFAULT_PYTHON_VERSION)) {
+    console.warn(
+      `No usable Python version is pinned, so Vercel is using Python ${DEFAULT_PYTHON_VERSION_STRING}, its current default. The default will change in the future. We recommend pinning your preferred Python version in a .python-version file. https://vercel.link/python-version`
+    );
   }
 
   if (selection.discontinueDate) {

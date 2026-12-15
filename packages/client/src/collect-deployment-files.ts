@@ -1,6 +1,6 @@
 import { isErrnoException } from '@vercel/error-utils';
 import { lstatSync } from 'fs-extra';
-import { isAbsolute, relative, sep } from 'path';
+import { dirname, isAbsolute, join, relative, sep } from 'path';
 import { DeploymentError } from './errors';
 import type { VercelClientOptions } from './types';
 import { buildFileTree, type Debug } from './utils';
@@ -15,6 +15,7 @@ type CollectDeploymentFilesOptions = Pick<
   | 'prebuilt'
   | 'projectName'
   | 'rootDirectory'
+  | 'servePageAtRoot'
   | 'vercelOutputDir'
 >;
 
@@ -25,6 +26,7 @@ export interface CollectedDeploymentFiles {
   isDirectory: boolean;
   ignoreList: string[];
   warning?: string;
+  referenceWarning?: string;
 }
 
 export function assertDeploymentPath(
@@ -76,11 +78,8 @@ export async function collectDeploymentFiles(
     debug(`Provided 'path' is a single file`);
   }
 
-  const { fileList, ignoreList, warning } = await buildFileTree(
-    path,
-    clientOptions,
-    debug
-  );
+  const { fileList, ignoreList, warning, referenceWarning } =
+    await buildFileTree(path, clientOptions, debug);
   const workPath = typeof path === 'string' ? path : path[0];
 
   let filesMap: FilesMap;
@@ -105,5 +104,66 @@ export async function collectDeploymentFiles(
     throw err;
   }
 
-  return { fileList, filesMap, workPath, isDirectory, ignoreList, warning };
+  if (
+    clientOptions.servePageAtRoot &&
+    !clientOptions.prebuilt &&
+    clientOptions.archive !== 'tgz' &&
+    typeof path === 'string'
+  ) {
+    addRootPageAlias(filesMap, isDirectory ? path : dirname(path), debug);
+  }
+
+  return {
+    fileList,
+    filesMap,
+    workPath,
+    isDirectory,
+    ignoreList,
+    warning,
+    referenceWarning,
+  };
+}
+
+/**
+ * Adds `index.html` as a second name for the only HTML page of a plain HTML
+ * site, so `/` serves it. See `servePageAtRoot`.
+ */
+export function addRootPageAlias(
+  filesMap: FilesMap,
+  root: string,
+  debug: Debug
+): void {
+  let page: { names: string[]; name: string } | undefined;
+  for (const file of filesMap.values()) {
+    for (const name of file.names) {
+      const rel = relative(root, name).split(sep).join('/');
+      // Routing Middleware may guard only the page's own path, which a new
+      // `/` would bypass.
+      if (
+        rel === 'package.json' ||
+        rel === 'middleware.js' ||
+        rel === 'middleware.ts' ||
+        rel.startsWith('api/') ||
+        rel.startsWith('public/')
+      ) {
+        return;
+      }
+      const lower = rel.toLowerCase();
+      if (!lower.endsWith('.html') && !lower.endsWith('.htm')) continue;
+      // Paths are case-sensitive: only these exact names serve `/`.
+      if (
+        page ||
+        rel.includes('/') ||
+        rel === 'index.html' ||
+        rel === 'index.htm'
+      ) {
+        return;
+      }
+      page = { names: file.names, name: rel };
+    }
+  }
+  if (!page) return;
+  debug(`Also uploading "${page.name}" as "index.html" so / serves it`);
+  // Keep the real path first: streamed uploads read from `names[0]`.
+  page.names.push(join(root, 'index.html'));
 }

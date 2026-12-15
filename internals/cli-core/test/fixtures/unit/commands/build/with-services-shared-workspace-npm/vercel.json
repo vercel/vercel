@@ -1,0 +1,14 @@
+{
+  "services": {
+    "web": {
+      "root": "services/web",
+      "runtime": "node",
+      "entrypoint": "index.js"
+    },
+    "api": {
+      "root": "services/api",
+      "runtime": "node",
+      "entrypoint": "index.js"
+    }
+  }
+}

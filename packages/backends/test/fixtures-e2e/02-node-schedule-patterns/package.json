@@ -1,0 +1,14 @@
+{
+  "name": "node-schedule-patterns-e2e",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vercel/functions": "^3.12.1",
+    "@vercel/schedules": "^0.0.3",
+    "hono": "^4.10.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.3"
+  }
+}

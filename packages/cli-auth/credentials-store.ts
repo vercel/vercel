@@ -451,8 +451,16 @@ function deleteAutoStorageCredentials(
 }
 
 export function CredentialsStore(dir: string, config: GlobalConfig = {}) {
-  const configPath = cliConfig.getAuthConfigFilePath(dir);
-  const cliAuthConfig = resolveCliAuthConfig(dir, config);
+  return credentialsStoreAt(
+    cliConfig.getAuthConfigFilePath(dir),
+    resolveCliAuthConfig(dir, config)
+  );
+}
+
+function credentialsStoreAt(
+  configPath: string,
+  cliAuthConfig: ResolvedCliAuthConfig
+) {
   const tokenStorage = cliAuthConfig.credStorage;
 
   return {
@@ -564,7 +572,10 @@ export function clearAllCredentials(dir: string) {
 }
 
 export function clearAllCredentialsStrict(dir: string) {
-  const configPath = cliConfig.getAuthConfigFilePath(dir);
+  clearCredentialsAtStrict(cliConfig.getAuthConfigFilePath(dir));
+}
+
+function clearCredentialsAtStrict(configPath: string) {
   const runtimeFlags = readRuntimeFlags();
 
   let fileError: unknown;
@@ -591,4 +602,53 @@ export function clearAllCredentialsStrict(dir: string) {
   if (fileError) {
     throw fileError;
   }
+}
+
+/**
+ * Read the DPoP login, which has its own file and keyring entry. It's read
+ * like `auth.json`, so a login saved in the other store is still found after
+ * the storage changes. Returns `null` when there is none.
+ */
+export function readDpopCredentials(
+  dir: string,
+  config: GlobalConfig = {}
+): Credentials | null {
+  try {
+    return credentialsStoreAt(
+      cliConfig.getDpopAuthConfigFilePath(dir),
+      resolveCliAuthConfig(dir, config)
+    ).get();
+  } catch (error) {
+    if (isENOENTError(error)) {
+      return null;
+    }
+
+    throw error;
+  }
+}
+
+export function persistDpopCliAuthConfig(
+  dir: string,
+  authConfig: PersistableAuthConfig,
+  config: GlobalConfig = {}
+) {
+  if (authConfig.skipWrite) {
+    return;
+  }
+
+  const persistedAuthConfig = toPersistedAuthConfig(authConfig);
+
+  if (!cliConfig.authConfigHasUsableTokenData(persistedAuthConfig)) {
+    clearDpopCredentialsStrict(dir);
+    return;
+  }
+
+  return credentialsStoreAt(
+    cliConfig.getDpopAuthConfigFilePath(dir),
+    resolveCliAuthConfig(dir, config)
+  ).update(persistedAuthConfig);
+}
+
+export function clearDpopCredentialsStrict(dir: string) {
+  clearCredentialsAtStrict(cliConfig.getDpopAuthConfigFilePath(dir));
 }

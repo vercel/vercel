@@ -18,7 +18,11 @@
       "!packages/**/test/build-fixtures/**",
       "!packages/**/test/cache-fixtures/**",
       "!packages/**/test/**/test-limit-exceeded*/**",
-      "!packages/cli/types/**",
+      "!internals/**/test/fixtures/**",
+      "!internals/**/test/fixtures-*/**",
+      "!internals/**/test/dev/fixtures/**",
+      "!internals/**/test/**/test-limit-exceeded*/**",
+      "!internals/cli-core/types/**",
       "test/**/*.{js,ts,mjs,cjs,jsx,tsx,json,css}",
       "utils/**/*.{js,ts,mjs,cjs,jsx,tsx,json,css}",
       "*.js",
@@ -111,7 +115,7 @@
       },
 
       "style": {
-        // Globally off; overridden to "error" in packages/cli (see overrides)
+        // Globally off; overridden to "error" in internals/cli-core (see overrides)
         "useConst": "off",
         "useImportType": "off",
         "useShorthandFunctionType": "error",
@@ -171,11 +175,11 @@
         "packages/**/test/dev/fixtures/**",
         "packages/**/test/build-fixtures/**",
         "packages/**/test/cache-fixtures/**",
-        "packages/cli/src/util/dev/templates/*.ts",
-        "packages/cli/@types/**",
-        "packages/cli/download/**",
-        "packages/cli/bin/**",
-        "packages/cli/link/**",
+        "internals/cli-core/src/util/dev/templates/*.ts",
+        "internals/cli-core/@types/**",
+        "internals/cli-core/download/**",
+        "internals/cli-core/bin/**",
+        "internals/cli-core/link/**",
         "packages/client/tests/fixtures/**",
         "packages/client/lib/**",
         "packages/node/src/bridge.ts",
@@ -195,7 +199,7 @@
     },
     // CLI package has stricter rules
     {
-      "includes": ["packages/cli/**"],
+      "includes": ["internals/cli-core/**"],
       "linter": {
         "rules": {
           "style": {
@@ -207,7 +211,7 @@
     },
     // no-console only applies to CLI source code, not tests/scripts/evals
     {
-      "includes": ["packages/cli/src/**"],
+      "includes": ["internals/cli-core/src/**"],
       "linter": {
         "rules": {
           "suspicious": {

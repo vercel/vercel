@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // `@vercel/go`, but zero-config builds must try the same entrypoints it does.
 import { GO_CANDIDATE_ENTRYPOINTS as VERCEL_GO_CANDIDATE_ENTRYPOINTS } from '../../go/src/entrypoint';
 import { GO_CANDIDATE_ENTRYPOINTS, go } from '../src/buildpacks/go';
+import { BUILDPACK_IMAGES } from '../src/buildpacks/distribution';
 
 const { files } = vi.hoisted(() => ({ files: new Map<string, string>() }));
 vi.mock('node:fs', () => ({
@@ -22,15 +23,15 @@ function seed(projectFiles: Record<string, string>) {
   }
 }
 
-function resolve(goMod?: string) {
+function resolve(goMod?: string, buildEnv?: Record<string, string>) {
   if (goMod !== undefined) seed({ 'go.mod': goMod });
-  return go.resolveImage(workPath);
+  return go.resolveImage(workPath, buildEnv);
 }
 
-const image = (version: string) => ({
+const image = (version: string, cgo = false) => ({
   version,
-  buildImage: `docker.io/library/golang:${version}-bookworm`,
-  runImage: 'gcr.io/distroless/cc-debian12',
+  buildImage: cgo ? BUILDPACK_IMAGES.goBuild : BUILDPACK_IMAGES.goBuildStatic,
+  runImage: cgo ? BUILDPACK_IMAGES.run : BUILDPACK_IMAGES.runStatic,
 });
 
 const module = (...directives: string[]) =>
@@ -47,11 +48,44 @@ describe('Go buildpack descriptor', () => {
     expect(go.buildpacks.map(entry => entry.id)).toEqual(['vercel/go']);
   });
 
-  it('builds on a stock golang image and runs on distroless with glibc', async () => {
-    // A CGO_ENABLED=1 executable loads the glibc (and C++ runtime) of the
-    // Debian release the build image compiled against, so the run image
-    // ships them; static executables run there too.
-    expect(await resolve(module('go 1.26'))).toEqual(image('1.26'));
+  it('pins the VCR build and run images by digest', () => {
+    expect(BUILDPACK_IMAGES.goBuild).toMatch(
+      /^vcr\.vercel\.com\/vercel\/buildpacks\/go-build@sha256:[0-9a-f]{64}$/
+    );
+    expect(BUILDPACK_IMAGES.goBuildStatic).toMatch(
+      /^vcr\.vercel\.com\/vercel\/buildpacks\/go-build-static@sha256:[0-9a-f]{64}$/
+    );
+    expect(BUILDPACK_IMAGES.run).toMatch(
+      /^vcr\.vercel\.com\/vercel\/buildpacks\/run@sha256:[0-9a-f]{64}$/
+    );
+    expect(BUILDPACK_IMAGES.runStatic).toMatch(
+      /^vcr\.vercel\.com\/vercel\/buildpacks\/run-static@sha256:[0-9a-f]{64}$/
+    );
+  });
+
+  it.each([
+    [undefined, false],
+    [{}, false],
+    [{ CGO_ENABLED: '0' }, false],
+    [{ CGO_ENABLED: '1' }, true],
+    [{ CGO_ENABLED: '' }, false],
+    [{ CGO_ENABLED: 'true' }, false],
+    [{ CGO_ENABLED: '01' }, false],
+    [{ CGO_ENABLED: ' 1 ' }, false],
+    [{ CGO_ENABLED: '2' }, false],
+  ] as const)('selects the image pair for build env %j', async (buildEnv, cgo) => {
+    expect(await resolve(module('go 1.26'), buildEnv)).toEqual(
+      image('1.26', cgo)
+    );
+  });
+
+  it('ignores the host CGO_ENABLED when the build env omits it', async () => {
+    vi.stubEnv('CGO_ENABLED', '1');
+    try {
+      expect(await resolve(module('go 1.26'))).toEqual(image('1.26'));
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -78,19 +112,16 @@ describe('Go version selection', () => {
     ['go 01.25.0\n', '1'],
     ['go 9007199254740992.25.0\n', '1'],
     ['go 1.25.0\ntoolchain go../../evil\n', '1.25.0'],
-    // The image's toolchain must satisfy the go directive too: with
-    // GOTOOLCHAIN=local an older image than the go line fails the build.
     ['go 1.26.1\ntoolchain go1.25.3\n', '1.26.1'],
-  ])('selects %j as image version %s', async (directives, version) => {
+  ])('selects %j as version metadata %s without changing image pins', async (directives, version) => {
     files.set(
       join(workPath, 'go.mod'),
       `module example.com/app\n\n${directives}`
     );
-    expect(await go.resolveImage(workPath)).toEqual({
-      version,
-      buildImage: `docker.io/library/golang:${version}-bookworm`,
-      runImage: 'gcr.io/distroless/cc-debian12',
-    });
+    expect(await go.resolveImage(workPath)).toEqual(image(version));
+    expect(await go.resolveImage(workPath, { CGO_ENABLED: '1' })).toEqual(
+      image(version, true)
+    );
   });
 
   it('uses only the service go.mod, without requiring go.sum', async () => {
@@ -118,7 +149,7 @@ describe('Go version selection', () => {
     expect(await resolve(goMod)).toEqual(image('1.26.1'));
   });
 
-  it('defaults to the latest Go 1 image when go.mod declares no version', async () => {
+  it('defaults to Go 1 metadata when go.mod declares no version', async () => {
     expect(await resolve(module())).toEqual(image('1'));
     files.clear();
     expect(await resolve()).toEqual(image('1'));

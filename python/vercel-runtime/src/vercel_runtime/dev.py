@@ -22,7 +22,6 @@ from vercel_runtime.routing import (
     apply_service_route_prefix_to_asgi_scope,
     strip_service_route_prefix,
 )
-from vercel_runtime.schedules import is_schedule_scripts_app
 from vercel_runtime.wait_until import (
     WaitUntilCollector,
     begin_wait_until,
@@ -481,15 +480,21 @@ def _start_wsgi(host: str, port: int) -> None:
 
 
 def _start_asgi(host: str, port: int) -> None:
-    # The schedule supervisor runs each firing as a fresh process, so code
-    # changes apply without reloading it, and `vercel dev` restarts it when
-    # its schedules change.
-    if is_schedule_scripts_app(_asgi_user_app):
+    has_watchfiles = bool(importlib.util.find_spec("watchfiles"))
+
+    # If watchfiles isn't installed, turn up the reload_delay so we don't
+    # hammer the CPU.
+    reload_delay = 0.25 if has_watchfiles else 2.0
+
+    if os.environ.get("__VC_ASYNC_LIBRARY") == "trio":
         vendored_uvicorn.run(
-            "vercel_runtime.dev:asgi_app",
+            "vercel_runtime.dev:create_trio_asgi_app",
+            factory=True,
             host=host,
             port=port,
             use_colors=not _NO_COLOR,
+            reload=True,
+            reload_delay=reload_delay,
             log_config=_build_uvicorn_log_config(),
         )
         return
@@ -513,12 +518,6 @@ def _start_asgi(host: str, port: int) -> None:
         except (ImportError, AttributeError):
             pass
 
-    has_watchfiles = bool(importlib.util.find_spec("watchfiles"))
-
-    # If watchfiles isn't installed, turn up the reload_delay so we don't
-    # hammer the CPU.
-    reload_delay = 0.25 if has_watchfiles else 2.0
-
     vendored_uvicorn.run(
         "vercel_runtime.dev:asgi_app",
         host=host,
@@ -528,6 +527,13 @@ def _start_asgi(host: str, port: int) -> None:
         reload_delay=reload_delay,
         log_config=_build_uvicorn_log_config(),
     )
+
+
+def create_trio_asgi_app() -> ASGI:
+    # Imported here because trio comes from the application's dependencies.
+    from vercel_runtime import trio_guest  # noqa: PLC0415
+
+    return trio_guest.TrioGuestASGI(asgi_app)
 
 
 def _setup_apps() -> None:

@@ -1,5 +1,56 @@
 # @vercel/cli-config
 
+## 0.5.1
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+
+## 0.5.0
+
+### Minor Changes
+
+- 60a8a28: Bare `vercel` asks once before it first uploads a directory. When a person at a terminal runs `vercel` with no command in a directory that isn't linked to a project, the CLI shows the directory and asks `Upload and deploy this directory? All future vercel invocations will cause a deployment. (y/N)` before logging in or uploading anything. The answer is saved as `deployWithoutCommand` in the global config: yes deploys from then on without asking, and no shows help from then on when a person runs `vercel` at a terminal. CI, agents, non-interactive runs, and linked directories deploy as before and never see the question, and CI, agents, and non-interactive runs deploy even after a saved no. To change the answer, run `vercel version deploy-without-command enable` or `disable`; `status` shows it. `vercel deploy` always deploys.
+
+## 0.4.0
+
+### Minor Changes
+
+- 53e288c: Pin `xdg-app-paths` to 5.1.0, the version the Vercel CLI uses. Installs resolved the `5` range to 5.5, whose Windows directories (`%APPDATA%\xdg.data\com.vercel.cli`, `%LOCALAPPDATA%\xdg.cache\com.vercel.cli`) differ from the CLI's (`%APPDATA%\com.vercel.cli\Data`, `%LOCALAPPDATA%\com.vercel.cli\Cache`). On Windows, packages using `@vercel/cli-config` from such an install now use the CLI's directories. `getGlobalPathConfig()` still finds config and auth written to the 5.5 data directory when the CLI's doesn't exist, so those users stay logged in. macOS and Linux are unchanged.
+
+### Patch Changes
+
+- e0f6b91: Show a 2FA reminder after `deploy`, `login`, and `logout` (and any command on first run) for users without 2FA. At most once every 7 days. Skipped in CI and with `--json`.
+
+## 0.3.8
+
+### Patch Changes
+
+- 2998e1c: Add a theme-aware welcome during the first eligible interactive CLI sign-in, with a looping sliced Vercel mark and a bounded completion after credentials save. Show deployment, AI Gateway, and domain next steps once per local profile, with separate history for motion and text guidance and safe plain-terminal fallbacks.
+
+  Skip legacy profiles and agent introductions, keep authentication input from moving the banner, preserve signal termination, and avoid a plugin prompt after login. Welcome-owned cancellation exits with code 130; other device-flow callers retain their existing behavior.
+
+## 0.3.7
+
+### Patch Changes
+
+- 1942e01: When the native package is missing and there's no cache directory to download the binary into, the launcher now reports `cache_unresolved` instead of `target_missing`, with a warning that says so and how to fix it, rather than telling people to reinstall. This happens on Windows when `LOCALAPPDATA` is unset and there's no home directory, as in a sandbox that strips the environment and runs as a user without a profile. `XDG_CACHE_HOME` now sets the cache directory on Windows even then. On a fallback, launcher telemetry also records why the installed native package wasn't used (`launcher_native_package`: `not_found`, `other_version`, or `no_binary`), where `vercel` is installed (`launcher_install`: `npx`, `pnpm_dlx`, `bunx`, `project`, or `global`, never the path), and the Node.js major version (`launcher_node_major`).
+
+## 0.3.6
+
+### Patch Changes
+
+- a07e547: Upgrade `zod` to 4.6.7 to pick up a security fix. `@vercel/cli-config` and `@vercel/cli-auth` now accept `^4.6.6` instead of pinning a vulnerable version.
+
+## 0.3.5
+
+### Patch Changes
+
+- dc2c86d: With a DPoP login (`__VERCEL_FF_DPOP=1`), keep its key in the Secure Enclave on macOS and the TPM on Windows, so the saved login can't sign requests on any other device. Other platforms, and devices without a usable chip, keep a software key as before. The key is opened once and reused to sign for up to 30 minutes, instead of being unwrapped or looked up for every request.
+- dc2c86d: With a DPoP login on Linux, seal the DPoP key with the machine's TPM 2.0 (through `/dev/tpmrm0`, with no library to install), so a copied login can't sign requests on any other machine. Linux machines without a TPM, and users who aren't allowed to open it, keep a software key as before; a TPM that fails otherwise (for example, one whose owner hierarchy has a password) gives a software key and a warning.
+- dc2c86d: Add an opt-in DPoP login behind `__VERCEL_FF_DPOP=1`. Its tokens are bound to a key the CLI holds, and it's saved in `credentials.json` (or its own keyring entry) and used only while the flag is set, leaving `auth.json` and the normal login as they are.
+- dc2c86d: With a DPoP login on a Mac or a Windows PC with a TPM, the DPoP key is now a software key saved only sealed by the Secure Enclave or TPM. Each command has the chip unseal it once and signs its proofs in software, instead of having the chip sign every request. When the chip can't be used, login warns that the key is saved as a software key, and telemetry records where a new DPoP login's key is kept.
+
 ## 0.3.4
 
 ### Patch Changes

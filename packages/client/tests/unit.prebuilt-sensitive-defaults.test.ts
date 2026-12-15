@@ -173,3 +173,138 @@ describe('prebuilt VCS source-upload defaults', () => {
     }
   });
 });
+
+describe('prebuilt Vercel CLI state files', () => {
+  const stateFiles = [
+    '.vercel/anonymous.json',
+    '.vercel/project.json',
+    '.vercel/repo.json',
+    '.vercel/.env.production.local',
+    'apps/web/.vercel/project.json',
+    './.vercel/anonymous.json',
+    'nested/../.vercel/anonymous.json',
+    '.VERCEL/anonymous.json',
+  ];
+  const allowedFiles = [
+    'safe-handler.js',
+    '.env.local',
+    '.vercel/python/.venv/lib/python3.12/site-packages/pkg/x.py',
+    '.vercel/python/pycache/x.pyc',
+  ];
+
+  async function withFixture(
+    fn: (cwd: string) => Promise<void>,
+    ignoreFile?: string
+  ) {
+    const tmpRoot = resolve(__dirname, '../../../tmp');
+    await fs.ensureDir(tmpRoot);
+    const cwd = await fs.mkdtemp(join(tmpRoot, 'prebuilt-state-'));
+    try {
+      for (const path of stateFiles) {
+        await fs.outputFile(join(cwd, path), 'fake state secret\n');
+      }
+      for (const path of allowedFiles) {
+        await fs.outputFile(join(cwd, path), `fake fixture: ${path}\n`);
+      }
+      if (ignoreFile) {
+        // User negations cannot re-include CLI state.
+        await fs.outputFile(
+          join(cwd, ignoreFile),
+          ['!.vercel', '!.vercel/*', '!**/.vercel/project.json'].join('\n')
+        );
+      }
+      await fn(cwd);
+    } finally {
+      await fs.remove(cwd);
+      await removeEmptyTmpRoot(tmpRoot);
+    }
+  }
+
+  async function writeConfig(outputDir: string, filePathMap: object) {
+    const configPath = join(
+      outputDir,
+      'functions/example.func/.vc-config.json'
+    );
+    await fs.outputJson(configPath, {
+      runtime: 'nodejs22.x',
+      handler: 'index.js',
+      filePathMap,
+    });
+    return configPath;
+  }
+
+  it.each([
+    undefined,
+    '.vercelignore',
+  ])('excludes state files directly inside .vercel and keeps builder work dirs and .env files with ignore file %s', async ignoreFile => {
+    await withFixture(async cwd => {
+      const outputDir = join(cwd, '.vercel/output');
+      const configPath = await writeConfig(
+        outputDir,
+        Object.fromEntries(
+          [...stateFiles, ...allowedFiles].map((path, i) => [`f${i}`, path])
+        )
+      );
+      const options = {
+        isDirectory: true,
+        prebuilt: true,
+        vercelOutputDir: outputDir,
+      };
+      const expected = [
+        configPath,
+        ...allowedFiles.map(path => join(cwd, path)),
+      ].sort();
+
+      // On case-sensitive file systems `.VERCEL/` is a separate directory the
+      // prebuilt walk lists as an (empty) entry; compare uploaded files only.
+      const filesOnly = (list: string[]) =>
+        list.filter(path => fs.statSync(path).isFile()).sort();
+
+      const { fileList, warning } = await buildFileTree(cwd, options, () => {});
+      expect(filesOnly(fileList)).toEqual(expected);
+      expect(warning).toBeUndefined();
+
+      for (const archive of [undefined, 'tgz'] as const) {
+        const result = await collectDeploymentFiles(
+          cwd,
+          { ...options, archive },
+          () => {}
+        );
+        expect(filesOnly(result.fileList)).toEqual(expected);
+        expect(result.warning).toBeUndefined();
+        if (!archive) {
+          for (const file of result.filesMap.values()) {
+            // Directory entries carry no data.
+            expect(file.data?.toString() ?? '').not.toContain(
+              'fake state secret'
+            );
+          }
+        }
+      }
+    }, ignoreFile);
+  });
+
+  it('derives the output dir exception from vercelOutputDir', async () => {
+    await withFixture(async cwd => {
+      // A custom output dir named `.vercel` holds files whose parent is
+      // `.vercel`; they are build output, not CLI state.
+      const outputDir = join(cwd, 'dist/.vercel');
+      const outputFile = join(outputDir, 'config.json');
+      await fs.outputJson(outputFile, { version: 3 });
+      const configPath = await writeConfig(outputDir, {
+        'safe-handler.js': 'safe-handler.js',
+        output: 'dist/.vercel/config.json',
+        state: '.vercel/project.json',
+      });
+      const { fileList } = await buildFileTree(
+        cwd,
+        { isDirectory: true, prebuilt: true, vercelOutputDir: outputDir },
+        () => {}
+      );
+      // Refs already found by the walk may repeat; hashing dedupes them.
+      expect([...new Set(fileList)].sort()).toEqual(
+        [configPath, outputFile, join(cwd, 'safe-handler.js')].sort()
+      );
+    });
+  });
+});

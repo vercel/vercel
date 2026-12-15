@@ -476,6 +476,16 @@ export interface TransformOptions {
   deleteRequestQuery?: string[];
 }
 
+type RewriteConditions = {
+  has?: Condition[];
+  missing?: Condition[];
+  respectOriginCacheControl?: boolean;
+};
+
+type RewriteCallbackOptions = TransformOptions & RewriteConditions;
+
+type RewriteOptions = RewriteCallbackOptions & { requestPath?: string };
+
 /**
  * HeaderRule defines one or more headers to set for requests
  * matching a given source pattern, plus optional "has" / "missing" conditions.
@@ -595,34 +605,67 @@ export interface RouterConfig {
   crons?: CronRule[];
 }
 
+// Matches JS and PCRE named capture groups: (?<name>...), (?P<name>...), (?'name'...)
+const NAMED_CAPTURE =
+  /\(\?(?:P?<([A-Za-z_][A-Za-z0-9_]*)>|'([A-Za-z_][A-Za-z0-9_]*)')/g;
+
+function namedCaptureNames(pattern: string): string[] {
+  const names: string[] = [];
+  for (const match of pattern.matchAll(NAMED_CAPTURE)) {
+    names.push(match[1] ?? match[2]);
+  }
+  return names;
+}
+
+/** The request captures that `has` conditions provide. */
+function hasCaptureNames(has: Condition[] | undefined): Set<string> {
+  const names = new Set<string>();
+  if (!has) return names;
+
+  for (const condition of has) {
+    if (condition.value == null && 'key' in condition) {
+      names.add(condition.key);
+    }
+    const value = condition.value;
+    const regex =
+      typeof value === 'string'
+        ? value
+        : typeof value?.re === 'string'
+          ? value.re
+          : null;
+    if (!regex) continue;
+    for (const name of namedCaptureNames(regex)) {
+      names.add(name);
+    }
+  }
+  return names;
+}
+
 /**
  * Extract environment variable names from a string or array of strings
- * Returns env var names without the $ prefix, excluding path parameters
+ * Returns env var names without the $ prefix, excluding request captures
  */
 function extractEnvVars(
   args: string | string[] | undefined,
-  pathParams: string[]
+  pathParams: string[],
+  has?: Condition[]
 ): string[] {
   if (!args) return [];
 
-  const envVars = new Set<string>();
   const argsArray = Array.isArray(args) ? args : [args];
-
+  const referenced = new Set<string>();
   for (const arg of argsArray) {
     // Find all $VAR patterns
-    const matches = arg.match(/\$([A-Z_][A-Z0-9_]*)/g);
-    if (matches) {
-      for (const match of matches) {
-        const varName = match.substring(1); // Remove the $
-        // Only add if it's not a path parameter
-        if (!pathParams.includes(varName)) {
-          envVars.add(varName);
-        }
-      }
+    for (const match of arg.matchAll(/\$([A-Z_][A-Z0-9_]*)/g)) {
+      referenced.add(match[1]);
     }
   }
+  if (referenced.size === 0) return [];
 
-  return Array.from(envVars);
+  const hasCaptures = hasCaptureNames(has);
+  return [...referenced].filter(
+    name => !pathParams.includes(name) && !hasCaptures.has(name)
+  );
 }
 
 /**
@@ -650,6 +693,10 @@ export class Router {
       params.push(match[1]);
     }
     return params;
+  }
+
+  private extractSourceCaptures(source: string): string[] {
+    return [...this.extractPathParams(source), ...namedCaptureNames(source)];
   }
 
   /**
@@ -694,63 +741,23 @@ export class Router {
   rewrite<T extends string>(
     source: T,
     destination: string,
-    callback: (params: PathParams<T>) => {
-      has?: Condition[];
-      missing?: Condition[];
-      requestHeaders?: Record<string, string | string[]>;
-      responseHeaders?: Record<string, string | string[]>;
-      requestQuery?: Record<string, string | string[]>;
-      respectOriginCacheControl?: boolean;
-    }
+    callback: (params: PathParams<T>) => RewriteCallbackOptions
   ): Rewrite | Route;
   rewrite<T extends string>(
     source: T,
     destination: string,
-    options: {
-      has?: Condition[];
-      missing?: Condition[];
-      requestHeaders?: Record<string, string | string[]>;
-      responseHeaders?: Record<string, string | string[]>;
-      requestQuery?: Record<string, string | string[]>;
-      requestPath?: string;
-      respectOriginCacheControl?: boolean;
-    } & Record<never, never> // Make this structurally distinct from functions
+    options: RewriteOptions & Record<never, never> // Make this structurally distinct from functions
   ): Rewrite | Route;
   public rewrite<T extends string>(
     source: T,
     destination: string,
     optionsOrCallback?:
-      | {
-          has?: Condition[];
-          missing?: Condition[];
-          requestHeaders?: Record<string, string | string[]>;
-          responseHeaders?: Record<string, string | string[]>;
-          requestQuery?: Record<string, string | string[]>;
-          requestPath?: string;
-          respectOriginCacheControl?: boolean;
-        }
-      | ((params: PathParams<T>) => {
-          has?: Condition[];
-          missing?: Condition[];
-          requestHeaders?: Record<string, string | string[]>;
-          responseHeaders?: Record<string, string | string[]>;
-          requestQuery?: Record<string, string | string[]>;
-          respectOriginCacheControl?: boolean;
-        })
+      | RewriteOptions
+      | ((params: PathParams<T>) => RewriteCallbackOptions)
   ): Rewrite | Route {
     this.validateSourcePattern(source);
 
-    let options:
-      | {
-          has?: Condition[];
-          missing?: Condition[];
-          requestHeaders?: Record<string, string | string[]>;
-          responseHeaders?: Record<string, string | string[]>;
-          requestQuery?: Record<string, string | string[]>;
-          requestPath?: string;
-          respectOriginCacheControl?: boolean;
-        }
-      | undefined;
+    let options: RewriteOptions | undefined;
 
     if (typeof optionsOrCallback === 'function') {
       const pathParams = this.extractPathParams(source);
@@ -769,83 +776,78 @@ export class Router {
       requestHeaders,
       responseHeaders,
       requestQuery,
+      appendRequestHeaders,
+      appendResponseHeaders,
+      appendRequestQuery,
+      deleteRequestHeaders,
+      deleteResponseHeaders,
+      deleteRequestQuery,
       requestPath,
       respectOriginCacheControl,
     } = options || {};
 
-    // Check if any transforms were provided
-    const hasTransforms =
-      requestHeaders ||
-      responseHeaders ||
-      requestQuery ||
-      requestPath !== undefined;
+    const pathParams = this.extractSourceCaptures(source);
+    const transforms: Transform[] = [];
 
-    if (hasTransforms) {
-      // Build a Route object with transforms
-      const transforms: Transform[] = [];
-      const pathParams = this.extractPathParams(source);
-
-      if (requestHeaders) {
-        for (const [key, value] of Object.entries(requestHeaders)) {
-          const transform: Transform = {
-            type: 'request.headers',
-            op: 'set',
-            target: { key },
-            args: value,
-          };
-          const envVars = extractEnvVars(value, pathParams);
-          if (envVars.length > 0) {
-            transform.env = envVars;
-          }
-          transforms.push(transform);
-        }
+    const deleteGroups: Array<[TransformType, string[] | undefined]> = [
+      ['request.headers', deleteRequestHeaders],
+      ['response.headers', deleteResponseHeaders],
+      ['request.query', deleteRequestQuery],
+    ];
+    for (const [type, keys] of deleteGroups) {
+      if (!keys) continue;
+      for (const key of keys) {
+        transforms.push({ type, op: 'delete', target: { key } });
       }
+    }
 
-      if (responseHeaders) {
-        for (const [key, value] of Object.entries(responseHeaders)) {
-          const transform: Transform = {
-            type: 'response.headers',
-            op: 'set',
-            target: { key },
-            args: value,
-          };
-          const envVars = extractEnvVars(value, pathParams);
-          if (envVars.length > 0) {
-            transform.env = envVars;
-          }
-          transforms.push(transform);
-        }
-      }
-
-      if (requestQuery) {
-        for (const [key, value] of Object.entries(requestQuery)) {
-          const transform: Transform = {
-            type: 'request.query',
-            op: 'set',
-            target: { key },
-            args: value,
-          };
-          const envVars = extractEnvVars(value, pathParams);
-          if (envVars.length > 0) {
-            transform.env = envVars;
-          }
-          transforms.push(transform);
-        }
-      }
-
-      if (requestPath !== undefined) {
-        const transform: RequestPathTransform = {
-          type: 'request.path',
-          op: 'set',
-          args: compilePathToRegexpTemplate(source, requestPath, has),
+    const valueTransformGroups: Array<
+      [
+        TransformType,
+        'set' | 'append',
+        Record<string, string | string[]> | undefined,
+      ]
+    > = [
+      ['request.headers', 'set', requestHeaders],
+      ['response.headers', 'set', responseHeaders],
+      ['request.query', 'set', requestQuery],
+      ['request.headers', 'append', appendRequestHeaders],
+      ['response.headers', 'append', appendResponseHeaders],
+      ['request.query', 'append', appendRequestQuery],
+    ];
+    for (const [type, op, values] of valueTransformGroups) {
+      if (!values) continue;
+      for (const [key, value] of Object.entries(values)) {
+        const transform: Transform = {
+          type,
+          op,
+          target: { key },
+          args: value,
         };
-        const envVars = extractEnvVars(requestPath, pathParams);
+        const envVars = extractEnvVars(value, pathParams, has);
         if (envVars.length > 0) {
           transform.env = envVars;
         }
         transforms.push(transform);
       }
+    }
 
+    if (requestPath !== undefined) {
+      const transform: RequestPathTransform = {
+        type: 'request.path',
+        op: 'set',
+        args: compilePathToRegexpTemplate(source, requestPath, has),
+      };
+      const envVars = extractEnvVars(requestPath, pathParams, has);
+      if (envVars.length > 0) {
+        transform.env = envVars;
+      }
+      transforms.push(transform);
+    }
+
+    const destEnvVars = extractEnvVars(destination, pathParams, has);
+
+    if (transforms.length > 0) {
       // Convert path-to-regexp patterns to regex for routes format
       const { src: regexSrc, segments } = sourceToRegex(source);
       const convertedDest = convertDestination(destination, segments);
@@ -859,9 +861,6 @@ export class Router {
       if (missing) route.missing = missing;
       if (respectOriginCacheControl !== undefined)
         route.respectOriginCacheControl = respectOriginCacheControl;
-
-      // Extract env vars from destination
-      const destEnvVars = extractEnvVars(destination, pathParams);
       if (destEnvVars.length > 0) {
         route.env = destEnvVars;
       }
@@ -870,9 +869,6 @@ export class Router {
     }
 
     // Simple rewrite without transforms
-    const pathParams = this.extractPathParams(source);
-    const destEnvVars = extractEnvVars(destination, pathParams);
-
     const rewrite: Rewrite = {
       source,
       destination,
@@ -989,7 +985,7 @@ export class Router {
     if (requestHeaders) {
       // Build a Route object with transforms
       const transforms: Transform[] = [];
-      const pathParams = this.extractPathParams(source);
+      const pathParams = this.extractSourceCaptures(source);
 
       for (const [key, value] of Object.entries(requestHeaders)) {
         const transform: Transform = {
@@ -998,7 +994,7 @@ export class Router {
           target: { key },
           args: value,
         };
-        const envVars = extractEnvVars(value, pathParams);
+        const envVars = extractEnvVars(value, pathParams, has);
         if (envVars.length > 0) {
           transform.env = envVars;
         }
@@ -1019,7 +1015,7 @@ export class Router {
       if (missing) route.missing = missing;
 
       // Extract env vars from destination
-      const destEnvVars = extractEnvVars(destination, pathParams);
+      const destEnvVars = extractEnvVars(destination, pathParams, has);
       if (destEnvVars.length > 0) {
         route.env = destEnvVars;
       }
@@ -1028,8 +1024,8 @@ export class Router {
     }
 
     // Simple redirect without transforms
-    const pathParams = this.extractPathParams(source);
-    const destEnvVars = extractEnvVars(destination, pathParams);
+    const pathParams = this.extractSourceCaptures(source);
+    const destEnvVars = extractEnvVars(destination, pathParams, has);
 
     const redirect: Redirect = {
       source,
@@ -1165,10 +1161,14 @@ export class Router {
 
     // Auto-extract env vars from each transform if not already specified
     if (config.transforms) {
-      const pathParams = this.extractPathParams(src);
+      const pathParams = this.extractSourceCaptures(src);
       for (const transform of config.transforms) {
         if (!transform.env && transform.args) {
-          const envVars = extractEnvVars(transform.args, pathParams);
+          const envVars = extractEnvVars(
+            transform.args,
+            pathParams,
+            config.has
+          );
           if (envVars.length > 0) {
             transform.env = envVars;
           }

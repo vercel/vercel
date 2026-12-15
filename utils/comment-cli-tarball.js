@@ -5,29 +5,21 @@ const {
   validatePackage,
   validateWheelMetadata,
 } = require('./resolve-python-wheel-env');
+const { VERCEL_TEAM_ID } = require('./vercel-oidc-token');
 
 const heading = '## 📦 CLI Tarball Ready';
 const marker = '<!-- vercel-cli-tarball -->';
 
-// GitHub's deployment-status API is eventually consistent: the deployment
-// and its "success" status for a commit can appear a little while after the
-// preview itself is ready. Poll for up to this long before giving up so an
-// early repository_dispatch doesn't fail purely on that timing race, while a
-// commit whose deployment genuinely never succeeds still errors out once the
-// deadline passes.
-const DEFAULT_DEPLOYMENT_TIMEOUT_MS = 3 * 60 * 1000;
-const DEFAULT_DEPLOYMENT_POLL_INTERVAL_MS = 15 * 1000;
+// The `vercel` project, whose deployment.ready dispatches trigger this
+// workflow. It predates `prj_` IDs.
+const VERCEL_PROJECT_ID = 'QmcQ2AGNAWeR6ZJCWAhqhbixxvWbgvsR2LMT4fzmTfY9SK';
+// GitHub's ID for vercel/vercel-internal, which Git deployments record in
+// `gitSource.repoId`.
+const GITHUB_REPO_ID = '1300946831';
+const MAX_VERCEL_API_ATTEMPTS = 3;
 
 function defaultSleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-function isVercelCreator(creator) {
-  return (
-    creator?.id === 35613825 &&
-    creator.login === 'vercel[bot]' &&
-    creator.type === 'Bot'
-  );
 }
 
 function isCurrentPr(pull, sha) {
@@ -41,78 +33,85 @@ function isCurrentPr(pull, sha) {
   );
 }
 
-async function hasVerifiedDeployment(github, repo, sha, origin) {
-  const deployments = await github.paginate(github.rest.repos.listDeployments, {
-    ...repo,
-    sha,
-    per_page: 100,
-  });
-  for (const deployment of deployments) {
-    if (
-      deployment.sha !== sha ||
-      !isVercelCreator(deployment.creator) ||
-      !Number.isSafeInteger(deployment.id) ||
-      deployment.id <= 0
-    )
-      continue;
-    const statuses = await github.paginate(
-      github.rest.repos.listDeploymentStatuses,
-      { ...repo, deployment_id: deployment.id, per_page: 100 }
-    );
-    if (
-      statuses.some(status => {
-        if (status.state !== 'success' || !isVercelCreator(status.creator))
-          return false;
-        try {
-          return validateDeploymentUrl(status.environment_url) === origin;
-        } catch {
-          return false;
-        }
-      })
-    )
-      return true;
-  }
-  return false;
-}
-
-async function verifyDeployment(
-  github,
-  repo,
-  sha,
-  origin,
-  {
-    timeoutMs = DEFAULT_DEPLOYMENT_TIMEOUT_MS,
-    pollIntervalMs = DEFAULT_DEPLOYMENT_POLL_INTERVAL_MS,
-    sleep = defaultSleep,
-    now = Date.now,
-  } = {}
+// `GET /v13/deployments/:idOrUrl` takes a deployment ID or hostname.
+async function getVercelDeployment(
+  idOrUrl,
+  { token, teamId, fetchImpl, sleep }
 ) {
-  const deadline = now() + timeoutMs;
-  for (;;) {
-    if (await hasVerifiedDeployment(github, repo, sha, origin)) return;
-    const remainingMs = deadline - now();
-    // Bounded wait: keep polling only while time remains, so a deployment
-    // that never succeeds still fails once the deadline passes instead of
-    // retrying forever.
-    if (remainingMs <= 0) break;
-    await sleep(Math.min(pollIntervalMs, remainingMs));
-  }
-  throw new Error(
-    'Preview URL is not a verified Vercel deployment for this commit.'
+  const url = new URL(
+    `/v13/deployments/${encodeURIComponent(idOrUrl)}`,
+    'https://api.vercel.com'
   );
+  url.searchParams.set('teamId', teamId);
+  let lastError = '';
+  for (let attempt = 1; attempt <= MAX_VERCEL_API_ATTEMPTS; attempt++) {
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        headers: { authorization: `Bearer ${token}` },
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+      await sleep(1000 * attempt);
+      continue;
+    }
+    if (response.ok) return response.json();
+    lastError = `HTTP ${response.status}`;
+    if (response.status !== 429 && response.status < 500) break;
+    await sleep(1000 * attempt);
+  }
+  throw new Error(`Vercel deployment lookup failed (${lastError})`);
 }
 
+/**
+ * Checks, with the Vercel API, that the deployment served at `origin`, the URL
+ * from the untrusted dispatch payload, is a ready preview that Vercel's Git
+ * integration built from `sha` of vercel/vercel-internal, in the `vercel`
+ * project.
+ *
+ * Only `source: git` deployments with a matching `gitSource` are trusted. CLI
+ * uploads, and redeploys of them, carry CLI-supplied `meta.githubCommit*`
+ * values and have no `gitSource`.
+ */
+async function verifyDeployment(sha, origin, options) {
+  const deployment = await getVercelDeployment(
+    new URL(origin).hostname,
+    options
+  );
+  let deploymentOrigin;
+  try {
+    deploymentOrigin = validateDeploymentUrl(`https://${deployment?.url}`);
+  } catch {}
+  const gitSource = deployment?.gitSource;
+  if (
+    typeof deployment?.id !== 'string' ||
+    !deployment.id.startsWith('dpl_') ||
+    deployment.projectId !== VERCEL_PROJECT_ID ||
+    deployment.ownerId !== options.teamId ||
+    deployment.readyState !== 'READY' ||
+    deployment.target === 'production' ||
+    deployment.source !== 'git' ||
+    gitSource?.type !== 'github' ||
+    String(gitSource.repoId) !== GITHUB_REPO_ID ||
+    gitSource.sha !== sha ||
+    deployment.meta?.githubCommitSha !== sha ||
+    deploymentOrigin !== origin
+  )
+    throw new Error(
+      'Preview URL is not a verified Vercel deployment for this commit.'
+    );
+  return deployment;
+}
+
+/** Resolves to a function that returns the comment for a PR number. */
 async function buildComment(origin, packages, fetchImpl) {
-  let message = `${marker}\n${heading}\n\n`;
-  message += 'The Vercel CLI tarball for this PR is now available!\n\n';
-  message += '### Quick Test\n\n';
-  message += "You can test this PR's CLI directly by running:\n\n";
-  message += `\`\`\`bash\nnpx ${origin}/tarballs/vercel.tgz --help\n\`\`\`\n\n`;
-  message += '### Use in vercel.json\n\n';
-  message +=
-    'To use this CLI version in your project builds, add to your `vercel.json`:\n\n';
-  message += '```json\n';
-  message += JSON.stringify(
+  let builds = '### Use in project builds\n\n';
+  builds +=
+    "To build a project with this PR's CLI and Builders, add to its `vercel.json`:\n\n";
+  builds += '```json\n';
+  builds += JSON.stringify(
     {
       build: {
         env: { VERCEL_CLI_VERSION: `vercel@${origin}/tarballs/vercel.tgz` },
@@ -121,8 +120,9 @@ async function buildComment(origin, packages, fetchImpl) {
     null,
     2
   );
-  message += '\n```\n';
+  builds += '\n```\n';
 
+  let wheels = '';
   // Descriptors and tooling come from the trusted workflow commit, not the PR.
   for (const entry of packages) {
     const pkg = validatePackage(entry);
@@ -139,13 +139,23 @@ async function buildComment(origin, packages, fetchImpl) {
     if (response.status === 404) continue;
     if (!response.ok) throw new Error('Python wheel metadata request failed');
     const filename = validateWheelMetadata(await response.json());
-    message += `\n### Python ${pkg.title} Wheel\n\n`;
-    message += `A \`${pkg.packageName}\` wheel was also built for this PR.\n`;
-    message +=
+    wheels += `\n### Python ${pkg.title} Wheel\n\n`;
+    wheels += `A \`${pkg.packageName}\` wheel was also built for this PR.\n`;
+    wheels +=
       'To use in your Python project builds, also set this environment variable:\n\n';
-    message += `\`\`\`\n${pkg.envName}="${pkg.packageName} @ ${origin}/tarballs/${filename}"\n\`\`\`\n`;
+    wheels += `\`\`\`\n${pkg.envName}="${pkg.packageName} @ ${origin}/tarballs/${filename}"\n\`\`\`\n`;
   }
-  return `${message}\n---\n*This comment is automatically generated*`;
+
+  // `npx <tarball>` can't run the CLI: a preview has no native package on
+  // npm, and `vercel` doesn't fall back to the JS CLI on macOS, Linux or
+  // Windows.
+  return prNumber => {
+    let local = '\n### Run locally\n\n';
+    local += `\`\`\`bash\nvercel version use pr/${prNumber}\n\`\`\`\n\n`;
+    local +=
+      "This needs a CLI installed with the installer, on macOS arm64 or Linux x64. The PR Binaries workflow builds this push's binary after the preview is ready, so it is available a few minutes after this comment.\n";
+    return `${marker}\n${heading}\n\n${builds}${wheels}${local}\n---\n*This comment is automatically generated*`;
+  };
 }
 
 async function commentCliTarball({
@@ -154,10 +164,11 @@ async function commentCliTarball({
   core,
   fetchImpl = fetch,
   getPackages = () => getPythonPackages(path.resolve(__dirname, '..')),
-  deploymentTimeoutMs,
-  deploymentPollIntervalMs,
-  sleep,
-  now,
+  // Passed by the workflow from the OIDC and resolve-vercel-deployment steps.
+  vercelToken,
+  resolvedDeploymentId,
+  vercelFetchImpl = fetch,
+  sleep = defaultSleep,
 }) {
   if (
     context.eventName !== 'repository_dispatch' ||
@@ -176,6 +187,8 @@ async function commentCliTarball({
     throw new Error('Invalid preview commit SHA');
   }
   const origin = validateDeploymentUrl(payload.url);
+  if (typeof vercelToken !== 'string' || !vercelToken)
+    throw new Error('Missing Vercel token');
   const repo = context.repo;
   const pulls = await github.paginate(
     github.rest.repos.listPullRequestsAssociatedWithCommit,
@@ -187,15 +200,20 @@ async function commentCliTarball({
     return;
   }
 
-  await verifyDeployment(github, repo, sha, origin, {
-    timeoutMs: deploymentTimeoutMs,
-    pollIntervalMs: deploymentPollIntervalMs,
+  const deployment = await verifyDeployment(sha, origin, {
+    token: vercelToken,
+    teamId: VERCEL_TEAM_ID,
+    fetchImpl: vercelFetchImpl,
     sleep,
-    now,
   });
+  if (resolvedDeploymentId && resolvedDeploymentId !== deployment.id)
+    core.info(
+      `Verified the dispatched deployment ${deployment.id}; the resolve step returned ${resolvedDeploymentId}, a different deployment.`
+    );
   // All metadata is validated before any comment is created or updated.
-  const body = await buildComment(origin, getPackages(), fetchImpl);
+  const commentFor = await buildComment(origin, getPackages(), fetchImpl);
   for (const candidate of candidates) {
+    const body = commentFor(candidate.number);
     const comments = await github.paginate(github.rest.issues.listComments, {
       ...repo,
       issue_number: candidate.number,

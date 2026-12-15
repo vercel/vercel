@@ -1,22 +1,18 @@
-vi.mock('execa', () => {
-  const execa = Object.assign(vi.fn(), {
-    stdout: vi.fn(),
-  });
-  return { __esModule: true, default: execa };
-});
+vi.mock('execa', () => ({ __esModule: true, default: vi.fn() }));
 
-vi.mock('node-fetch', () => ({
-  default: vi.fn(() => {
+vi.stubGlobal(
+  'fetch',
+  vi.fn(() => {
     throw new Error('Unexpected Go download');
-  }),
-}));
+  })
+);
 
 import fs from 'fs';
 import { tmpdir } from 'os';
 import { join, relative, sep } from 'path';
 import { mkdirp, remove, writeFile } from 'fs-extra';
 import execa from 'execa';
-import type { Mock, MockedFunction } from 'vitest';
+import type { MockedFunction } from 'vitest';
 import {
   GoWrapper,
   createGo,
@@ -31,9 +27,7 @@ import {
   selectGoVersion,
 } from '../src/go-helpers';
 
-const mockedExeca = execa as unknown as MockedFunction<typeof execa> & {
-  stdout: Mock;
-};
+const mockedExeca = execa as unknown as MockedFunction<typeof execa>;
 
 function createRejectedSubprocess(error: Error) {
   return Object.assign(Promise.reject(error), {
@@ -52,7 +46,6 @@ function createResolvedSubprocess(stdout = '') {
 describe('GoWrapper', () => {
   beforeEach(() => {
     mockedExeca.mockReset();
-    mockedExeca.stdout.mockReset();
   });
 
   it('includes compiler output when go build fails', async () => {

@@ -1,0 +1,26 @@
+{
+  "private": true,
+  "name": "@vercel-internals/storm-suite",
+  "version": "0.0.8",
+  "description": "vercel-internal's CLI Testserver tests on storm, run in parallel from a remote runner sandbox",
+  "type": "module",
+  "scripts": {
+    "type-check": "tsc --noEmit",
+    "test-unit": "vitest run --config vitest.unit.config.mts",
+    "test-storm": "tsc --noEmit && storm test"
+  },
+  "imports": {
+    "#storm/*": "@cnc-tools/storm-sdk/*"
+  },
+  "devDependencies": {
+    "@cnc-tools/storm-sdk": "0.1.0",
+    "@types/dotenv": "6.1.1",
+    "@types/node": "22.19.19",
+    "dotenv": "4.0.0",
+    "typescript": "5.9.3",
+    "vercel": "workspace:*",
+    "vite": "6.4.3",
+    "vitest": "4.1.10",
+    "zod": "4.1.11"
+  }
+}

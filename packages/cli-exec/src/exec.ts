@@ -11,6 +11,7 @@ import {
   clearCachedCliInvocation,
   getLocalBinSearch,
   resolveCachedCliInvocation,
+  stripCheckoutPathEntries,
   toVercelCliInvocation,
 } from './lookup';
 import type {
@@ -42,16 +43,31 @@ export async function execVercelCli(
   await assertValidCwd(cwd);
   const env = mergeExecEnv(options.env);
   const pathValue = getEnvPath(env);
+  const localBin = options.localBin !== false;
 
   try {
-    return await execResolvedVercelCli(args, options, cwd, env, pathValue);
+    return await execResolvedVercelCli(
+      args,
+      options,
+      cwd,
+      env,
+      pathValue,
+      localBin
+    );
   } catch (error) {
     if (
       error instanceof VercelCliError &&
       error.code === 'VERCEL_CLI_NOT_FOUND'
     ) {
-      clearCachedCliInvocation(cwd, pathValue);
-      return await execResolvedVercelCli(args, options, cwd, env, pathValue);
+      clearCachedCliInvocation(cwd, pathValue, localBin);
+      return await execResolvedVercelCli(
+        args,
+        options,
+        cwd,
+        env,
+        pathValue,
+        localBin
+      );
     }
 
     throw error;
@@ -66,9 +82,10 @@ async function execResolvedVercelCli(
   options: ExecVercelCliOptions,
   cwd: string,
   env: NodeJS.ProcessEnv,
-  pathValue: string
+  pathValue: string,
+  localBin: boolean
 ): Promise<ExecVercelCliResult> {
-  const invocation = await resolveInvocationOrThrow(cwd, pathValue);
+  const invocation = await resolveInvocationOrThrow(cwd, pathValue, localBin);
 
   try {
     const execaOptions: ExecaOptions = {
@@ -79,7 +96,7 @@ async function execResolvedVercelCli(
       stderr: options.stderr,
       timeout: options.timeout,
       cwd,
-      env: await prependLocalBinsToEnvPath(cwd, env),
+      env: await buildChildEnvPath(cwd, env, localBin),
       windowsHide: true,
     };
 
@@ -104,9 +121,10 @@ async function execResolvedVercelCli(
  */
 async function resolveInvocationOrThrow(
   cwd: string,
-  pathValue: string
+  pathValue: string,
+  localBin: boolean
 ): Promise<VercelCliInvocation> {
-  const resolution = await resolveCachedCliInvocation(cwd, pathValue);
+  const resolution = await resolveCachedCliInvocation(cwd, pathValue, localBin);
 
   if (!resolution.found) {
     throw new VercelCliError({
@@ -130,13 +148,14 @@ function mergeExecEnv(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * Adds trusted local bins and the current Node executable directory to PATH.
+ * Builds the child environment with the Node executable directory on PATH.
  */
-async function prependLocalBinsToEnvPath(
+async function buildChildEnvPath(
   cwd: string,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  localBin = true
 ): Promise<NodeJS.ProcessEnv> {
-  const localPath = await prependLocalBinsToPath(cwd, getEnvPath(env));
+  const localPath = await buildChildPathValue(cwd, getEnvPath(env), localBin);
 
   return setEnvPath(
     env,
@@ -145,14 +164,24 @@ async function prependLocalBinsToEnvPath(
 }
 
 /**
- * Prepends trusted local bin directories to a PATH value.
+ * Prepends trusted local bins or removes checkout entries from a PATH value.
  */
-async function prependLocalBinsToPath(
+async function buildChildPathValue(
   cwd: string,
-  pathValue = ''
+  pathValue = '',
+  localBin = true
 ): Promise<string> {
-  return prependPathEntries(
+  const localBinSearch = await getLocalBinSearch(cwd);
+
+  if (localBin) {
+    return prependPathEntries(pathValue, localBinSearch.directories);
+  }
+
+  const stripped = await stripCheckoutPathEntries(
+    cwd,
     pathValue,
-    (await getLocalBinSearch(cwd)).directories
+    localBinSearch.diagnostics
   );
+
+  return stripped.pathValue;
 }

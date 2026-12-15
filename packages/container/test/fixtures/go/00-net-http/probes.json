@@ -3,7 +3,7 @@
     {
       "path": "/",
       "status": 200,
-      "mustContain": "framework:net-http version:go1.26.",
+      "mustContain": "framework:net-http version:go1.27.3 ",
       "responseHeaders": {
         "content-type": "/text\\/html/"
       }
@@ -30,7 +30,7 @@
     {
       "path": "/api/data",
       "status": 200,
-      "mustContain": "\"framework\":\"net-http\",\"version\":\"go1.26.",
+      "mustContain": "\"framework\":\"net-http\",\"version\":\"go1.27.3\"",
       "responseHeaders": {
         "content-type": "/application\\/json/"
       }

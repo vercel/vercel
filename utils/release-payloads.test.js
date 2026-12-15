@@ -35,6 +35,16 @@ const wrapperFiles = ['bin/vercel', 'postinstall.mjs'];
 const wrapperSource = "throw new Error('candidate source must not execute');\n";
 const trustedSource = '// trusted staging script from main\n';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+const helperNames = [
+  'darwin-arm64',
+  'darwin-x64',
+  'linux-arm64',
+  'linux-x64',
+].map(t => `@vercel/drives-mount-${t}`);
+const helperRelease =
+  'internals/cli-core/src/util/drives/mount-helper-release.ts';
+const releaseFile = release =>
+  `export const MOUNT_HELPER_RELEASE: {\n  version: string | null;\n  sha256: Record<string, string>;\n} = ${JSON.stringify(release)};\n`;
 async function put(path, bytes) {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, bytes);
@@ -90,10 +100,17 @@ async function fixture(cli, check) {
       }
       await put(join(f.native, 'scripts/stage-packages.mjs'), trustedSource);
       await put(
+        join(root, helperRelease),
+        releaseFile({ version: null, sha256: {} })
+      );
+      await put(
         join(source, 'native-wrapper/scripts/stage-packages.mjs'),
         wrapperSource
       );
-      await put(join(source, 'cli-changelog.md'), '# Candidate CLI\r\n');
+      await put(
+        join(source, 'cli-changelog.md'),
+        '# Candidate CLI\r\n\r\n## 1.1.0\r\n\r\nFix.\r\n\r\n## 1.0.0\r\nOld.\r\n'
+      );
       await put(
         join(source, 'changelogs/builder.md'),
         '# Saved builder notes\r\n'
@@ -122,9 +139,13 @@ test('keeps candidate bytes and stages wrapper data with trusted code; native fi
         for (const file of wrapperFiles) {
           await sameFile(join(source, 'native-wrapper'), f.native, file);
         }
-        const staged = join(f.root, 'packages/cli/dist-bin');
+        const staged = join(f.root, 'internals/cli-core/dist-bin');
         for (const asset of assets)
           await sameFile(f.binaryDirectory, staged, asset);
+        for (const name of nativeNames)
+          await mkdir(join(f.native, 'dist-native', name.split('/')[1]), {
+            recursive: true,
+          });
         return { stdout: '' };
       }
       const name = nativeNames[generated.length];
@@ -142,8 +163,11 @@ test('keeps candidate bytes and stages wrapper data with trusted code; native fi
       );
       const filename = `native-${generated.length}.tgz`;
       const bytes = Buffer.from(`plain packed data: ${name}`);
+      const notes = await readFile(join(options.cwd, 'CHANGELOG.md'), 'utf8');
+      equal(notes, `# ${name}\n\n## 1.1.0\n\nFix.\n`);
       const metadata = {
         filename,
+        files: [{ path: 'CHANGELOG.md', size: Buffer.byteLength(notes) }],
         size: bytes.length,
         integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
       };
@@ -232,3 +256,159 @@ for (const privateOnly of [false, true]) {
     });
   });
 }
+
+const helperBytes = name => `\0helper ${name}\n`;
+async function helperFixture(f, { version, cliVersion = '1.1.0', hashes }) {
+  if (cliVersion !== '1.1.0') {
+    f.manifest.cliVersion = cliVersion;
+    for (const pkg of f.manifest.packages) pkg.version = cliVersion;
+    await writeFile(
+      join(f.candidateDirectory, 'manifest.json'),
+      JSON.stringify(f.manifest)
+    );
+    const candidate = cliVersion.replace(/[-.]snapshot-[a-f0-9]{12}$/, '');
+    await writeFile(
+      join(f.candidateDirectory, 'cli-changelog.md'),
+      `# Candidate CLI\n\n## ${candidate}\n\nFix.\n`
+    );
+  }
+  await writeFile(
+    join(f.root, helperRelease),
+    releaseFile({
+      version,
+      sha256:
+        hashes ??
+        Object.fromEntries(helperNames.map(n => [n, sha256(helperBytes(n))])),
+    })
+  );
+  const helper = join(f.root, 'packages/drives-mount');
+  const calls = { stage: [], packed: [] };
+  f.run = async (command, args, options) => {
+    if (command === process.execPath && args[0].includes('drives-mount')) {
+      calls.stage.push({
+        args,
+        version: options.env.VERCEL_DRIVES_MOUNT_VERSION,
+      });
+      for (const name of helperNames) {
+        const dir = join(helper, 'dist-npm', name.replace('@vercel/', ''));
+        await put(join(dir, 'bin/drives-mount'), helperBytes(name));
+      }
+      return { stdout: '' };
+    }
+    if (command === process.execPath) {
+      for (const name of nativeNames)
+        await mkdir(join(f.native, 'dist-native', name.split('/')[1]), {
+          recursive: true,
+        });
+      return { stdout: '' };
+    }
+    const name = `@vercel/${options.cwd.split(/[\\/]/).pop()}`;
+    calls.packed.push(name);
+    const notes = await readFile(join(options.cwd, 'CHANGELOG.md')).catch(
+      () => null
+    );
+    const files = notes ? [{ path: 'CHANGELOG.md', size: notes.length }] : [];
+    return {
+      stdout: JSON.stringify([
+        {
+          filename: `${calls.packed.length}.tgz`,
+          files,
+          size: 1,
+          integrity: 'x',
+        },
+      ]),
+    };
+  };
+  return calls;
+}
+const registry = published => async url => {
+  const found = published.some(name => url.includes(`/${name}/`));
+  return { ok: found, status: found ? 200 : 404 };
+};
+
+test('packs the mount helper at its committed version before the CLI', async () => {
+  await fixture(true, async (f, packRelease) => {
+    const calls = await helperFixture(f, { version: '0.1.0' });
+    const manifest = await packRelease({ ...f, fetch: registry([]) });
+    equal(calls.stage, [
+      {
+        args: [
+          join(f.root, 'packages/drives-mount/scripts/stage-packages.mjs'),
+          '--release',
+        ],
+        version: '0.1.0',
+      },
+    ]);
+    equal(calls.packed, [...nativeNames, ...helperNames]);
+    const names = manifest.packages.map(p => p.name);
+    equal(names.slice(nativeNames.length, nativeNames.length + 4), helperNames);
+    equal(names.at(-1), 'vercel');
+    equal(
+      manifest.packages
+        .filter(p => helperNames.includes(p.name))
+        .map(p => p.version),
+      Array(4).fill('0.1.0')
+    );
+  });
+});
+
+for (const [label, options, published] of [
+  ['without a committed version', { version: null }, []],
+  ['already on npm', { version: '0.1.0' }, helperNames],
+  [
+    'for a snapshot',
+    { version: '0.1.0', cliVersion: '1.1.0-snapshot-0123456789ab' },
+    [],
+  ],
+  [
+    'for a snapshot of a prerelease',
+    { version: '0.1.0', cliVersion: '1.1.0-beta.1.snapshot-0123456789ab' },
+    [],
+  ],
+]) {
+  test(`skips the mount helper ${label}`, async () => {
+    await fixture(true, async (f, packRelease) => {
+      const calls = await helperFixture(f, options);
+      const manifest = await packRelease({ ...f, fetch: registry(published) });
+      equal(calls.stage, []);
+      equal(calls.packed, nativeNames);
+      equal(
+        manifest.packages.some(p => helperNames.includes(p.name)),
+        false
+      );
+    });
+  });
+}
+
+test('packs every mount helper package when only some are on npm', async () => {
+  await fixture(true, async (f, packRelease) => {
+    const calls = await helperFixture(f, { version: '0.1.0' });
+    await packRelease({ ...f, fetch: registry([helperNames[0]]) });
+    equal(calls.stage.length, 1);
+    equal(calls.packed, [...nativeNames, ...helperNames]);
+  });
+});
+
+test('refuses a mount helper that does not match its committed SHA-256', async () => {
+  await fixture(true, async (f, packRelease) => {
+    const hashes = Object.fromEntries(
+      helperNames.map(n => [n, '0'.repeat(64)])
+    );
+    const calls = await helperFixture(f, { version: '0.1.0', hashes });
+    await rejects(packRelease({ ...f, fetch: registry([]) }), {
+      message: /drives-mount-darwin-arm64@0\.1\.0 built with SHA-256/,
+    });
+    equal(calls.packed, nativeNames);
+  });
+});
+
+test('stops when npm cannot say whether the mount helper is published', async () => {
+  await fixture(true, async (f, packRelease) => {
+    const calls = await helperFixture(f, { version: '0.1.0' });
+    await rejects(
+      packRelease({ ...f, fetch: async () => ({ ok: false, status: 503 }) }),
+      { message: /Registry lookup failed: .*HTTP 503/ }
+    );
+    equal(calls.stage, []);
+  });
+});

@@ -22,6 +22,9 @@ import {
 
 vi.mock('@vercel/oidc', () => ({
   getVercelOidcToken: vi.fn(),
+}));
+
+vi.mock('@vercel/oidc-verify', () => ({
   verifyVercelOidcToken: vi.fn(),
 }));
 
@@ -246,6 +249,22 @@ describe('managed events', () => {
     );
     expect(fetchMock.mock.lastCall?.[1].headers.Authorization).toBe(
       'Bearer explicit'
+    );
+    const getAuthHeaders = vi.fn(async () => ({
+      authorization: 'Bearer from_function',
+    }));
+    await listEventTypes(
+      'scl_a',
+      { tokenParams: { subject } },
+      { getAuthHeaders }
+    );
+    expect(getVercelOidcToken).toHaveBeenCalledTimes(2);
+    expect(getAuthHeaders).toHaveBeenCalledWith(
+      'GET',
+      fetchMock.mock.lastCall?.[0]
+    );
+    expect(fetchMock.mock.lastCall?.[1].headers.authorization).toBe(
+      'Bearer from_function'
     );
   });
 

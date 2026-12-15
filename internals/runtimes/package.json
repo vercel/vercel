@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "@vercel-internals/runtimes",
-  "version": "1.2.4",
+  "version": "1.2.22",
   "description": "Runtime, framework, and entrypoint classification utilities",
   "files": [
     "dist"
@@ -22,10 +22,6 @@
     "./entrypoint": {
       "types": "./dist/entrypoint.d.ts",
       "default": "./dist/entrypoint.js"
-    },
-    "./schedule-entrypoint": {
-      "types": "./dist/schedule-entrypoint.d.ts",
-      "default": "./dist/schedule-entrypoint.js"
     }
   },
   "typesVersions": {

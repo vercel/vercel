@@ -396,7 +396,7 @@ const workflow = file =>
 const binary = workflow('candidate-binaries.yml');
 const ci = workflow('test.yml');
 
-test('candidate binaries are built by Manual Version Packages, not PR CI', () => {
+test('candidate binaries are built by Prepare Release, not PR CI', () => {
   assert.doesNotMatch(ci, /candidate-binaries/);
   const preparation = workflow('version-packages.yml');
   const caller = preparation
@@ -418,7 +418,7 @@ test('exact source is smoke-tested before uploading SHA-labelled build-only arch
   assert.match(binary, /scripts\/smoke-test-binary.mjs/);
   assert.match(
     binary,
-    /name: candidate-binary-\$\{\{ inputs.ref \}\}-\$\{\{ matrix.asset \}\}-attempt-\$\{\{ github.run_attempt \}\}/
+    /name: \$\{\{ inputs\.snapshot && 'snapshot-' \|\| '' \}\}candidate-binary-\$\{\{ inputs.ref \}\}-\$\{\{ matrix.asset \}\}-attempt-\$\{\{ github.run_attempt \}\}/
   );
   assert.match(
     binary,
@@ -434,9 +434,12 @@ test('exact source is smoke-tested before uploading SHA-labelled build-only arch
   );
 });
 
-test('fanout signs macOS builds for release, has no OIDC, and does not publish', () => {
+test('fanout signs macOS and Windows builds for release, uses OIDC only for Windows signing, and does not publish', () => {
   assert.match(binary, /on:\n {2}workflow_call:/);
-  assert.doesNotMatch(binary, /id-token|remote-cache|TURBO_TEAM|inputs\.sign/);
+  assert.doesNotMatch(binary, /remote-cache|TURBO_TEAM|inputs\.sign/);
+  const [build, sign] = binary.split('\n  sign-windows:\n');
+  assert.doesNotMatch(build, /id-token/);
+  assert.equal((sign.match(/id-token: write/g) || []).length, 1);
   assert.match(
     binary,
     /environment: \$\{\{ matrix\.sign && 'code-signing' \|\| fromJSON\('null'\) \}\}/

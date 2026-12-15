@@ -1,5 +1,144 @@
 # @vercel-internals/service-topology
 
+## 1.0.47
+
+### Patch Changes
+
+- 22e53a8: Parallelize GitHub Actions E2E test suites across and within runners:
+
+  - Harden `test/lib/deployment/` helpers: isolate failure page dumps to unique temp files, coalesce token refresh requests, and add jittered HTTP 429 `Retry-After` backoff for Vercel API requests. Project names stay the fixture directory basename so deployments keep using the existing e2e projects.
+  - Add shared `vitest.e2e.config.mts` (`maxWorkers: 4`, `maxConcurrency: 8`, overridable via `E2E_MAX_WORKERS` / `E2E_MAX_CONCURRENCY`) for I/O-bound remote deployment suites and convert `@vercel/build-utils` and `@vercel/remix-builder` deployment loops to `it.concurrent`.
+  - Split monolithic `internals/cli-core` `test/build-integration/index.test.ts` into 5 thematic test files (7 total) and split `test/dev/integration-{1..9}.test.ts` into 21 balanced files (23 total).
+  - Expand and stripe fixture groups in `@vercel/python`, `@vercel/static-build`, `@vercel/container`, `@vercel-internals/service-topology`, `@vercel/node`, `@vercel/go`, and `@vercel/rust`, and shard `test-e2e-artifacts` suites (`examples`, `@vercel/container`, `@vercel-internals/service-topology`, `@vercel/rust`) via Vitest `--shard` in `utils/chunk-tests.js`.
+  - Start `@vercel/next` builder shards first in the artifact matrix (capped at 75 parallel jobs), and pack Windows `test-build-integration` files into at most 4 jobs per Node version.
+  - @vercel/fs-detectors@7.16.5
+
+## 1.0.46
+
+### Patch Changes
+
+- @vercel/fs-detectors@7.16.4
+
+## 1.0.45
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+- Updated dependencies [c45cb60]
+- Updated dependencies [9e9c9e6]
+  - @vercel/fs-detectors@7.16.3
+
+## 1.0.44
+
+### Patch Changes
+
+- Updated dependencies [247d749]
+  - @vercel/fs-detectors@7.16.2
+
+## 1.0.43
+
+### Patch Changes
+
+- @vercel/fs-detectors@7.16.1
+
+## 1.0.42
+
+### Patch Changes
+
+- Updated dependencies [be58945]
+- Updated dependencies [bfbd4ee]
+  - @vercel/fs-detectors@7.16.0
+
+## 1.0.41
+
+### Patch Changes
+
+- @vercel/fs-detectors@7.15.1
+
+## 1.0.40
+
+### Patch Changes
+
+- Updated dependencies [fe950dd]
+  - @vercel/fs-detectors@7.15.0
+
+## 1.0.39
+
+### Patch Changes
+
+- Updated dependencies [4f832e2]
+- Updated dependencies [a05e371]
+  - @vercel/fs-detectors@7.14.0
+
+## 1.0.38
+
+### Patch Changes
+
+- Updated dependencies [b369c53]
+- Updated dependencies [f64d637]
+- Updated dependencies [1333f3e]
+  - @vercel/fs-detectors@7.13.0
+
+## 1.0.37
+
+### Patch Changes
+
+- Updated dependencies [a35a659]
+  - @vercel/fs-detectors@7.12.4
+
+## 1.0.36
+
+### Patch Changes
+
+- @vercel/fs-detectors@7.12.3
+
+## 1.0.35
+
+### Patch Changes
+
+- Updated dependencies [9d50eb8]
+- Updated dependencies [160d952]
+  - @vercel/fs-detectors@7.12.2
+
+## 1.0.34
+
+### Patch Changes
+
+- Updated dependencies [d92b1fb]
+  - @vercel/fs-detectors@7.12.1
+
+## 1.0.33
+
+### Patch Changes
+
+- Updated dependencies [a995013]
+- Updated dependencies [e29c83e]
+  - @vercel/fs-detectors@7.12.0
+
+## 1.0.32
+
+### Patch Changes
+
+- @vercel/fs-detectors@7.11.5
+
+## 1.0.31
+
+### Patch Changes
+
+- @vercel/fs-detectors@7.11.4
+
+## 1.0.30
+
+### Patch Changes
+
+- @vercel/fs-detectors@7.11.3
+
+## 1.0.29
+
+### Patch Changes
+
+- @vercel/fs-detectors@7.11.2
+
 ## 1.0.28
 
 ### Patch Changes

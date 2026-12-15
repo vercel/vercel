@@ -8,6 +8,20 @@ import { findDockerfile, isDockerfileRef, readString } from './util';
 /** The entrypoint `@vercel/fs-detectors` emits for platform-detected builds. */
 const DETECT_SENTINEL = '<detect>';
 
+/** A Docker image reference; rejects values Docker could read as a flag. */
+const IMAGE_REFERENCE_PATTERN =
+  /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*(?::[0-9]+)?\/)?[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*)*(?::[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127})?(?:@[a-zA-Z][a-zA-Z0-9]*(?:[-_.+][a-zA-Z][a-zA-Z0-9]*)*:[0-9a-fA-F]{32,})?$/;
+
+function assertValidImageReference(imageRef: string): string {
+  if (!IMAGE_REFERENCE_PATTERN.test(imageRef)) {
+    throw new Error(
+      `Prebuilt image reference "${imageRef}" is not a valid Docker ` +
+        'image reference, e.g. "docker.io/library/nginx:1.27".'
+    );
+  }
+  return imageRef;
+}
+
 /**
  * Where the container image for a service comes from. Shared by the build and
  * dev paths so `vercel build` and `vercel dev` always agree.
@@ -42,6 +56,16 @@ export function resolveImageSource(
         'configuration option.'
     );
   }
+  // An `image` from vercel.json arrives as `config.handler` and must not be
+  // replaced by an opt-in marker or buildpack found in the work directory.
+  const explicitImage = readString(config.handler);
+  if (explicitImage && !(entrypointRef && isDockerfileRef(entrypointRef))) {
+    return {
+      kind: 'prebuilt',
+      imageRef: assertValidImageReference(explicitImage),
+    };
+  }
+
   // Daemon resolution already chose the source from the uploaded files.
   // An explicit program entrypoint also takes precedence over local markers.
   if (buildpack && (config.daemon || readString(config.buildpackEntrypoint))) {
@@ -73,7 +97,10 @@ export function resolveImageSource(
     readString(config.handler) ??
     (isDetectSentinel ? undefined : entrypointRef);
   if (prebuiltImage) {
-    return { kind: 'prebuilt', imageRef: prebuiltImage };
+    return {
+      kind: 'prebuilt',
+      imageRef: assertValidImageReference(prebuiltImage),
+    };
   }
 
   if (buildpack) {

@@ -19,6 +19,7 @@ const dispatchHeaders = {
   'ce-vssschedulename': 'nightly',
   'ce-vssnamespace': 'default',
   'ce-vssschedulesource': 'static',
+  'ce-vssexpression': '0 3 * * *',
 };
 
 // Requires Docker and the built dispatcher (`pnpm build`).
@@ -63,15 +64,7 @@ it
       );
       const built = buildSchedulesCommandImage(
         dockerEngine,
-        {
-          contextDir,
-          dockerfilePath,
-          imageRef,
-          repository: 'test',
-          registry: '',
-          username: '',
-          token: '',
-        },
+        { contextDir, dockerfilePath, imageRef },
         resolve('dist/schedules-command-dispatcher')
       );
       if (onbuild) {
@@ -88,7 +81,7 @@ it
         '-p',
         '127.0.0.1::3000',
         '-e',
-        `VERCEL_SCHEDULE_COMMAND=${JSON.stringify(['/job', 'a b', '', '$HOME'])}`,
+        `VERCEL_SCHEDULE_RUN_COMMAND=${JSON.stringify(['/job', 'a b', '', '$HOME'])}`,
         imageRef
       );
       const url = `http://127.0.0.1:${docker('port', container, '3000/tcp').split(':').pop()}`;

@@ -8,6 +8,19 @@ const P = 'c'.repeat(40);
 const S = 'd'.repeat(40);
 const receiptPath = `contents/.release-candidate.json?ref=${H}`;
 const pullsPath = `commits/${M}/pulls?per_page=100&page=1`;
+const jobsPath = 'actions/runs/88/jobs?filter=all&per_page=100&page=1';
+const savedPath = 'actions/runs/88/artifacts?per_page=100&page=1';
+const copyJob = {
+  name: 'Copy release payloads from the preparation run',
+  run_attempt: 1,
+  conclusion: 'success',
+};
+const saved = {
+  name: 'release-payloads-attempt-1',
+  id: 601,
+  expired: false,
+  workflow_run: { id: 88 },
+};
 const planAt = ref => `contents/.release-plan.json?ref=${ref}`;
 const missing = () => {
   throw Object.assign(new Error('gh failed'), {
@@ -57,7 +70,7 @@ function fixture() {
     }),
     'actions/runs/77': run,
     [`commits/${H}`]: { parents: [{ sha: S }] },
-    'actions/runs/77/artifacts?per_page=100': { artifacts: payloads },
+    'actions/runs/77/artifacts?per_page=100&page=1': { artifacts: payloads },
     [pullsPath]: [pr],
     [`commits/${M}`]: { parents: [{ sha: P }] },
     [planAt(M)]: { sha: 'same-plan' },
@@ -75,8 +88,14 @@ function fixture() {
     ok(Object.hasOwn(data, key), `Unexpected API request: ${path}`);
     return typeof data[key] === 'function' ? data[key]() : data[key];
   };
-  const resolve = async () =>
-    (await load).resolveRelease({ get, repository, mergeSha: M });
+  const resolve = async (runAttempt = 1) =>
+    (await load).resolveRelease({
+      get,
+      repository,
+      mergeSha: M,
+      runId: 88,
+      runAttempt,
+    });
   return { pr, plan, receipt, run, payloads, data, calls, resolve };
 }
 
@@ -88,6 +107,104 @@ test('selects the merged version PR head and CLI version', async () => {
     preparationRunId: 77,
     payloadArtifactId: 502,
   });
+});
+
+test('a full retry keeps the first saved copy even after another preparation build', async () => {
+  const f = fixture();
+  equal((await f.resolve()).payloadArtifactId, 502);
+  f.payloads.push({
+    id: 504,
+    name: `release-payloads-${H}-attempt-3`,
+    expired: false,
+  });
+  f.data[jobsPath] = { jobs: [{ ...copyJob, run_attempt: 2 }, copyJob] };
+  f.data[savedPath] = {
+    artifacts: [
+      { ...saved, id: 602, name: 'release-payloads-attempt-2' },
+      saved,
+    ],
+  };
+  f.calls.length = 0;
+  equal(await f.resolve(3), {
+    candidateSha: H,
+    prNumber: 12,
+    cliVersion: '1.1.0',
+    savedPayloadId: 601,
+  });
+  ok(!f.calls.includes('actions/runs/77'));
+});
+
+test('a retry can make the first copy if the previous attempt stopped before publication', async () => {
+  const f = fixture();
+  f.data[jobsPath] = {
+    jobs: [
+      { ...copyJob, conclusion: 'failure' },
+      { name: 'Publish saved packages', conclusion: 'skipped', run_attempt: 1 },
+      { name: 'Publish saved packages', conclusion: null, run_attempt: 2 },
+    ],
+  };
+  equal((await f.resolve(2)).payloadArtifactId, 502);
+  f.run.conclusion = 'failure';
+  await rejects(f.resolve(2), /is not ready/);
+});
+
+test('a retry finds the original copy on later pages of jobs and artifacts', async () => {
+  const f = fixture();
+  f.data[jobsPath] = {
+    jobs: Array(100).fill({ name: 'Other job', run_attempt: 1 }),
+  };
+  f.data[jobsPath.replace('&page=1', '&page=2')] = { jobs: [copyJob] };
+  f.data[savedPath] = { artifacts: Array(100).fill({ name: 'other' }) };
+  f.data[savedPath.replace('&page=1', '&page=2')] = { artifacts: [saved] };
+  equal((await f.resolve(2)).savedPayloadId, 601);
+});
+
+test('a missing, expired, ambiguous or foreign original copy stops the retry', async () => {
+  for (const artifacts of [
+    [],
+    [{ ...saved, expired: true }],
+    [saved, { ...saved, id: 602 }],
+    [{ ...saved, workflow_run: { id: 77 } }],
+    [{ ...saved, id: 0 }],
+  ]) {
+    const f = fixture();
+    f.data[jobsPath] = { jobs: [copyJob] };
+    f.data[savedPath] = {
+      artifacts: [
+        ...artifacts,
+        { ...saved, id: 603, name: 'release-payloads-attempt-2' },
+      ],
+    };
+    await rejects(f.resolve(3), /Cannot reuse the original files/);
+  }
+});
+
+test('a retry stops if it cannot verify the previous attempt', async () => {
+  const f = fixture();
+  f.data[jobsPath] = { jobs: [] };
+  await rejects(f.resolve(2), /Cannot verify previous release attempts/);
+  f.data[jobsPath] = {
+    jobs: [
+      { name: 'Publish saved packages', conclusion: 'failure', run_attempt: 1 },
+    ],
+  };
+  await rejects(f.resolve(2), /Cannot identify the original files/);
+});
+
+test('reads every page of the preparation run artifacts', async () => {
+  const f = fixture();
+  const filler = Array.from({ length: 100 }, (_, i) => ({
+    id: 1000 + i,
+    name: `snapshot-candidate-binary-${H}-${i}-attempt-1`,
+    expired: false,
+  }));
+  f.data['actions/runs/77/artifacts?per_page=100&page=1'] = {
+    artifacts: filler,
+  };
+  f.data['actions/runs/77/artifacts?per_page=100&page=2'] = {
+    artifacts: f.payloads,
+  };
+  equal((await f.resolve()).payloadArtifactId, 502);
 });
 
 test('rejects a preparation build that is missing, untrusted, unfinished, or expired', async () => {
@@ -111,21 +228,21 @@ test('rejects a preparation build that is missing, untrusted, unfinished, or exp
       f => {
         f.run.path = '.github/workflows/test.yml';
       },
-      /is not Manual Version Packages on main/,
+      /is not Prepare Release on main/,
     ],
     [
       'another branch',
       f => {
         f.run.head_branch = 'feature';
       },
-      /is not Manual Version Packages on main/,
+      /is not Prepare Release on main/,
     ],
     [
       'a run for another source commit',
       f => {
         f.run.head_sha = P;
       },
-      /is not Manual Version Packages on main/,
+      /is not Prepare Release on main/,
     ],
     [
       'a build still running',

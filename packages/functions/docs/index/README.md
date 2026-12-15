@@ -17,6 +17,7 @@
 ## Type Aliases
 
 - [AddCacheTagApi](type-aliases/AddCacheTagApi.md)
+- [GetAffinityHeadersOptions](type-aliases/GetAffinityHeadersOptions.md)
 - [WebSocket](type-aliases/WebSocket.md)
 - [WebSocketData](type-aliases/WebSocketData.md)
 
@@ -41,5 +42,7 @@
 - [metric](functions/metric.md)
 - [next](functions/next.md)
 - [rewrite](functions/rewrite.md)
+- [unstable_getAffinityHeaders](functions/unstable_getAffinityHeaders.md)
+- [unstable_getAffinityId](functions/unstable_getAffinityId.md)
 - [upgradeWebSocket](functions/upgradeWebSocket.md)
 - [waitUntil](functions/waitUntil.md)

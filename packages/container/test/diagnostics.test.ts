@@ -76,4 +76,41 @@ describe('diagnostics callback', () => {
       dependencies: [],
     });
   });
+
+  it("reads a daemon's own manifest, not one in a shared workPath", async () => {
+    const workPath = makeTempDir();
+    await generateProjectManifest({ workPath, serviceType: 'web' });
+    await generateProjectManifest({
+      workPath,
+      framework: 'container',
+      daemonName: 'worker',
+    });
+
+    const read = async (config: Record<string, unknown>) => {
+      const result = await diagnostics({ workPath, config } as any);
+      return JSON.parse((result[MANIFEST_FILENAME] as FileBlob).data as string);
+    };
+    expect(await read({})).toEqual({
+      version: MANIFEST_VERSION,
+      runtime: 'container',
+      serviceType: 'web',
+      dependencies: [],
+    });
+    expect(await read({ daemon: { name: 'worker' } })).toEqual({
+      version: MANIFEST_VERSION,
+      runtime: 'container',
+      framework: 'container',
+      dependencies: [],
+    });
+  });
+
+  it('returns empty object when a daemon wrote no manifest', async () => {
+    const workPath = makeTempDir();
+    await generateProjectManifest({ workPath });
+    const result = await diagnostics({
+      workPath,
+      config: { daemon: { name: 'worker' } },
+    } as any);
+    expect(result).toEqual({});
+  });
 });

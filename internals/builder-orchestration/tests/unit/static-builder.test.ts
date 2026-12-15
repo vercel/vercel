@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { mkdtemp, outputFile, remove, symlink } from 'fs-extra';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -25,6 +25,7 @@ describe('createStaticBuilder() build', () => {
         'dist/.env.local',
         'dist/.env.production',
       ]),
+      workPath: '/project',
       config: { zeroConfig: true, outputDirectory: 'dist' },
     } as any);
     expect(Object.keys(output).sort()).toEqual(['index.html']);
@@ -41,6 +42,7 @@ describe('createStaticBuilder() build', () => {
         'dist/.git/config',
         'dist/node_modules/pkg/index.js',
       ]),
+      workPath: '/project',
       config: { zeroConfig: true, outputDirectory: 'dist' },
     } as any);
     expect(Object.keys(output).sort()).toEqual(['index.html']);
@@ -50,6 +52,7 @@ describe('createStaticBuilder() build', () => {
     const { output } = await build({
       entrypoint: '**/*',
       files: makeFiles(['index.html', '.env', '.env.local', 'vercel.json']),
+      workPath: '/project',
       config: { zeroConfig: true },
     } as any);
     expect(Object.keys(output).sort()).toEqual(['index.html']);
@@ -58,6 +61,7 @@ describe('createStaticBuilder() build', () => {
   test('does not strip prefix from files outside outputDirectory', async () => {
     const { output } = await build({
       files: makeFiles(['dist/index.html', 'other/asset.txt']),
+      workPath: '/project',
       config: { zeroConfig: true, outputDirectory: 'dist' },
     } as any);
     expect(Object.keys(output).sort()).toEqual([
@@ -70,9 +74,88 @@ describe('createStaticBuilder() build', () => {
     const { output } = await build({
       entrypoint: 'dist/**/*',
       files: makeFiles(['dist/index.html', 'secret.txt']),
+      workPath: '/project',
       config: { zeroConfig: true, outputDirectory: 'dist' },
     } as any);
     expect(Object.keys(output).sort()).toEqual(['index.html']);
+  });
+});
+
+describe('createStaticBuilder() excludeFiles', () => {
+  const { build } = createStaticBuilder([]);
+
+  async function run(
+    names: string[],
+    config: Record<string, unknown>,
+    entrypoint = 'dist/**/*'
+  ) {
+    const { output } = await build({
+      entrypoint,
+      files: makeFiles(names),
+      workPath: '/project',
+      config: { zeroConfig: true, outputDirectory: 'dist', ...config },
+    } as any);
+    return Object.keys(output).sort();
+  }
+
+  test('excludeFiles matches the project-relative path', async () => {
+    expect(
+      await run(
+        ['dist/index.html', 'dist/drafts/a.html', 'dist/drafts/b.html'],
+        {
+          excludeFiles: 'dist/drafts/**',
+        }
+      )
+    ).toEqual(['index.html']);
+  });
+
+  test('excludeFiles does not match the published path', async () => {
+    expect(
+      await run(['dist/index.html', 'dist/drafts/a.html'], {
+        excludeFiles: 'drafts/**',
+      })
+    ).toEqual(['drafts/a.html', 'index.html']);
+  });
+
+  test('excludeFiles accepts an array of patterns', async () => {
+    expect(
+      await run(['dist/index.html', 'dist/a.map', 'dist/notes.md'], {
+        excludeFiles: ['dist/**/*.map', 'dist/*.md'],
+      })
+    ).toEqual(['index.html']);
+  });
+
+  test('excludeFiles matches dotfiles', async () => {
+    expect(
+      await run(['dist/index.html', 'dist/.well-known/secret.txt'], {
+        excludeFiles: 'dist/**/*.txt',
+      })
+    ).toEqual(['index.html']);
+  });
+
+  test('a bare directory pattern does not exclude its contents', async () => {
+    expect(
+      await run(['dist/index.html', 'dist/drafts/a.html'], {
+        excludeFiles: 'dist/drafts',
+      })
+    ).toEqual(['drafts/a.html', 'index.html']);
+  });
+
+  test('excludeFiles applies to a single-file entrypoint', async () => {
+    // Legacy `builds` and `vercel dev` invoke the builder once per file.
+    expect(
+      await run(
+        ['dist/index.html', 'dist/drafts/a.html'],
+        { excludeFiles: 'dist/drafts/**' },
+        'dist/drafts/a.html'
+      )
+    ).toEqual([]);
+  });
+
+  test('no change when excludeFiles is unset', async () => {
+    expect(
+      await run(['dist/index.html', 'dist/a.css', 'other.txt'], {})
+    ).toEqual(['a.css', 'index.html']);
   });
 });
 
@@ -138,5 +221,127 @@ describe('static publishing with daemon sources', () => {
     );
     const result = await run('.', 'public');
     expect(Object.keys(result.output)).toEqual(['index.html']);
+  });
+});
+
+describe('static publishing with other services', () => {
+  let project: string;
+  beforeEach(async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    project = await mkdtemp(join(tmpdir(), 'static-services-'));
+    for (const file of [
+      'index.html',
+      'assets/app.css',
+      'server/index.ts',
+      'server/package.json',
+      'pysvc/main.py',
+      'pysvc/requirements.txt',
+      'public/index.html',
+    ]) {
+      await outputFile(join(project, file), file);
+    }
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await remove(project);
+  });
+
+  async function run(services: Record<string, string>, outputDirectory = '') {
+    return createStaticBuilder([]).build({
+      entrypoint: outputDirectory ? `${outputDirectory}/**` : '**',
+      files: await glob('**', project),
+      workPath: project,
+      config: { zeroConfig: true, outputDirectory },
+      service: { name: 'web' },
+      meta: {
+        servicesContext: {
+          projectRoot: project,
+          services: Object.entries(services).map(([name, root]) => ({
+            name,
+            root,
+          })),
+        },
+      },
+    } as any);
+  }
+
+  test('a root static service does not publish other services (BE-563)', async () => {
+    const result = await run({ web: '.', server: 'server', pysvc: 'pysvc' });
+    expect(Object.keys(result.output).sort()).toEqual([
+      'assets/app.css',
+      'index.html',
+      'public/index.html',
+    ]);
+    expect(console.warn).toHaveBeenCalledTimes(1);
+    expect(console.warn).toHaveBeenCalledWith(
+      'Warning: Service "web" skipped static files in "." that are under the roots of other services: "server" (server), "pysvc" (pysvc). To publish them, copy them into a separate output directory.'
+    );
+  });
+
+  test('rejects publishing a root shared with another service', async () => {
+    await expect(run({ web: '.', api: '.' })).rejects.toMatchObject({
+      code: 'INVALID_SERVICE_ROOT',
+      message:
+        'Service "web" publishes "." as static files, but that is the root directory of service "api". Set outputDirectory to a directory that contains only static files.',
+    });
+  });
+
+  test('an outputDirectory inside a shared root is published', async () => {
+    const result = await run({ web: '.', api: '.' }, 'public');
+    expect(Object.keys(result.output)).toEqual(['index.html']);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('createStaticBuilder() published files', () => {
+  // Regular assets plus the project files static builders treat specially.
+  const PROJECT_FILES = [
+    'index.html',
+    'assets/app.css',
+    '.env',
+    '.env.production',
+    '.envrc',
+    '.git/config',
+    'node_modules/x/index.js',
+    '.vercel/project.json',
+    '.vercel_build_output/notes.txt',
+    'package.json',
+    'package-lock.json',
+    'yarn.lock',
+    'bun.lock',
+    '.gitignore',
+    '.dockerignore',
+    '.containerignore',
+    'app/.dockerignore',
+    'assets/.containerignore',
+    'README.md',
+    'vercel.json',
+    'vercel.ts',
+    'now.json',
+    '.vercelignore',
+    'api/hello.js',
+    'middleware.ts',
+    'mw/proxy.ts',
+    'app/README.md',
+    'build.sh',
+  ];
+
+  test('publishes the project root', async () => {
+    const { build } = createStaticBuilder(['ts', 'mts', 'js', 'mjs', 'cjs']);
+    const { output } = await build({
+      entrypoint: '**',
+      files: makeFiles(PROJECT_FILES),
+      workPath: '/project',
+      config: {},
+    } as any);
+    expect(Object.keys(output).sort()).toEqual([
+      'api/hello.js',
+      'app/README.md',
+      'assets/app.css',
+      'build.sh',
+      'index.html',
+      'middleware.ts',
+      'mw/proxy.ts',
+    ]);
   });
 });

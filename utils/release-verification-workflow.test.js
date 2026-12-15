@@ -61,8 +61,9 @@ const jobs = Object.fromEntries(
 // Evaluate the live conditions, not a parallel routing implementation. Missing
 // Actions outputs resolve to '', and success() is implicit without a status check.
 function evaluate(expression, context) {
-  const translated = expression.replace(/\bneeds(?:\.[\w-]+)+/g, path =>
-    path.replace(/\.([\w-]+)/g, "['$1']")
+  const translated = expression.replace(
+    /\b(?:needs|inputs)(?:\.[\w-]+)+/g,
+    path => path.replace(/\.([\w-]+)/g, "['$1']")
   );
   return runInNewContext(translated, context);
 }
@@ -86,7 +87,8 @@ function route(
   outcomes = {},
   cancelled = false,
   publishOutputs = { 'cli-integrity': 'sha512-published' },
-  event = 'push'
+  event = 'push',
+  vars = {}
 ) {
   const selection = {
     release: 'true',
@@ -117,6 +119,7 @@ function route(
       (explicitStatus || success()) &&
       evaluate(condition, {
         needs,
+        vars,
         github: { event_name: event, ref: 'refs/heads/main' },
         always: () => true,
         cancelled: () => cancelled,
@@ -151,7 +154,12 @@ test('main pushes alone enter the existing queued release lock', () => {
   const triggers = section(workflow, 'on', 0);
   assert.deepEqual(
     [...triggers.matchAll(/^ {2}([\w_]+):$/gm)].map(([, name]) => name),
-    ['push', 'workflow_dispatch']
+    ['push', 'workflow_run']
+  );
+  // Snapshots publish only after a successful Prepare Release run.
+  assert.equal(
+    field(section(triggers, 'workflow_run', 2), 'workflows', 4),
+    '[Prepare Release]'
   );
   assert.equal(field(section(triggers, 'push', 2), 'branches', 4), '[main]');
   const concurrency = section(workflow, 'concurrency', 0);
@@ -166,14 +174,11 @@ test('main pushes alone enter the existing queued release lock', () => {
 
 test('selection routes ordinary pushes, CLI releases, and non-CLI releases', () => {
   for (const [outputs, expected] of [
-    [{ release: 'false', 'cli-version': '' }, ['select', 'summary']],
-    [
-      { 'cli-version': '' },
-      ['select', 'fetch', 'publish', 'finish', 'summary'],
-    ],
+    [{ release: 'false', 'cli-version': '' }, ['select']],
+    [{ 'cli-version': '' }, ['select', 'fetch', 'publish', 'finish']],
     [
       {},
-      ['select', 'fetch', 'publish', 'native-acceptance', 'finish', 'summary'],
+      ['select', 'fetch', 'publish', 'native-acceptance', 'finish', 'promote'],
     ],
   ]) {
     assert.deepEqual(reached(route(outputs)), expected);
@@ -189,10 +194,70 @@ test('existing CLI versions skip credentialed acceptance but can finish', () => 
     'fetch',
     'publish',
     'finish',
-    'summary',
   ]);
 });
 
+test('a snapshot can store its verified report when the release publisher is skipped', () => {
+  const condition = field(jobs['store-npm-integrity'], 'if', 4);
+  assert.equal(
+    evaluate(condition, {
+      cancelled: () => false,
+      vars: { NPM_INTEGRITY_STORE_ENABLED: 'true' },
+      needs: {
+        publish: { result: 'skipped', outputs: { 'integrity-report-id': '' } },
+        snapshot: {
+          result: 'success',
+          outputs: { 'integrity-report-id': '642' },
+        },
+      },
+    }),
+    true
+  );
+});
+
+test('a failed database import leaves acceptance and promotion independent', () => {
+  const output = {
+    'cli-integrity': 'sha512-published',
+    'integrity-report-id': '641',
+  };
+  const enabled = { NPM_INTEGRITY_STORE_ENABLED: 'true' };
+  const store = 'store-npm-integrity';
+  const result = route(
+    {},
+    { [store]: 'failure' },
+    false,
+    output,
+    'push',
+    enabled
+  );
+  assert.equal(result[store].result, 'failure');
+  for (const job of ['native-acceptance', 'finish', 'promote']) {
+    assert.equal(result[job].result, 'success');
+  }
+  assert.equal(result['report-failure'].result, 'skipped');
+  assert.equal(route({}, {}, false, output)[store].result, 'skipped');
+  assert.equal(
+    route({}, {}, false, {}, 'push', enabled)[store].result,
+    'skipped'
+  );
+  assert.equal(
+    route({}, {}, true, output, 'push', enabled)[store].result,
+    'skipped'
+  );
+  const partial = route(
+    {},
+    { publish: 'failure' },
+    false,
+    output,
+    'push',
+    enabled
+  );
+  assert.equal(partial[store].result, 'success');
+  assert.equal(partial.promote.result, 'skipped');
+});
+
+// SELECTION_NEXT_STEP in utils/release-failure-slack.mjs tells people this in
+// Slack; update it if this behavior changes.
 test('selection or payload copy failures block publication', () => {
   for (const failed of ['select', 'fetch']) {
     for (const result of ['failure', 'cancelled']) {
@@ -204,10 +269,14 @@ test('selection or payload copy failures block publication', () => {
   }
 });
 
-test('manual dispatch only promotes; it never builds or publishes', () => {
+// Both next steps in utils/release-failure-slack.mjs send people to Re-run
+// failed jobs; update them if this behavior changes.
+test('there is no manual dispatch path into publishing or promotion', () => {
+  assert.doesNotMatch(workflow, /\binputs\./);
+  assert.doesNotMatch(workflow, /github\.event_name == 'workflow_dispatch'/);
   assert.deepEqual(
     reached(route({}, {}, false, undefined, 'workflow_dispatch')),
-    ['promote', 'summary']
+    []
   );
 });
 
@@ -217,5 +286,37 @@ test('publication and native acceptance must succeed before tags and notes', () 
       assert.equal(route({}, { [failed]: result }).finish.result, 'skipped');
     }
   }
-  assert.deepEqual(reached(route({}, {}, true)), ['summary']);
+  assert.deepEqual(reached(route({}, {}, true)), []);
+});
+
+test('a failed release job reports on the version PR; a healthy one never waits for that job', () => {
+  // A job that hits timeout-minutes ends cancelled, not failed.
+  for (const failed of [
+    'fetch',
+    'publish',
+    'native-acceptance',
+    'finish',
+    'promote',
+  ]) {
+    for (const result of ['failure', 'cancelled']) {
+      const results = route({}, { [failed]: result });
+      assert.notEqual(
+        results['report-failure'].result,
+        'skipped',
+        `${failed} ${result}`
+      );
+    }
+  }
+  // Nothing publishes until selection passes, so its failure is reported too.
+  for (const result of ['failure', 'cancelled']) {
+    const results = route({ release: '', 'pr-number': '' }, { select: result });
+    assert.notEqual(results['report-failure'].result, 'skipped', result);
+  }
+  assert.equal(route({})['report-failure'].result, 'skipped');
+  assert.equal(route({ release: 'false' })['report-failure'].result, 'skipped');
+  assert.equal(
+    route({}, {}, false, undefined, 'workflow_dispatch')['report-failure']
+      .result,
+    'skipped'
+  );
 });

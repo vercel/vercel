@@ -3,8 +3,9 @@
 The container builder builds the schedule's Dockerfile with its `root` as the
 build context, then derives an image that copies in this static Linux/amd64
 binary and sets ENTRYPOINT to it. USER, WORKDIR, ENV and the image's layers are
-kept. The function's environment sets the schedule's command as a JSON array
-in `VERCEL_SCHEDULE_COMMAND`, so the image doesn't depend on the command.
+kept. The function's environment sets the schedule's `run` command as a JSON
+array in `VERCEL_SCHEDULE_RUN_COMMAND`, so the image doesn't depend on the
+command.
 Commands run without a shell; include one in the argument array if needed.
 
 The dispatcher listens on PORT (3000 locally). `/_vercel/ping` answers without
@@ -14,9 +15,10 @@ request gets 400 without running the command. Invocations can overlap.
 
 The command gets the image's environment plus the firing's `VERCEL_SCHEDULE_ID`,
 `VERCEL_SCHEDULE_EXECUTION_ID`, `VERCEL_SCHEDULE_NAME`,
-`VERCEL_SCHEDULE_NAMESPACE`, `VERCEL_SCHEDULE_SCHEDULED_AT` (UTC) and
-`VERCEL_SCHEDULE_SOURCE`, and `TRACEPARENT`/`TRACESTATE` and the request's OIDC
-token as `VERCEL_OIDC_TOKEN` when the dispatch has them.
+`VERCEL_SCHEDULE_NAMESPACE`, `VERCEL_SCHEDULE_SCHEDULED_AT` (UTC),
+`VERCEL_SCHEDULE_SOURCE` and `VERCEL_SCHEDULE_EXPRESSION`, and
+`TRACEPARENT`/`TRACESTATE` and the request's OIDC token as `VERCEL_OIDC_TOKEN`
+when the dispatch has them.
 
 - A disconnected caller kills the invocation's process group.
 - SIGTERM stops new invocations and is forwarded to running ones.

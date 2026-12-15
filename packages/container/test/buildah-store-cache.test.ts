@@ -51,6 +51,7 @@ vi.mock('../src/util', async importActual => ({
 }));
 
 const BLOB_INFO_CACHE = '/var/lib/containers/cache/blob-info-cache-v1.sqlite';
+const PREWARM_GRAPH_ROOT = `${BUILDAH_GRAPH_ROOT}.prewarm`;
 
 let root: string;
 let cache: BuildahStoreCache;
@@ -125,15 +126,21 @@ afterEach(() => {
 });
 
 describe('Buildah store cache settings', () => {
-  it('requires the build container, the flag and a deployment ID', () => {
+  it.each([
+    undefined,
+    '1',
+  ])('enables the cache only in the build container with a deployment ID when the flag is %s', flag => {
+    vi.stubEnv('VERCEL_BUILDAH_STORE_CACHE', flag);
     expect(buildahStoreCacheEnabled()).toBe(true);
     vi.stubEnv('VERCEL_DEPLOYMENT_ID', '');
     expect(buildahStoreCacheEnabled()).toBe(false);
     useDeployment('dpl_test');
-    vi.stubEnv('VERCEL_BUILDAH_STORE_CACHE', '0');
-    expect(buildahStoreCacheEnabled()).toBe(false);
-    vi.stubEnv('VERCEL_BUILDAH_STORE_CACHE', '1');
     vi.stubEnv('VERCEL_BUILD_IMAGE', '');
+    expect(buildahStoreCacheEnabled()).toBe(false);
+  });
+
+  it('honors an explicit opt-out', () => {
+    vi.stubEnv('VERCEL_BUILDAH_STORE_CACHE', '0');
     expect(buildahStoreCacheEnabled()).toBe(false);
   });
 });
@@ -274,6 +281,10 @@ describe('Buildah store snapshot lifecycle', () => {
         storeLock,
         marker: join(state, 'restored'),
         blobInfoCache: BLOB_INFO_CACHE,
+        prewarm: {
+          graphRoot: PREWARM_GRAPH_ROOT,
+          buildahArgs: await buildahStorageArgs(PREWARM_GRAPH_ROOT),
+        },
       },
     });
   });
@@ -291,7 +302,7 @@ describe('Buildah store snapshot lifecycle', () => {
       restoreMock.mockResolvedValue(
         storeResponse(
           outcome === 'hit'
-            ? { status: 'hit', bytes: 17 }
+            ? { status: 'hit', bytes: 17, prewarm: { durationMs: 1 } }
             : { status: 'miss', reason: 'no_compatible_snapshot' }
         )
       );
@@ -334,10 +345,21 @@ describe('Buildah store snapshot lifecycle', () => {
     expect(existsSync(snapshotDirectory())).toBe(false);
   });
 
-  it('reports the restore byte count returned by the store command', async () => {
+  it.each([
+    { prewarm: { durationMs: 15 }, error: undefined },
+    {
+      prewarm: { durationMs: 15, error: '`buildah info` failed\nno overlay' },
+      error: 'no overlay',
+    },
+  ])('reports the restore byte count and prewarm returned by the store command (prewarm error: $error)', async ({
+    prewarm,
+    error,
+  }) => {
     await saveSnapshot();
     useDeployment('next-deployment');
-    restoreMock.mockResolvedValue(storeResponse({ status: 'hit', bytes: 42 }));
+    restoreMock.mockResolvedValue(
+      storeResponse({ status: 'hit', bytes: 42, prewarm })
+    );
     const span = new Span({ name: 'restore' });
     const setAttributes = vi.spyOn(span, 'setAttributes');
     await span.trace(() => cache.restore(span));
@@ -345,6 +367,8 @@ describe('Buildah store snapshot lifecycle', () => {
       expect.objectContaining({
         'container.buildah_store.restore': 'hit',
         'container.buildah_store.restore_bytes': '42',
+        'container.buildah_store.prewarm_ms': '15',
+        'container.buildah_store.prewarm_error': error,
       })
     );
     expect(existsSync(snapshotDirectory())).toBe(false);
@@ -439,7 +463,9 @@ describe('Buildah store cache lifecycle entry points', () => {
     expect(restoreMock).not.toHaveBeenCalled();
     expect(existsSync(snapshotDirectory())).toBe(true);
     useDeployment('next-deployment');
-    restoreMock.mockResolvedValue(storeResponse({ status: 'hit', bytes: 17 }));
+    restoreMock.mockResolvedValue(
+      storeResponse({ status: 'hit', bytes: 17, prewarm: { durationMs: 1 } })
+    );
     await cache.beforeBuild({ buildsWithBuildah: true });
     expect(restoreMock).toHaveBeenCalledOnce();
     expect(existsSync(snapshotDirectory())).toBe(false);

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -222,6 +223,56 @@ func TestServeWithUpgradeLifecyclePreservesOrdinaryResponses(t *testing.T) {
 	}
 	if got := endCount.Load(); got != 1 {
 		t.Fatalf("expected one end callback, got %d", got)
+	}
+}
+
+func TestServeWithUpgradeLifecycleCompletesBeforePropagatingPanic(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{"abort", http.ErrAbortHandler},
+		{"unexpected panic", errors.New("handler panic")},
+	} {
+		for _, upgraded := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/upgraded=%v", tc.name, upgraded), func(t *testing.T) {
+				var output bytes.Buffer
+				writer := &pipeHijackResponseWriter{
+					readWriter: bufio.NewReadWriter(
+						bufio.NewReader(strings.NewReader("")),
+						bufio.NewWriter(&output),
+					),
+					header: make(http.Header),
+				}
+				var endCount int
+				handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					if upgraded {
+						_, readWriter, err := http.NewResponseController(w).Hijack()
+						if err != nil {
+							t.Fatal(err)
+						}
+						io.WriteString(readWriter, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+						if err := readWriter.Flush(); err != nil {
+							t.Fatal(err)
+						}
+						if endCount != 1 {
+							t.Fatalf("expected completion at upgrade handshake, got %d", endCount)
+						}
+					}
+					panic(tc.value)
+				})
+				request := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+				defer func() {
+					if got := recover(); got != tc.value {
+						t.Errorf("expected panic %v, got %v", tc.value, got)
+					}
+					if endCount != 1 {
+						t.Errorf("expected one completion before panic propagation, got %d", endCount)
+					}
+				}()
+				serveWithUpgradeLifecycle(handler, writer, request, func() { endCount++ })
+			})
+		}
 	}
 }
 

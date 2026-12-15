@@ -2,12 +2,9 @@ export { getVercelOidcToken } from './get-vercel-oidc-token-with-refresh';
 export { getVercelOidcTokenSync } from './get-vercel-oidc-token-sync';
 export { getContext } from './get-context';
 export {
-  verifyVercelOidcToken,
-  type VercelOidcPayload,
-} from './verify-vercel-oidc-token';
-export {
   AccessTokenMissingError,
   RefreshAccessTokenFailedError,
+  VercelAppTokenError,
 } from './auth-errors';
 export {
   exchangeVercelOidcToken,
@@ -17,3 +14,9 @@ export {
   getVercelToken,
   type GetVercelTokenOptions,
 } from './token-util';
+export {
+  createVercelAppAuthHeaders,
+  createVercelAppTokenProvider,
+  type VercelAppTokenProviderOptions,
+} from './create-vercel-app-token-provider';
+export { oidcTokenFromFile } from './oidc-token-from-file';

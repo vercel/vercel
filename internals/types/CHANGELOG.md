@@ -1,5 +1,191 @@
 # @vercel-internals/types
 
+## 3.0.53
+
+### Patch Changes
+
+- Updated dependencies [22e53a8]
+- Updated dependencies [75c70c6]
+  - @vercel/build-utils@15.14.0
+
+## 3.0.52
+
+### Patch Changes
+
+- Updated dependencies [a5dd3aa]
+- Updated dependencies [dcc9399]
+  - @vercel/build-utils@15.13.0
+
+## 3.0.51
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+- Updated dependencies [9e9c9e6]
+  - @vercel/build-utils@15.12.1
+  - @vercel/cli-config@0.5.1
+  - @vercel/routing-utils@6.6.2
+  - @vercel-internals/constants@1.0.4
+
+## 3.0.50
+
+### Patch Changes
+
+- Updated dependencies [247d749]
+- Updated dependencies [ffcf491]
+  - @vercel/build-utils@15.12.0
+
+## 3.0.49
+
+### Patch Changes
+
+- Updated dependencies [683841a]
+  - @vercel/build-utils@15.11.0
+
+## 3.0.48
+
+### Patch Changes
+
+- Updated dependencies [be58945]
+- Updated dependencies [60a8a28]
+- Updated dependencies [bfbd4ee]
+- Updated dependencies [b0e7468]
+  - @vercel/build-utils@15.10.0
+  - @vercel/cli-config@0.5.0
+
+## 3.0.47
+
+### Patch Changes
+
+- Updated dependencies [d4d8d04]
+  - @vercel/build-utils@15.9.0
+
+## 3.0.46
+
+### Patch Changes
+
+- Updated dependencies [a2c81d5]
+- Updated dependencies [fe950dd]
+  - @vercel/build-utils@15.8.0
+
+## 3.0.45
+
+### Patch Changes
+
+- Updated dependencies [4f832e2]
+- Updated dependencies [04322ca]
+  - @vercel/build-utils@15.7.0
+
+## 3.0.44
+
+### Patch Changes
+
+- Updated dependencies [5bb1bbf]
+- Updated dependencies [f64d637]
+  - @vercel/build-utils@15.6.0
+
+## 3.0.43
+
+### Patch Changes
+
+- Updated dependencies [200bff2]
+- Updated dependencies [a35a659]
+- Updated dependencies [88289f2]
+  - @vercel/build-utils@15.5.0
+
+## 3.0.42
+
+### Patch Changes
+
+- Updated dependencies [f32d550]
+  - @vercel/build-utils@15.4.2
+
+## 3.0.41
+
+### Patch Changes
+
+- a977384: Show the invoice email, company name, billing address, tax ID, purchase order, and invoice language in `vercel billing overview`.
+- Updated dependencies [5101269]
+- Updated dependencies [9d50eb8]
+- Updated dependencies [160d952]
+  - @vercel/build-utils@15.4.1
+
+## 3.0.40
+
+### Patch Changes
+
+- 4623010: Stop waiting forever on deployments the API creates as `BLOCKED`, such as when the commit author lacks team access or a Deployment Policy rule doesn't allow the deployment. `@vercel/client` now treats `BLOCKED` as final and emits a `blocked` event. `vercel deploy` and `vercel redeploy` report the block (status, `readyStateReason`, `errorLink`, and `seatBlock.blockCode`) in human and `--json` output and exit `1`. Only a team access block suggests `vercel teams invite`; other blocks point to the reason and docs. `vercel redeploy` is never suggested.
+- fe496d2: `vercel whoami --json` now includes your role in each team: `role` on every entry of `teams` and on the active `team`. It is your primary team role, with the value the API uses, such as `OWNER`, `MEMBER`, or `DEVELOPER`. It is `null` when Vercel sends no membership, as for a token that acts as an app, with no user.
+- Updated dependencies [4a4ac86]
+- Updated dependencies [d92b1fb]
+- Updated dependencies [598ca10]
+  - @vercel/build-utils@15.4.0
+
+## 3.0.39
+
+### Patch Changes
+
+- 6a06858: Add `vercel billing overview` to show a team's plan, status, billing cycle, balance due, and overdue invoices, including JSON output. Without access to invoices, it shows the plan and warns instead of failing.
+- e0f6b91: Show a 2FA reminder after `deploy`, `login`, and `logout` (and any command on first run) for users without 2FA. At most once every 7 days. Skipped in CI and with `--json`.
+- Updated dependencies [53e288c]
+- Updated dependencies [e0f6b91]
+  - @vercel/cli-config@0.4.0
+
+## 3.0.38
+
+### Patch Changes
+
+- Updated dependencies [2998e1c]
+  - @vercel/cli-config@0.3.8
+
+## 3.0.37
+
+### Patch Changes
+
+- Updated dependencies [a995013]
+- Updated dependencies [e29c83e]
+- Updated dependencies [1942e01]
+- Updated dependencies [e9320e2]
+- Updated dependencies [ffeca14]
+- Updated dependencies [a7f771b]
+  - @vercel/build-utils@15.3.0
+  - @vercel/cli-config@0.3.7
+
+## 3.0.36
+
+### Patch Changes
+
+- Updated dependencies [a07e547]
+  - @vercel/cli-config@0.3.6
+
+## 3.0.35
+
+### Patch Changes
+
+- Updated dependencies [8e49a01]
+  - @vercel/build-utils@15.2.1
+
+## 3.0.34
+
+### Patch Changes
+
+- Updated dependencies [dc2c86d]
+- Updated dependencies [dc2c86d]
+- Updated dependencies [dc2c86d]
+- Updated dependencies [dc2c86d]
+- Updated dependencies [cd2647b]
+  - @vercel/cli-config@0.3.5
+  - @vercel/build-utils@15.2.0
+
+## 3.0.33
+
+### Patch Changes
+
+- Updated dependencies [1a8615b]
+- Updated dependencies [11a7991]
+  - @vercel/routing-utils@6.6.1
+  - @vercel/build-utils@15.1.1
+
 ## 3.0.32
 
 ### Patch Changes

@@ -1,7 +1,8 @@
 # Workflow collaboration
 
-`support-discovery` and `flaky-tests` share `cli-health` so support and test investigations
-can discover related findings across runs. The author-label and greeting workflows stay
+`support-discovery` posts to `cli-health` so support investigations can discover related
+findings across runs. `flaky-tests` moved to Vercel Automations in
+`.vercel/automations/flaky-tests.ts`. The author-label and greeting workflows stay
 unchanged. Board context supplements the required case reads, issue searches, Actions
 logs and reproduction; it does not authorize another task or publication.
 

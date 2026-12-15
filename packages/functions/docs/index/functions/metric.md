@@ -6,9 +6,9 @@
 
 > **metric**(`name`, `value`, `tags?`): `void`
 
-Defined in: [packages/functions/src/metric.ts:28](https://github.com/vercel/vercel/blob/main/packages/functions/src/metric.ts#L28)
+Defined in: [packages/functions/src/metric.ts:49](https://github.com/vercel/vercel/blob/main/packages/functions/src/metric.ts#L49)
 
-Reports a custom metric for the current Vercel Function invocation.
+Reports a custom metric for the current Vercel Function invocation or daemon.
 
 ## Parameters
 
@@ -33,6 +33,11 @@ Optional tags to attach to the metric.
 ## Returns
 
 `void`
+
+## Throws
+
+In a daemon, when the metric is larger than 4096 bytes
+as a JSON line.
 
 ## Example
 

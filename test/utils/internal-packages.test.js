@@ -2,7 +2,10 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { publicBundlersByInternal } from '../../utils/expand-internal-changesets.mjs';
+import {
+  BUNDLED_PUBLIC_PACKAGES,
+  publicBundlersByInternal,
+} from '../../utils/expand-internal-changesets.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -41,9 +44,15 @@ describe('internal packages', () => {
     ];
     const bundlers = publicBundlersByInternal(packages);
 
+    // The CLI's internals reach vercel and @vercel/cli-support through
+    // @vercel-internals/cli-core, which both bundle.
     expect([...bundlers.get('@vercel-internals/runtimes')].sort()).toEqual(
-      ['@vercel/fs-detectors', 'vercel'].sort()
+      ['@vercel/cli-support', '@vercel/fs-detectors', 'vercel'].sort()
     );
+    expect([...bundlers.get('@vercel-internals/cli-core')].sort()).toEqual([
+      '@vercel/cli-support',
+      'vercel',
+    ]);
     expect([...bundlers.get('@vercel-internals/ipc-proxy')].sort()).toEqual([
       '@vercel/container',
       '@vercel/go',
@@ -76,6 +85,32 @@ describe('internal packages', () => {
     for (const { folder, pkg } of packages) {
       expect(pkg.private, folder).toBe(true);
       expect(pkg.name, folder).toMatch(/^@vercel-internals\//);
+    }
+  });
+});
+
+describe('bundled public packages', () => {
+  it('are public devDependencies of the public packages that bundle them', async () => {
+    const packages = new Map(
+      (await readWorkspacePackages('packages')).map(({ pkg }) => [
+        pkg.name,
+        pkg,
+      ])
+    );
+
+    for (const [bundlerName, bundledNames] of Object.entries(
+      BUNDLED_PUBLIC_PACKAGES
+    )) {
+      const bundler = packages.get(bundlerName);
+      expect(bundler, bundlerName).toBeDefined();
+      expect(bundler.private, bundlerName).not.toBe(true);
+      for (const name of bundledNames) {
+        const label = `${bundlerName} bundles ${name}`;
+        expect(packages.get(name), label).toBeDefined();
+        expect(packages.get(name).private, label).not.toBe(true);
+        expect(bundler.devDependencies?.[name], label).toBe('workspace:*');
+        expect(bundler.dependencies?.[name], label).toBeUndefined();
+      }
     }
   });
 });

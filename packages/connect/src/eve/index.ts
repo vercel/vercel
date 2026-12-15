@@ -18,6 +18,11 @@ export {
 } from './connection-authorization.js';
 
 export {
+  ConnectorProvisioningInProgressError,
+  ConnectorSetupRequiredError,
+} from './provision-oauth-connector.js';
+
+export {
   CONNECT_OAUTH_ISSUER,
   connectOAuth,
   type ConnectOAuthAudienceEnvironment,
@@ -53,6 +58,11 @@ export {
   type ConnectPhotonCredentialsParams,
 } from './photon-credentials.js';
 export {
+  connectResendCredentials,
+  type ConnectResendCredentials,
+  type ConnectResendCredentialsParams,
+} from './resend-credentials.js';
+export {
   connectSlackCredentials,
   type ConnectSlackCredentialsParams,
 } from './slack-credentials.js';
@@ -61,3 +71,7 @@ export {
   type ConnectSendblueCredentials,
   type ConnectSendblueCredentialsParams,
 } from './sendblue-credentials.js';
+export {
+  connectTelegramCredentials,
+  type ConnectTelegramCredentialsParams,
+} from './telegram-credentials.js';

@@ -1,9 +1,10 @@
 // Resolves the Go toolchain used to compile static binaries at package build
 // time, so neither CI nor deploy builds need Go preinstalled.
 import { Readable } from 'node:stream';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join, dirname, delimiter } from 'node:path';
-import { mkdirp, pathExists, remove } from 'fs-extra';
+import { chmod, lstat, mkdir, readFile } from 'node:fs/promises';
+import { pathExists, remove } from 'fs-extra';
 import { extract } from 'tar';
 import execa from 'execa';
 
@@ -90,6 +91,24 @@ async function resolveGoBinary() {
   return null;
 }
 
+// Private per-account cache: the compiler runs as this account.
+async function ensurePrivateCacheDir(dir) {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const st = await lstat(dir);
+  if (!st.isDirectory()) {
+    throw new Error(`Go toolchain cache ${dir} is not a directory`);
+  }
+  const uid = process.getuid?.();
+  if (uid !== undefined && st.uid !== uid) {
+    throw new Error(
+      `Go toolchain cache ${dir} is not owned by the current user`
+    );
+  }
+  if ((st.mode & 0o077) !== 0) {
+    await chmod(dir, 0o700);
+  }
+}
+
 // Fallback for environments without Go on PATH. Returns env overrides merged
 // onto `process.env`. Unix-only: the `.tar.gz` archive isn't the Windows format.
 //
@@ -126,8 +145,15 @@ async function downloadGo() {
 
   const goPlatform = platformMap[process.platform] || process.platform;
   const goArch = archMap[process.arch] || process.arch;
-  const destDir = join(tmpdir(), `vercel-ipc-proxy-go-${GO_VERSION}`);
+  const cacheRoot = join(
+    process.env.XDG_CACHE_HOME || join(homedir(), '.cache'),
+    'vercel-ipc-proxy'
+  );
+  const destDir = join(cacheRoot, `go-${GO_VERSION}-${goPlatform}-${goArch}`);
   const goBin = join(destDir, 'bin', 'go');
+
+  await ensurePrivateCacheDir(cacheRoot);
+  await ensurePrivateCacheDir(destDir);
 
   const overrides = () => ({
     PATH: `${join(destDir, 'bin')}${delimiter}${process.env.PATH || ''}`,
@@ -139,9 +165,8 @@ async function downloadGo() {
       // Guard against a truncated / corrupted download (the failure seen in CI:
       // `package context is not in std (.../src/context)`). A valid GOROOT
       // always contains `src/context/context.go`.
-      const { readFile } = await import('node:fs/promises');
       await readFile(join(destDir, 'src', 'context', 'context.go'));
-      return overrides();
+      return { goBin, env: overrides() };
     } catch {
       // Corrupted cache: re-download.
       await remove(destDir);
@@ -154,7 +179,7 @@ async function downloadGo() {
   console.log(`Downloading Go ${GO_VERSION}: ${url}`);
 
   await remove(destDir);
-  await mkdirp(destDir);
+  await ensurePrivateCacheDir(destDir);
 
   const maxAttempts = 3;
   let lastError;
@@ -180,7 +205,7 @@ async function downloadGo() {
       lastError = err;
       // Clean slate before retry so a partial extraction doesn't poison the next attempt.
       await remove(destDir).catch(() => {});
-      await mkdirp(destDir);
+      await ensurePrivateCacheDir(destDir);
       if (attempt < maxAttempts) {
         const backoff = attempt * 1500;
         console.log(
@@ -198,7 +223,7 @@ async function downloadGo() {
     );
   }
 
-  return overrides();
+  return { goBin, env: overrides() };
 }
 
 function envOverridesForGoBin(goBin) {
@@ -213,8 +238,12 @@ function envOverridesForGoBin(goBin) {
 /** A working Go >= 1.23 binary and the environment to run it with. */
 export async function resolveGo() {
   const resolved = await resolveGoBinary();
-  const overrides = resolved
-    ? envOverridesForGoBin(resolved)
-    : await downloadGo();
-  return { goBin: resolved ?? 'go', env: { ...process.env, ...overrides } };
+  if (resolved) {
+    return {
+      goBin: resolved,
+      env: { ...process.env, ...envOverridesForGoBin(resolved) },
+    };
+  }
+  const { goBin, env } = await downloadGo();
+  return { goBin, env: { ...process.env, ...env } };
 }

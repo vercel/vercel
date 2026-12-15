@@ -1,6 +1,6 @@
 {
   "name": "@vercel/cervel",
-  "version": "0.1.89",
+  "version": "0.1.107",
   "license": "Apache-2.0",
   "homepage": "https://vercel.com/docs",
   "publishConfig": {
@@ -25,7 +25,8 @@
   },
   "files": [
     "bin",
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "build": "tsdown",
@@ -35,7 +36,7 @@
     "@vercel/backends": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "tsdown": "0.16.3",
     "vitest": "^4.1.10"
   }

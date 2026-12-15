@@ -21,9 +21,22 @@ export const isFailed = ({
   return (state as string).endsWith('_ERROR') || state === 'ERROR';
 };
 
+/**
+ * A `BLOCKED` deployment never builds (for example, the commit author lacks
+ * team access). It is final, but it is not a build failure.
+ */
+export const isBlocked = ({
+  readyState,
+  state,
+}: Deployment | DeploymentBuild): boolean =>
+  (readyState as string) === 'BLOCKED' || (state as string) === 'BLOCKED';
+
 export const isDone = (
   buildOrDeployment: Deployment | DeploymentBuild
-): boolean => isReady(buildOrDeployment) || isFailed(buildOrDeployment);
+): boolean =>
+  isReady(buildOrDeployment) ||
+  isFailed(buildOrDeployment) ||
+  isBlocked(buildOrDeployment);
 
 export const isAliasAssigned = (deployment: Deployment): boolean =>
   Boolean(deployment.aliasAssigned);

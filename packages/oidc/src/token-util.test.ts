@@ -1,6 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { getVercelToken } from './token-util';
+import * as fs from 'fs';
+import * as path from 'path';
+import {
+  getVercelOidcTokenFromCli,
+  getVercelToken,
+  loadToken,
+  saveToken,
+} from './token-util';
+import { VercelOidcTokenError } from './token-error';
 import * as cliConfig from '@vercel/cli-config';
+import { execVercelCli } from '@vercel/cli-exec';
 import * as oauth from './oauth';
 import {
   AccessTokenMissingError,
@@ -275,5 +284,68 @@ describe('getVercelToken', () => {
     const writeCall = vi.mocked(cliConfig.writeAuthConfig).mock.calls[0][1];
     expect(writeCall.expiresAt).toBeGreaterThanOrEqual(beforeCall + 7200);
     expect(writeCall.expiresAt).toBeLessThanOrEqual(afterCall + 7200);
+  });
+});
+
+describe('token cache path', () => {
+  const cachePath = path.join(
+    '/mock/user/data',
+    'com.vercel.token',
+    'prj_abc.json'
+  );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('reads and writes the token under the cache directory', () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.readFileSync).mockReturnValue('{"token":"t"}');
+
+    expect(loadToken('prj_abc')).toEqual({ token: 't' });
+    expect(fs.readFileSync).toHaveBeenCalledWith(cachePath, 'utf8');
+
+    saveToken({ token: 't' }, 'prj_abc');
+    expect(fs.writeFileSync).toHaveBeenCalledWith(cachePath, '{"token":"t"}');
+    expect(fs.chmodSync).toHaveBeenCalledWith(cachePath, 0o660);
+  });
+
+  it.each([
+    '..',
+    '../../outside/project',
+    '/etc/passwd',
+    'a/b',
+    'a\\b',
+  ])('rejects project ID %j without touching the filesystem', projectId => {
+    expect(() => loadToken(projectId)).toThrow(VercelOidcTokenError);
+    expect(() => saveToken({ token: 't' }, projectId)).toThrow(
+      VercelOidcTokenError
+    );
+    expect(fs.existsSync).not.toHaveBeenCalled();
+    expect(fs.readFileSync).not.toHaveBeenCalled();
+    expect(fs.mkdirSync).not.toHaveBeenCalled();
+    expect(fs.writeFileSync).not.toHaveBeenCalled();
+    expect(fs.chmodSync).not.toHaveBeenCalled();
+  });
+});
+
+describe('getVercelOidcTokenFromCli', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('ignores project-local CLI installations', async () => {
+    vi.mocked(execVercelCli).mockResolvedValue({
+      stdout: JSON.stringify({ token: 'cli-token' }),
+      invocation: { command: 'vercel', commandArgs: [], source: 'path' },
+    });
+
+    const token = await getVercelOidcTokenFromCli('prj_abc', 'team_abc');
+
+    expect(token).toEqual({ token: 'cli-token' });
+    expect(execVercelCli).toHaveBeenCalledWith(
+      ['project', 'token', 'prj_abc', '--format=json', '--scope', 'team_abc'],
+      { localBin: false }
+    );
   });
 });

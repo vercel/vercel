@@ -1,11 +1,20 @@
 import fs from 'fs';
 import { delimiter as pathDelimiter, join } from 'path';
-import { readConfigFile, execCommand, debug } from '@vercel/build-utils';
+import {
+  readConfigFile,
+  execCommand,
+  debug,
+  NowBuildError,
+} from '@vercel/build-utils';
 import { normalizePackageName, parseUvLock } from '@vercel/python-analysis';
 import execa from 'execa';
 import { getProtectedUvEnv } from './uv';
 
 const isWin = process.platform === 'win32';
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 export const isInVirtualEnv = (): string | undefined => {
   return process.env.VIRTUAL_ENV;
@@ -60,18 +69,19 @@ export function createVenvEnv(
   return env;
 }
 
-/**
- * Parse the `version` field from a pyvenv.cfg file and return the
- * "major.minor" string.  Returns null if the file
- * cannot be read or the version line is missing.
- */
-async function readVenvPythonVersion(
-  pyvenvCfgPath: string
+export async function readVenvPythonVersion(
+  venvPath: string
 ): Promise<string | null> {
   try {
-    const content = await fs.promises.readFile(pyvenvCfgPath, 'utf-8');
-    const match = content.match(/^version\s*=\s*(\d+)\.(\d+)/m);
-    return match ? `${match[1]}.${match[2]}` : null;
+    const content = await fs.promises.readFile(
+      join(venvPath, 'pyvenv.cfg'),
+      'utf-8'
+    );
+    // CPython's venv writes `version`; uv writes `version_info`.
+    const match = content.match(
+      /^version(?:_info)?[ \t]*=[ \t]*(\d+\.\d+(?:\.\d+)?(?:(?:a|b|rc)\d+)?)/m
+    );
+    return match?.[1] ?? null;
   } catch {
     return null;
   }
@@ -107,7 +117,9 @@ export async function ensureVenv({
     pythonVersion.minor != null
   ) {
     const expected = `${pythonVersion.major}.${pythonVersion.minor}`;
-    const cachedVersion = await readVenvPythonVersion(marker);
+    const cachedVersion = (await readVenvPythonVersion(venvPath))?.match(
+      /^\d+\.\d+/
+    )?.[0];
     if (cachedVersion && cachedVersion !== expected) {
       if (!quiet) {
         console.log(
@@ -228,4 +240,38 @@ export async function runPyprojectScript(
 
   // No command string was provided for the found script name
   return false;
+}
+
+const ASYNC_LIBRARIES = ['asyncio', 'trio'] as const;
+
+type AsyncLibrary = (typeof ASYNC_LIBRARIES)[number];
+
+/**
+ * The async library declared by `tool.vercel.async_library` in the
+ * project's pyproject.toml, which the runtime serves ASGI apps on.
+ */
+export async function getPyprojectAsyncLibrary(
+  workPath: string
+): Promise<AsyncLibrary | undefined> {
+  const pyprojectPath = join(workPath, 'pyproject.toml');
+  if (!fs.existsSync(pyprojectPath)) {
+    return undefined;
+  }
+
+  const pyproject = await readConfigFile<{
+    tool?: { vercel?: { async_library?: unknown } };
+  }>(pyprojectPath);
+  const asyncLibrary = pyproject?.tool?.vercel?.async_library;
+  if (asyncLibrary === undefined) {
+    return undefined;
+  }
+  if (!ASYNC_LIBRARIES.some(library => library === asyncLibrary)) {
+    throw new NowBuildError({
+      code: 'PYTHON_INVALID_ASYNC_LIBRARY',
+      message: `"tool.vercel.async_library" must be one of ${ASYNC_LIBRARIES.map(
+        library => `"${library}"`
+      ).join(', ')}, got ${JSON.stringify(asyncLibrary)}`,
+    });
+  }
+  return asyncLibrary as AsyncLibrary;
 }

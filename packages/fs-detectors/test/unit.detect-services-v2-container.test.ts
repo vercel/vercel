@@ -126,6 +126,51 @@ describe('detectServices (services) — container detection', () => {
       expect(svc.builder.src).toBe('apps/api/Dockerfile');
       expect(svc.builder.config).toMatchObject({ workspace: 'apps/api' });
     });
+
+    it('builds the stage named after `#` in the entrypoint', async () => {
+      const fs = new VirtualFilesystem({
+        'vercel.json': JSON.stringify({
+          services: {
+            web: { root: 'app', entrypoint: 'Dockerfile#web' },
+            worker: {
+              root: 'app',
+              runtime: 'container',
+              entrypoint: 'docker/Dockerfile.base#worker',
+            },
+          },
+        }),
+        'app/Dockerfile': 'FROM node:24 AS web',
+        'app/docker/Dockerfile.base': 'FROM node:24 AS worker',
+      });
+      const result = await detectServices({ fs });
+
+      expect(result.errors).toEqual([]);
+      const [web, worker] = servicesV2(result.services);
+      expect(web).toMatchObject({
+        runtime: 'container',
+        entrypoint: 'Dockerfile',
+        builder: {
+          use: '@vercel/container',
+          src: 'app/Dockerfile',
+          config: { buildTarget: 'web' },
+        },
+      });
+      expect(worker).toMatchObject({
+        runtime: 'container',
+        entrypoint: 'docker/Dockerfile.base',
+        builder: {
+          src: 'app/docker/Dockerfile.base',
+          config: { buildTarget: 'worker' },
+        },
+      });
+    });
+
+    it('builds the last stage when the entrypoint names no stage', async () => {
+      const result = await detectFixture('pass-entrypoint-dockerfile');
+
+      const [svc] = servicesV2(result.services);
+      expect(svc.builder.config).not.toHaveProperty('buildTarget');
+    });
   });
 
   describe('failure cases', () => {
@@ -163,6 +208,235 @@ describe('detectServices (services) — container detection', () => {
         code: 'MISSING_SERVICE_CONFIG',
         serviceName: 'app',
       });
+    });
+
+    it.each([
+      [
+        'Dockerfile#Web',
+        'Container service "app" has invalid "entrypoint" "Dockerfile#Web". A stage after `#` must start with a lowercase letter and contain only lowercase letters, digits, `.`, `_` and `-`, up to 256 characters.',
+      ],
+      [
+        'Dockerfile#',
+        'Container service "app" has invalid "entrypoint" "Dockerfile#". A stage after `#` must start with a lowercase letter and contain only lowercase letters, digits, `.`, `_` and `-`, up to 256 characters.',
+      ],
+      [
+        'Dockerfile#a#b',
+        'Container service "app" has invalid "entrypoint" "Dockerfile#a#b". A stage after `#` must start with a lowercase letter and contain only lowercase letters, digits, `.`, `_` and `-`, up to 256 characters.',
+      ],
+      [
+        '#web',
+        'Container service "app" has invalid "entrypoint" "#web". It must name a Dockerfile or Containerfile.',
+      ],
+      [
+        'server.sh#dockerfile',
+        'Container service "app" has invalid "entrypoint" "server.sh#dockerfile". It must name a Dockerfile or Containerfile.',
+      ],
+    ])('rejects the container entrypoint %j', async (entrypoint, message) => {
+      const fs = new VirtualFilesystem({
+        'vercel.json': JSON.stringify({
+          services: { app: { root: '.', runtime: 'container', entrypoint } },
+        }),
+        Dockerfile: 'FROM scratch',
+      });
+      const result = await detectServices({ fs });
+
+      expect(servicesV2(result.services)).toEqual([]);
+      expect(result.errors).toEqual([
+        { code: 'INVALID_SERVICE_CONFIG', message, serviceName: 'app' },
+      ]);
+    });
+  });
+});
+
+describe('detectServices (services) — prebuilt image', () => {
+  const image = 'vcr.vercel.com/acme/shop/api:v1';
+
+  async function detect(services: Record<string, unknown>) {
+    const fs = new VirtualFilesystem({
+      'vercel.json': JSON.stringify({ services }),
+      'apps/api/Dockerfile.vercel': 'FROM scratch',
+    });
+    return detectServices({ fs });
+  }
+
+  it('resolves an image without a root to @vercel/container', async () => {
+    const result = await detect({ api: { image, command: './server' } });
+
+    expect(result.errors).toEqual([]);
+    const [svc] = servicesV2(result.services);
+    expect(svc).toMatchObject({
+      root: '.',
+      runtime: 'container',
+      image,
+      command: ['./server'],
+      builder: {
+        src: '.vercel/images/api/<image>',
+        use: '@vercel/container',
+        config: { zeroConfig: true, handler: image, command: ['./server'] },
+      },
+    });
+    expect(svc.entrypoint).toBeUndefined();
+  });
+
+  it('keeps the root of an image service, even with a Dockerfile in it', async () => {
+    const result = await detect({ api: { root: 'apps/api/', image } });
+
+    expect(result.errors).toEqual([]);
+    const [svc] = servicesV2(result.services);
+    expect(svc.root).toBe('apps/api');
+    expect(svc.builder).toMatchObject({
+      src: 'apps/api/.vercel/images/api/<image>',
+      config: { handler: image, workspace: 'apps/api' },
+    });
+  });
+
+  it('runs :latest for an image without a tag or digest', async () => {
+    const result = await detect({
+      api: { image: 'vcr.vercel.com/acme/shop/api' },
+    });
+
+    expect(result.errors).toEqual([]);
+    const [svc] = servicesV2(result.services);
+    expect(svc.image).toBe('vcr.vercel.com/acme/shop/api:latest');
+    expect(svc.builder.config).toMatchObject({
+      handler: 'vcr.vercel.com/acme/shop/api:latest',
+    });
+  });
+
+  it.each([
+    `vcr.vercel.com/acme/shop/api@sha256:${'a'.repeat(64)}`,
+    `vcr.vercel.com/acme/shop/api:v1@sha256:${'a'.repeat(64)}`,
+  ])('keeps the image %s as written', async ref => {
+    const result = await detect({ api: { image: ref } });
+
+    expect(result.errors).toEqual([]);
+    const [svc] = servicesV2(result.services);
+    expect(svc.image).toBe(ref);
+    expect(svc.builder.config).toMatchObject({ handler: ref });
+  });
+
+  it('reads an image service from vercel.toml', async () => {
+    const fs = new VirtualFilesystem({
+      'vercel.toml': [
+        '[services.api]',
+        'image = "vcr.vercel.com/acme/shop/api"',
+        'command = ["./server"]',
+      ].join('\n'),
+      // A stray marker next to an image service is not built.
+      'Dockerfile.vercel': 'FROM scratch',
+    });
+    const result = await detectServices({ fs });
+
+    expect(result.errors).toEqual([]);
+    const [svc] = servicesV2(result.services);
+    expect(svc).toMatchObject({
+      root: '.',
+      runtime: 'container',
+      image: 'vcr.vercel.com/acme/shop/api:latest',
+      command: ['./server'],
+      builder: {
+        src: '.vercel/images/api/<image>',
+        use: '@vercel/container',
+        config: { handler: 'vcr.vercel.com/acme/shop/api:latest' },
+      },
+    });
+  });
+
+  it('rejects functions on an image service from vercel.toml', async () => {
+    const fs = new VirtualFilesystem({
+      'vercel.toml': [
+        '[services.api]',
+        `image = "${image}"`,
+        '',
+        '[services.api.functions."**"]',
+        'maxDuration = 60',
+      ].join('\n'),
+    });
+    const result = await detectServices({ fs });
+
+    expect(servicesV2(result.services)).toEqual([]);
+    expect(result.errors[0]).toMatchObject({
+      code: 'INVALID_SERVICE_CONFIG',
+      serviceName: 'api',
+    });
+    expect(result.errors[0].message).toContain('can\'t set "functions"');
+  });
+
+  it('gives each image service its own builder', async () => {
+    const result = await detect({ api: { image }, web: { image } });
+
+    expect(result.errors).toEqual([]);
+    const srcs = servicesV2(result.services).map(svc => svc.builder.src);
+    expect(new Set(srcs).size).toBe(2);
+  });
+
+  it.each([
+    [
+      'a non-VCR image',
+      { image: 'ghcr.io/acme/shop/api:v1' },
+      'Service "api" has invalid "image": it must come from Vercel Container Registry, such as "vcr.vercel.com/<team>/<project>/<repository>:<tag>". Other registries aren\'t supported.',
+    ],
+    [
+      'an empty tag',
+      { image: 'vcr.vercel.com/acme/shop/api:' },
+      'Service "api" has invalid "image": it must be in the form "vcr.vercel.com/<team>/<project>/<repository>", optionally followed by ":<tag>" or "@sha256:<digest>".',
+    ],
+    [
+      'build settings',
+      {
+        image,
+        entrypoint: 'Dockerfile',
+        buildCommand: 'make',
+        publishContainerImages: true,
+      },
+      'Service "api" sets "image", so it isn\'t built and can\'t set "entrypoint", "buildCommand", "publishContainerImages".',
+    ],
+    [
+      'a non-container runtime',
+      { image, runtime: 'node' },
+      'Service "api" sets "image", so its "runtime" can only be "container".',
+    ],
+    [
+      'functions',
+      { image, functions: { '**': { maxDuration: 60 } } },
+      'Service "api" sets "image", so it can\'t set "functions". The functions configuration isn\'t supported for image services.',
+    ],
+  ])('rejects an image service with %s', async (_, config, message) => {
+    const result = await detect({ api: config });
+
+    expect(servicesV2(result.services)).toEqual([]);
+    expect(result.errors[0]).toMatchObject({
+      code: 'INVALID_SERVICE_CONFIG',
+      serviceName: 'api',
+    });
+    expect(result.errors[0].message).toBe(message);
+  });
+
+  it.each([
+    true,
+    false,
+  ])('forwards publishContainerImages = %s to container builder config', async publishContainerImages => {
+    const fs = new VirtualFilesystem({
+      'vercel.json': JSON.stringify({
+        services: {
+          api: {
+            root: 'api',
+            runtime: 'container',
+            entrypoint: 'Dockerfile',
+            publishContainerImages,
+          },
+        },
+      }),
+      'api/Dockerfile': 'FROM scratch',
+    });
+    const result = await detectServices({ fs });
+
+    expect(result.errors).toEqual([]);
+    const [svc] = servicesV2(result.services);
+    expect(svc.builder.config).toMatchObject({
+      zeroConfig: true,
+      workspace: 'api',
+      publishContainerImages,
     });
   });
 });

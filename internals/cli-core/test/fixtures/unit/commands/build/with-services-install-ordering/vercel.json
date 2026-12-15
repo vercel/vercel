@@ -1,0 +1,20 @@
+{
+  "services": {
+    "web": {
+      "root": "services/web",
+      "runtime": "node",
+      "entrypoint": "index.js"
+    },
+    "web-worker": {
+      "root": "services/web",
+      "runtime": "node",
+      "entrypoint": "worker.js"
+    },
+    "api": {
+      "root": "services/api",
+      "runtime": "node",
+      "entrypoint": "index.js",
+      "installCommand": "node ../../reinstall-api.js"
+    }
+  }
+}

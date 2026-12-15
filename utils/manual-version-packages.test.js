@@ -142,7 +142,7 @@ test('preparation is main-only, GITHUB_TOKEN-created, draft, and has no publishi
   );
   assert.match(version, /branch: manual-version-packages/);
   assert.match(version, /base: main/);
-  assert.match(version, /^name: Manual Version Packages$/m);
+  assert.match(version, /^name: Prepare Release$/m);
   assert.match(version, /title: 'Version Packages'/);
   assert.match(version, /commit-message: 'Version Packages'/);
   assert.doesNotMatch(version, /experiment|DO NOT MERGE/i);
@@ -313,6 +313,6 @@ test('managed and ordinary PR CI both keep the existing affected-only selection'
   assert.equal(
     (ci.match(/HEAD_REF: \$\{\{ needs.setup.outputs.headRef \}\}/g) || [])
       .length,
-    2
+    1
   );
 });

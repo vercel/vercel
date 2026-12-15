@@ -1,5 +1,7 @@
 import { join } from 'path';
-import { expect, test } from 'vitest';
+import fs from 'fs-extra';
+import { getWriteableDirectory } from '@vercel/build-utils';
+import { expect, test, vi } from 'vitest';
 import { detectBuildersWithServices } from '../../src/detect-builders-with-services';
 
 const workPath = join(__dirname, '../fixtures/services-python-cron');
@@ -110,6 +112,53 @@ test('prepends the proxy builder to service builders', async () => {
       middlewareRuntime: 'nodejs',
     },
   });
+});
+
+test("lists each service proxy's build after its service's build", async () => {
+  vi.stubEnv('VERCEL_PYTHON_PROXY', '1');
+  const cwd = await getWriteableDirectory();
+  try {
+    await fs.outputFile(join(cwd, 'api/main.py'), 'app = None');
+    await fs.outputFile(join(cwd, 'api/proxy.py'), 'def proxy(): ...');
+    await fs.outputFile(join(cwd, 'web/index.js'), '');
+    const { builders, errors } = await detectBuildersWithServices(
+      [],
+      undefined,
+      {
+        services: {
+          api: {
+            root: 'api',
+            runtime: 'python',
+            entrypoint: 'main.py',
+            proxy: { entrypoint: 'proxy:proxy' },
+          },
+          web: { root: 'web', runtime: 'node', entrypoint: 'index.js' },
+        },
+        projectSettings: { framework: 'services' },
+        workPath: cwd,
+      }
+    );
+
+    expect(errors).toBeNull();
+    expect(builders).toEqual([
+      expect.objectContaining({ src: 'api/main.py', use: '@vercel/python' }),
+      {
+        src: 'api/proxy.py',
+        use: '@vercel/python',
+        config: {
+          zeroConfig: true,
+          middleware: true,
+          handlerFunction: 'proxy',
+          workspace: 'api',
+          serviceName: 'api',
+        },
+      },
+      expect.objectContaining({ src: 'web/index.js' }),
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+    await fs.remove(cwd);
+  }
 });
 
 test('builds services configured through the V2 alias', async () => {

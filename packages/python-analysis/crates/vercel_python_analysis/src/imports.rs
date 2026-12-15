@@ -237,4 +237,23 @@ mod tests {
         assert_eq!(stmts.len(), 1);
         assert!(stmts[0].is_module_level);
     }
+
+    #[test]
+    fn test_pep810_lazy_imports_recorded_as_module_level() {
+        let stmts = one(
+            "import os\nlazy import json\nlazy from pathlib import Path\nlazy from . import sibling",
+        );
+        let modules: Vec<_> = stmts.iter().map(|s| s.module.as_deref()).collect();
+        assert_eq!(modules, vec![Some("os"), Some("json"), Some("pathlib"), None]);
+        assert_eq!(stmts[2].names, vec!["Path".to_string()]);
+        assert_eq!(stmts[3].level, 1);
+        assert!(stmts.iter().all(|s| s.is_module_level && !s.in_type_checking));
+    }
+
+    #[test]
+    fn test_lazy_as_identifier() {
+        let stmts = one("lazy = 1\nfrom lazy import x\nimport foo as lazy\nlazy\nimport bar");
+        let modules: Vec<_> = stmts.iter().map(|s| s.module.as_deref()).collect();
+        assert_eq!(modules, vec![Some("lazy"), Some("foo"), Some("bar")]);
+    }
 }

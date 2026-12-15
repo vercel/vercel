@@ -8,7 +8,7 @@ Use Marketplace category discovery for a category-shaped need such as storage or
 
 Distinguish the integration installation from a product resource and from its project connection. Accepting legal terms installs an integration without creating a resource. A multi-product integration needs the intended product, and multiple installations need an unambiguous installation identity.
 
-Provisioning can also connect the resource and pull environment variables locally. Review the target environments and local file effects before running it. Default connection coverage can include production, preview, and development; do not assume the current deployment environment is the only target.
+Provisioning (`vercel install`, an alias of `vercel integration add`) can also connect the resource and pull environment variables locally. Its help for a named integration lists the products, metadata keys, and billing plans needed to provision without prompts. Review the target environments and local file effects before running it. Default connection coverage can include production, preview, and development; do not assume the current deployment environment is the only target.
 
 A first-install terms flow can wait for browser completion and then resume. A non-provisionable integration instead hands completion to the browser. Read the result to distinguish those cases; do not terminate a waiting process or report an unfinished install as successful.
 

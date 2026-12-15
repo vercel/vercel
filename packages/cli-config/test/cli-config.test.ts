@@ -34,6 +34,24 @@ describe('cli-config schema', () => {
     );
   });
 
+  it('uses XDG_CACHE_HOME without looking up the home directory', () => {
+    const cacheHome = join(tmpdir(), 'xdg-cache-home');
+    vi.stubEnv('XDG_CACHE_HOME', cacheHome);
+    const os = require('node:os') as typeof import('node:os');
+    const homedir = vi.spyOn(os, 'homedir').mockImplementation(() => {
+      throw new Error('uv_os_homedir returned ENOENT');
+    });
+    try {
+      expect(getCachePath()).toBe(join(cacheHome, 'com.vercel.cli'));
+      expect(homedir).not.toHaveBeenCalled();
+    } finally {
+      homedir.mockRestore();
+    }
+    expect(getCachePath()).toBe(
+      require('xdg-app-paths')('com.vercel.cli').cache()
+    );
+  });
+
   it('parses global config and preserves unknown properties', () => {
     const config = parseGlobalConfig({
       currentTeam: 'team_123',

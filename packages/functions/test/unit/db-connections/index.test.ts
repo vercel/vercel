@@ -3,12 +3,9 @@ import { attachDatabasePool } from '../../../src/db-connections';
 import { SYMBOL_FOR_REQ_CONTEXT } from '../../../src/get-context';
 
 describe('db-connections', () => {
-  const vercelUrl = process.env.VERCEL_URL;
-  const vercelRegion = process.env.VERCEL_REGION;
-
   beforeEach(() => {
-    process.env.VERCEL_URL = 'test.vercel.app';
-    process.env.VERCEL_REGION = 'iad1';
+    vi.stubEnv('VERCEL_URL', 'test.vercel.app');
+    vi.stubEnv('VERCEL_REGION', 'iad1');
     vi.useFakeTimers();
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -17,10 +14,9 @@ describe('db-connections', () => {
   afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
-    vi.clearAllMocks();
+    vi.restoreAllMocks();
     delete globalThis[SYMBOL_FOR_REQ_CONTEXT];
-    process.env.VERCEL_URL = vercelUrl;
-    process.env.VERCEL_REGION = vercelRegion;
+    vi.unstubAllEnvs();
   });
 
   describe('supported pool types', () => {
@@ -72,8 +68,8 @@ describe('db-connections', () => {
       };
 
       attachDatabasePool(mongoPool);
-      const checkedOutCallback = mongoPool.on.mock.calls[0][1];
-      checkedOutCallback();
+      const checkedInCallback = mongoPool.on.mock.calls[0][1];
+      checkedInCallback();
 
       expect(vi.getTimerCount()).toBe(1);
     });
@@ -152,7 +148,6 @@ describe('db-connections', () => {
       releaseCallback();
 
       expect(waitUntilMock).toHaveBeenCalledWith(expect.any(Promise));
-      expect(console.log).toHaveBeenCalledWith('Client released from pool');
     });
 
     test('warns when pool release triggered outside request scope', () => {
@@ -167,7 +162,7 @@ describe('db-connections', () => {
       releaseCallback();
 
       expect(console.warn).toHaveBeenCalledWith(
-        'Pool release event triggered outside of request scope'
+        'Pool release event triggered outside of request scope.'
       );
     });
 
@@ -294,20 +289,10 @@ describe('db-connections', () => {
       );
     });
 
-    test('timeout expires and logs message', async () => {
+    test('settles the wait after the idle timeout', async () => {
       const waitUntilMock = vi.fn();
-      let resolvePromise: (value: void) => void;
-      const waitPromise = new Promise<void>(resolve => {
-        resolvePromise = resolve;
-      });
-
       globalThis[SYMBOL_FOR_REQ_CONTEXT] = {
-        get: () => ({
-          waitUntil: (promise: Promise<unknown>) => {
-            waitUntilMock(promise);
-            promise.then(() => resolvePromise());
-          },
-        }),
+        get: () => ({ waitUntil: waitUntilMock }),
       };
 
       const pgPool = {
@@ -320,10 +305,13 @@ describe('db-connections', () => {
       const releaseCallback = pgPool.on.mock.calls[0][1];
       releaseCallback();
 
-      vi.advanceTimersByTime(200);
-      await waitPromise;
+      const settled = vi.fn();
+      waitUntilMock.mock.calls[0][0].then(settled);
+      await vi.advanceTimersByTimeAsync(199);
+      expect(settled).not.toHaveBeenCalled();
 
-      expect(console.log).toHaveBeenCalledWith('idle timeout expired');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -351,12 +339,6 @@ describe('db-connections', () => {
         'release',
         expect.any(Function)
       );
-
-      const releaseCallback = mysqlPool.on.mock.calls[0][1];
-      releaseCallback();
-      expect(console.log).toHaveBeenCalledWith(
-        'MySQL client released from pool'
-      );
     });
 
     test('attaches release listener to MySQL2/MariaDB pool', () => {
@@ -371,15 +353,9 @@ describe('db-connections', () => {
         'release',
         expect.any(Function)
       );
-
-      const releaseCallback = mysql2Pool.on.mock.calls[0][1];
-      releaseCallback();
-      expect(console.log).toHaveBeenCalledWith(
-        'MySQL2/MariaDB client released from pool'
-      );
     });
 
-    test('attaches connectionCheckedOut listener to MongoDB pool', () => {
+    test('attaches connectionCheckedIn listener to MongoDB pool', () => {
       const mongoPool = {
         options: { maxIdleTimeMS: 30000 },
         on: vi.fn(),
@@ -388,14 +364,13 @@ describe('db-connections', () => {
       attachDatabasePool(mongoPool);
 
       expect(mongoPool.on).toHaveBeenCalledWith(
-        'connectionCheckedOut',
+        'connectionCheckedIn',
         expect.any(Function)
       );
 
-      const checkedOutCallback = mongoPool.on.mock.calls[0][1];
-      checkedOutCallback();
-      expect(console.log).toHaveBeenCalledWith(
-        'MongoDB connection checked out'
+      expect(mongoPool.on).not.toHaveBeenCalledWith(
+        'connectionCheckedOut',
+        expect.any(Function)
       );
     });
 
@@ -408,13 +383,9 @@ describe('db-connections', () => {
       attachDatabasePool(redisPool);
 
       expect(redisPool.on).toHaveBeenCalledWith('end', expect.any(Function));
-
-      const endCallback = redisPool.on.mock.calls[0][1];
-      endCallback();
-      expect(console.log).toHaveBeenCalledWith('Redis connection ended');
     });
 
-    test('clears existing timeout when attaching new pool', () => {
+    test('preserves an existing timeout when attaching another pool', () => {
       const waitUntilMock = vi.fn();
       globalThis[SYMBOL_FOR_REQ_CONTEXT] = {
         get: () => ({ waitUntil: waitUntilMock }),
@@ -438,17 +409,19 @@ describe('db-connections', () => {
 
       attachDatabasePool(pgPool2);
 
-      expect(vi.getTimerCount()).toBeLessThanOrEqual(timerCount1);
+      expect(vi.getTimerCount()).toBe(timerCount1);
     });
   });
 
   describe('edge cases', () => {
-    test('handles pools with missing optional properties', () => {
+    test('rejects pools with missing identifying properties', () => {
       const minimalPool = {
         on: vi.fn(),
       };
 
-      expect(() => attachDatabasePool(minimalPool)).not.toThrow();
+      expect(() => attachDatabasePool(minimalPool)).toThrow(
+        'Unsupported database pool type'
+      );
     });
 
     test('handles pools with undefined config properties', () => {
@@ -462,13 +435,15 @@ describe('db-connections', () => {
       expect(() => attachDatabasePool(poolWithUndefinedConfig)).not.toThrow();
     });
 
-    test('handles pools with on method but no matching properties', () => {
+    test('rejects pools with on method but no matching properties', () => {
       const poolWithOnOnly = {
         on: vi.fn(),
         someOtherProp: 'value',
       };
 
-      attachDatabasePool(poolWithOnOnly);
+      expect(() => attachDatabasePool(poolWithOnOnly)).toThrow(
+        'Unsupported database pool type'
+      );
 
       expect(poolWithOnOnly.on).not.toHaveBeenCalled();
     });

@@ -39,6 +39,13 @@ export interface ExecVercelCliOptions
    * Abort signal used to cancel the child process.
    */
   signal?: AbortSignal;
+
+  /**
+   * When `false`, skip project-local bins and the PATH entries a checkout
+   * could supply (inside the project, any `node_modules/.bin`, relative) for
+   * resolution and the child PATH. Defaults to `true`.
+   */
+  localBin?: boolean;
 }
 
 /**
@@ -74,6 +81,13 @@ export interface FindVercelCliOptions {
    * PATH value used after local bin candidates. Defaults to process PATH.
    */
   path?: string;
+
+  /**
+   * When `false`, skip project-local bins and the `path` entries a checkout
+   * could supply (inside the project, any `node_modules/.bin`, relative).
+   * Defaults to `true`.
+   */
+  localBin?: boolean;
 }
 
 /**

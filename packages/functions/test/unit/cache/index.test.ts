@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   afterEach,
   beforeEach,
@@ -35,10 +36,16 @@ describe('getCache', () => {
     await cache.set('key', 'value');
     const result = await cache.get('key');
     expect(result).toBe('value');
-    expect(mockCache.set).toHaveBeenCalledWith('b876d32', 'value', {
-      name: 'key',
-    });
-    expect(mockCache.get).toHaveBeenCalledWith('b876d32', undefined);
+    expect(mockCache.set).toHaveBeenCalledWith(
+      '2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683',
+      'value',
+      {
+        name: 'key',
+      }
+    );
+    expect(mockCache.get).toHaveBeenCalledWith(
+      '2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683'
+    );
   });
 
   test('should return the same cache instance for multiple calls to getCache when no context cache is available', async () => {
@@ -84,12 +91,57 @@ describe('getCache', () => {
     });
   });
 
+  test('should support an async key hash function', async () => {
+    const cache = getCache({
+      keyHashFunction: async (key: string) => `async-${key}`,
+      namespace: 'ns',
+    });
+    await cache.set('key', 'value');
+    expect(await cache.get('key')).toBe('value');
+    expect(mockCache.set).toHaveBeenCalledWith('ns$async-key', 'value', {
+      name: 'key',
+    });
+  });
+
   test('should use the default key hash function if none is provided', async () => {
     const cache = getCache();
     await cache.set('key', 'value');
     const result = await cache.get('key');
     expect(result).toBe('value');
-    expect(mockCache.get).toHaveBeenCalledWith('b876d32', undefined);
+    expect(mockCache.get).toHaveBeenCalledWith(
+      '2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683'
+    );
+  });
+
+  test('default key hash matches node:crypto SHA-256 hex', async () => {
+    const cache = getCache();
+    const keys = [
+      '',
+      'a'.repeat(55),
+      'a'.repeat(64),
+      'héllo wörld',
+      '日本語のキャッシュキー',
+      '🚀 emoji key 🔑',
+      'x'.repeat(10_000),
+    ];
+    for (const key of keys) {
+      await cache.get(key);
+      expect(mockCache.get).toHaveBeenLastCalledWith(
+        createHash('sha256').update(key, 'utf8').digest('hex')
+      );
+    }
+  });
+
+  test('default key hash does not collide across many distinct keys', async () => {
+    const cache = getCache();
+    const count = 100_000;
+    for (let i = 0; i < count; i++) {
+      await cache.get(`key-${i}`);
+    }
+    const hashed = new Set(
+      (mockCache.get as Mock).mock.calls.map(([k]) => k as string)
+    );
+    expect(hashed.size).toBe(count);
   });
 
   test('should use the provided namespace and separator', async () => {
@@ -100,10 +152,16 @@ describe('getCache', () => {
     await cache.set('key', 'value');
     const result = await cache.get('key');
     expect(result).toBe('value');
-    expect(mockCache.set).toHaveBeenCalledWith('test:b876d32', 'value', {
-      name: 'key',
-    });
-    expect(mockCache.get).toHaveBeenCalledWith('test:b876d32', undefined);
+    expect(mockCache.set).toHaveBeenCalledWith(
+      'test:2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683',
+      'value',
+      {
+        name: 'key',
+      }
+    );
+    expect(mockCache.get).toHaveBeenCalledWith(
+      'test:2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683'
+    );
   });
 
   test('should use the default namespace separator if none is provided', async () => {
@@ -113,32 +171,39 @@ describe('getCache', () => {
     const result = await cache.get('key');
     expect(result).toBe('value');
     expect(mockCache.set).toHaveBeenCalledWith(
-      `${namespace}$b876d32`,
+      `${namespace}$2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683`,
       'value',
       {
         name: 'key',
       }
     );
     expect(mockCache.get).toHaveBeenCalledWith(
-      `${namespace}$b876d32`,
-      undefined
+      `${namespace}$2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683`
     );
   });
 
   test('should default options.name to the original key when not provided', async () => {
     const cache = getCache();
     await cache.set('my-key', 'value');
-    expect(mockCache.set).toHaveBeenCalledWith('57f938ab', 'value', {
-      name: 'my-key',
-    });
+    expect(mockCache.set).toHaveBeenCalledWith(
+      '5e78863ed1ffb9fc66b1d61634b126bf8eb20267e7996297eeeb9b19c8c0f732',
+      'value',
+      {
+        name: 'my-key',
+      }
+    );
   });
 
   test('should preserve an explicit empty string options.name as a suppression sentinel', async () => {
     const cache = getCache();
     await cache.set('my-key', 'value', { name: '' });
-    expect(mockCache.set).toHaveBeenCalledWith('57f938ab', 'value', {
-      name: '',
-    });
+    expect(mockCache.set).toHaveBeenCalledWith(
+      '5e78863ed1ffb9fc66b1d61634b126bf8eb20267e7996297eeeb9b19c8c0f732',
+      'value',
+      {
+        name: '',
+      }
+    );
   });
 
   test('should preserve explicit options.name when provided', async () => {
@@ -148,10 +213,14 @@ describe('getCache', () => {
       tags: ['t1'],
       ttl: 60,
     });
-    expect(mockCache.set).toHaveBeenCalledWith('57f938ab', 'value', {
-      name: 'explicit-name',
-      tags: ['t1'],
-      ttl: 60,
-    });
+    expect(mockCache.set).toHaveBeenCalledWith(
+      '5e78863ed1ffb9fc66b1d61634b126bf8eb20267e7996297eeeb9b19c8c0f732',
+      'value',
+      {
+        name: 'explicit-name',
+        tags: ['t1'],
+        ttl: 60,
+      }
+    );
   });
 });

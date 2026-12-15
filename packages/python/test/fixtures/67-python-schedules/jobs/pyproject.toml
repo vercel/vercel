@@ -1,0 +1,8 @@
+[project]
+name = "python-schedules-e2e-jobs"
+version = "0.1.0"
+requires-python = "~=3.12.0"
+dependencies = [
+  "vercel",
+  "vercel-schedules",
+]

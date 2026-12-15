@@ -5,7 +5,8 @@
 //   Release publishes @vercel/vc-native-* and native acceptance installs them
 //   directly right afterwards. npm packuments can lag a successful
 //   `npm publish` by minutes, which would fail the install for the wrong
-//   reason. Poll until every requested `name@version` resolves.
+//   reason. Poll until every requested `name@version` resolves in both the
+//   full packument (`npm view`) and the abbreviated one `npm install` reads.
 //
 // Usage:
 //   node utils/wait-for-npm-packages.mjs --package <name@version> \
@@ -71,7 +72,43 @@ async function isPublishedOnNpm(spec) {
       // npm is a .cmd shim on Windows runners.
       shell: process.platform === 'win32',
     });
-    return true;
+  } catch {
+    return false;
+  }
+  return isInInstallMetadata(spec);
+}
+
+/**
+ * `npm view` reads the full packument, but `npm install` reads the abbreviated
+ * one (Accept: application/vnd.npm.install-v1+json), which the registry CDN
+ * caches separately and can serve stale for minutes after the full packument
+ * has the new version. npm silently skips an optional dependency it can't
+ * resolve, so wait until the abbreviated packument lists the version too.
+ *
+ * @param {string} spec name@version, e.g. @vercel/vc-native-linux-x64@1.2.3
+ * @param {object} [options]
+ * @param {typeof fetch} [options.fetchImpl]
+ * @param {string} [options.registry]
+ */
+export async function isInInstallMetadata(
+  spec,
+  {
+    fetchImpl = fetch,
+    registry = process.env.NPM_CONFIG_REGISTRY || 'https://registry.npmjs.org',
+  } = {}
+) {
+  const at = spec.lastIndexOf('@');
+  if (at <= 0) throw new Error(`Expected name@version, got ${spec}`);
+  const name = spec.slice(0, at);
+  const version = spec.slice(at + 1);
+  try {
+    const response = await fetchImpl(
+      `${registry.replace(/\/$/, '')}/${name.replace('/', '%2f')}`,
+      { headers: { accept: 'application/vnd.npm.install-v1+json' } }
+    );
+    if (!response.ok) return false;
+    const packument = await response.json();
+    return Boolean(packument?.versions?.[version]);
   } catch {
     return false;
   }

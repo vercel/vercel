@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "@vercel-internals/builder-orchestration",
-  "version": "1.0.30",
+  "version": "1.2.10",
   "files": [
     "dist"
   ],
@@ -59,7 +59,7 @@
     "@types/fs-extra": "9.0.13",
     "@types/mime-types": "2.1.0",
     "@types/minimatch": "3.0.3",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "@types/npm-package-arg": "6.1.0",
     "@types/pluralize": "0.0.29",
     "@types/semver": "6.0.1",

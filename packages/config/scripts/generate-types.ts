@@ -7,6 +7,7 @@ interface JSONSchema {
   properties?: Record<string, any>;
   enum?: (string | null)[];
   items?: any;
+  additionalItems?: boolean | any;
   required?: string[];
   description?: string;
   deprecated?: boolean;
@@ -74,6 +75,25 @@ function generateJSDoc(schema: JSONSchema, indent = ''): string {
   return lines.join('\n');
 }
 
+const CONSTRAINT_ONLY_KEYS = new Set([
+  'required',
+  'not',
+  'minProperties',
+  'maxProperties',
+]);
+
+/**
+ * A `oneOf`/`anyOf` whose branches only add constraints, such as
+ * `anyOf: [{ required: ['root'] }, { required: ['image'] }]`, describes which
+ * of the surrounding schema's properties must be set rather than alternative
+ * types. Converting each branch would turn the whole schema into `any`.
+ */
+function isConstraintOnlyUnion(branches: JSONSchema[]): boolean {
+  return branches.every(branch =>
+    Object.keys(branch).every(key => CONSTRAINT_ONLY_KEYS.has(key))
+  );
+}
+
 function convertSchemaType(schema: JSONSchema, depth = 0): string {
   const indent = '  '.repeat(depth);
 
@@ -86,15 +106,30 @@ function convertSchemaType(schema: JSONSchema, depth = 0): string {
     return schema.enum.map(v => (v === null ? 'null' : `'${v}'`)).join(' | ');
   }
 
-  if (schema.oneOf) {
+  if (schema.oneOf && !isConstraintOnlyUnion(schema.oneOf)) {
     return schema.oneOf.map(s => convertSchemaType(s, depth)).join(' | ');
   }
 
-  if (schema.anyOf) {
+  if (schema.anyOf && !isConstraintOnlyUnion(schema.anyOf)) {
     return schema.anyOf.map(s => convertSchemaType(s, depth)).join(' | ');
   }
 
   if (schema.type === 'array') {
+    if (Array.isArray(schema.items)) {
+      const itemSchemas: JSONSchema[] = [...schema.items];
+      if (
+        schema.additionalItems &&
+        typeof schema.additionalItems === 'object'
+      ) {
+        itemSchemas.push(schema.additionalItems);
+      }
+      const itemTypes = [
+        ...new Set(itemSchemas.map(item => convertSchemaType(item, depth))),
+      ];
+      return itemTypes.length === 1
+        ? `${itemTypes[0]}[]`
+        : `(${itemTypes.join(' | ')})[]`;
+    }
     if (schema.items) {
       const itemType = convertSchemaType(schema.items, depth);
       const isUnion =

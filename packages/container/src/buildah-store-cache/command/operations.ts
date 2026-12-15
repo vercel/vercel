@@ -21,6 +21,8 @@ import { runStoreCommand } from './index';
 import type {
   CleanupOptions,
   ExtractOptions,
+  PrewarmOptions,
+  PrewarmResult,
   RestoreOptions,
   RestoreResult,
   SaveOptions,
@@ -50,6 +52,7 @@ export class StoreOperations {
           graphRoot: options.graphRoot,
           archive: options.archive,
           blobInfoCache: options.blobInfoCache,
+          prewarm: options.prewarm,
         },
       },
       new FileLock(options.storeLock)
@@ -66,6 +69,7 @@ export class StoreOperations {
     }
     const archive = await requireRegularFile(options.archive);
     await mkdir(dirname(options.graphRoot), { recursive: true });
+    const prewarm = await this.prewarmStorage(options.prewarm);
     const staging = await mkdtemp(`${options.graphRoot}.restore.`);
     try {
       await run(
@@ -91,7 +95,7 @@ export class StoreOperations {
         join(options.graphRoot, STAGED_BLOB_INFO_CACHE),
         options.blobInfoCache
       );
-      return { status: 'hit', bytes: archive.size };
+      return { status: 'hit', bytes: archive.size, prewarm };
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
@@ -257,6 +261,26 @@ export class StoreOperations {
     } finally {
       await rm(temporary, { force: true });
     }
+  }
+
+  /**
+   * Buildah's first open in a run root flushes the graph root's filesystem,
+   * which is cheap only before the snapshot is extracted.
+   */
+  private async prewarmStorage(
+    options: PrewarmOptions
+  ): Promise<PrewarmResult> {
+    const start = Date.now();
+    let error: string | undefined;
+    try {
+      await run('buildah', [...options.buildahArgs, 'info'], { quiet: true });
+    } catch (cause) {
+      error = (cause as Error).message;
+    }
+    await rm(options.graphRoot, { recursive: true, force: true }).catch(
+      () => {}
+    );
+    return { durationMs: Date.now() - start, error };
   }
 
   private async restoreBlobInfoCache(

@@ -5,13 +5,21 @@ description: Guides deployment, configuration, and troubleshooting with the Verc
 
 # Vercel CLI Skill
 
-Use the installed CLI's help for command discovery, arguments, flags, defaults, and examples: start with `vercel --help`, then narrow to the command or subcommand. Reuse help already read for that version. These references cover decisions, dependencies, and recovery across operations.
+Use the installed CLI's help for command discovery, arguments, flags, defaults, and examples. When you know the task but not the command, run `vercel help search "<task>" --with-help`: it lists up to 10 matching commands with their summaries, then prints the help page of the first one. If the first one is a group, its page lists the commands in the group. After the commands, the list has up to 5 API endpoints, each as a `vercel api` command with a `<PLACEHOLDER>` for each required input. Use one when no command in the list does the task. It works offline and prints JSON with `--json`. Otherwise start with `vercel --help`, then narrow to the command or subcommand. Reuse help already read for that version. These references cover decisions, dependencies, and recovery across operations.
 
 If an older installation lacks a command or needed guidance, retain the workflow caveats and consult the matching documentation. Preserve the project's chosen CLI version; do not upgrade it merely to make a remembered command work.
 
 ## Setup
 
-Reuse the project's installed CLI and authenticated context. If the CLI is missing, follow the project's package-manager and version conventions; for a standalone installation, use `npm install --global vercel`. If authentication is missing, run `vercel login` and wait for the user to complete the login or SAML flow. In automation, use an existing `VERCEL_TOKEN` through the environment rather than command-line arguments.
+Reuse the project's CLI and authenticated context. Keep project and CI version pins. For a new installation or a requested switch on macOS or Linux (x64 or arm64), recommend the standalone installer. It needs Bash, curl, and tar. On Windows or for an npm-managed installation, use `npm install --global vercel@latest` with Node.js 22 or later.
+
+```bash
+curl -fsSL https://vercel.com/setup.sh | bash
+```
+
+In a new login shell, run `vercel --version` and `vercel upgrade --dry-run --json`. For the standalone CLI, check that `installationType` is `"installer"`. If another copy runs or you see `unsupported_install`, run `vercel doctor` and check the order of directories on `PATH`. Use `vercel upgrade` to update the standalone CLI.
+
+If authentication is missing, run `vercel login` and wait for the user to complete the login or SAML flow. In automation, use an existing `VERCEL_TOKEN` through the environment rather than command-line arguments.
 
 ## Execution Context
 
@@ -36,17 +44,17 @@ An app directory or successful authentication check is not proof of the project 
 
 Read only the references needed for the user's task. A syntax-only question can be answered from help without loading a workflow reference.
 
-| Task                                                             | References                                                                                                                                          |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ship or validate a deployment; transfer CI artifacts             | [Deployment](references/deployment.md), [project infrastructure](references/project-infra.md) for rolling releases and related effects              |
-| Inspect, diagnose, search, or rerun Vercel CI runs               | [Vercel CI](references/ci.md)                                                                                                                       |
-| Diagnose a failed build, regression, or live request             | [Monitoring and debugging](references/monitoring-and-debugging.md), [API fallback and traces](references/advanced.md)                               |
-| Prepare local development or application credentials             | [Environment variables](references/environment-variables.md), [project/team discovery](references/projects-and-teams.md) when the target is unclear |
-| Assign domains; configure or troubleshoot DNS in any environment | [Domains and DNS](references/domains-and-dns.md)                                                                                                    |
-| Change production routing or protections                         | [Routing](references/routing.md), [Firewall](references/firewall.md)                                                                                |
-| Provision or connect application resources                       | [Integrations](references/integrations.md), [storage](references/storage.md), [connectors](references/connectors.md)                                |
-| Ship container images or coordinate multiple apps                | [Container registry](references/container-registry.md), [monorepos](references/monorepos.md), [microfrontends](references/microfrontends.md)        |
-| Change feature behavior or review application feedback           | [Feature flags](references/flags.md), [Toolbar comments](references/comments.md)                                                                    |
-| Configure framework/runtime behavior                             | [Node backends](references/node-backends.md), [Bun](references/bun.md)                                                                              |
-| Set up development tooling or external compute                   | [Agent/MCP/Gateway setup](references/agent-and-ai.md), [Sandbox](references/sandbox.md)                                                             |
-| Inspect alerts, usage, billing, or CLI maintenance               | [Platform operations](references/platform-ops.md)                                                                                                   |
+| Task                                                                   | References                                                                                                                                          |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ship, validate, or share a protected deployment; transfer CI artifacts | [Deployment](references/deployment.md), [project infrastructure](references/project-infra.md) for rolling releases and related effects              |
+| Inspect, diagnose, search, or rerun Vercel CI runs                     | [Vercel CI](references/ci.md)                                                                                                                       |
+| Diagnose a failed build, regression, or live request                   | [Monitoring and debugging](references/monitoring-and-debugging.md), [API fallback and traces](references/advanced.md)                               |
+| Prepare local development or application credentials                   | [Environment variables](references/environment-variables.md), [project/team discovery](references/projects-and-teams.md) when the target is unclear |
+| Assign domains; configure or troubleshoot DNS in any environment       | [Domains and DNS](references/domains-and-dns.md)                                                                                                    |
+| Change production routing or protections                               | [Routing](references/routing.md), [Firewall](references/firewall.md)                                                                                |
+| Provision or connect application resources                             | [Integrations](references/integrations.md), [storage](references/storage.md), [connectors](references/connectors.md)                                |
+| Ship container images or coordinate multiple apps                      | [Container registry](references/container-registry.md), [monorepos](references/monorepos.md), [microfrontends](references/microfrontends.md)        |
+| Change feature behavior or review application feedback                 | [Feature flags](references/flags.md), [Toolbar comments](references/comments.md)                                                                    |
+| Configure framework/runtime behavior                                   | [Node backends](references/node-backends.md), [Bun](references/bun.md)                                                                              |
+| Set up development tooling or external compute                         | [Agent/MCP/Gateway setup](references/agent-and-ai.md), [Sandbox](references/sandbox.md)                                                             |
+| Inspect alerts, usage, billing, budgets, or CLI maintenance            | [Platform operations](references/platform-ops.md)                                                                                                   |

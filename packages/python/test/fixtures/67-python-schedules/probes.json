@@ -1,0 +1,39 @@
+{
+  "probes": [
+    {
+      "path": "/",
+      "status": 200,
+      "mustContain": "\"ok\":true"
+    },
+    {
+      "path": "/invoke",
+      "method": "POST",
+      "status": 200,
+      "mustContain": "jobs.ping",
+      "retries": 10,
+      "retryDelay": 3000
+    },
+    {
+      "path": "/status",
+      "status": 200,
+      "mustContain": "\"name\":\"jobs.ping\"",
+      "retries": 15,
+      "retryDelay": 2000
+    },
+    {
+      "path": "/status",
+      "status": 200,
+      "mustContain": "RANDOMNESS_PLACEHOLDER"
+    },
+    {
+      "path": "/status",
+      "status": 200,
+      "mustContain": "\"source\":\"static\""
+    },
+    {
+      "path": "/status",
+      "status": 200,
+      "mustContain": "\"expression\":\"0 0 * * *\""
+    }
+  ]
+}

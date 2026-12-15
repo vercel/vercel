@@ -1,5 +1,13 @@
 # @vercel/react-router
 
+## 1.3.8
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+- Updated dependencies [9e9c9e6]
+  - @vercel/static-config@3.4.5
+
 ## 1.3.7
 
 ### Patch Changes

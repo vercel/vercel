@@ -18,7 +18,10 @@ export const uvIndexEntrySchema = z.object({
 
 export const uvConfigSchema = z.object({
   sources: z
-    .record(z.union([dependencySourceSchema, z.array(dependencySourceSchema)]))
+    .record(
+      z.string(),
+      z.union([dependencySourceSchema, z.array(dependencySourceSchema)])
+    )
     .optional(),
   index: z.array(uvIndexEntrySchema).optional(),
   workspace: uvConfigWorkspaceSchema.optional(),

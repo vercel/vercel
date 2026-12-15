@@ -1,0 +1,12 @@
+{
+  "uploadNowJson": true,
+  "projectSettings": {
+    "framework": "container"
+  },
+  "publishContainerImages": true,
+  "build": {
+    "env": {
+      "VERCEL_CONTAINER_OCI_LAYOUT": "1"
+    }
+  }
+}

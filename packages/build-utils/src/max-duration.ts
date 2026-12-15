@@ -23,8 +23,8 @@ export const SKIP_MAX_DURATION_LIMIT_ENV = 'VERCEL_CLI_SKIP_MAX_DURATION_LIMIT';
 // server-side limit is authoritative for everyone, drop the client-side upper
 // bound entirely: remove this env var, `getMaxDurationLimit`, the `maximum`
 // branch of `getMaxDurationSchema`, and the dynamic maximum handling in the CLI
-// (`packages/cli/scripts/precompile-config-validator.mjs` and
-// `packages/cli/src/util/config-validator.ts`). The `vercel.json` schema can
+// (`internals/cli-core/scripts/precompile-config-validator.mjs` and
+// `internals/cli-core/src/util/config-validator.ts`). The `vercel.json` schema can
 // then be compiled with no `maxDuration` maximum, leaving only the lower-bound
 // and integer checks on the client.
 

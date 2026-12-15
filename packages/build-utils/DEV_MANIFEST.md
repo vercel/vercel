@@ -64,9 +64,42 @@ Absence means the host may use its supported conventional mapping.
 
 `schedules` optionally contains framework-native definitions in the static BOA
 `Schedule` shape. These refer to function output identities or Queue topics.
-They are metadata, not a request for a provider-owned timer. Nitro Tasks can use
-a direct Schedule function target without becoming Queue callbacks. Hosting and
+They are metadata, not a request for a provider-owned timer. Hosting and
 executing these definitions requires the separate Schedules integration.
+
+## Runtime manifest
+
+A framework whose functions or schedules are only known to its running dev
+server can serve them instead, without a builder hook. Once the framework dev
+command is ready, the host requests `GET /_vercel/dev-manifest` from it:
+
+```json
+{
+  "functions": [
+    {
+      "outputPath": "_vercel/tasks",
+      "invocation": { "type": "http", "pathname": "/_vercel/tasks" },
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  ],
+  "schedules": {
+    "db.cleanup": { "schedule": "30 * * * *", "function": "_vercel/tasks" }
+  }
+}
+```
+
+- `functions` use `http` invocations on that dev server, and each declares a
+  sole `schedule/v1beta` trigger. They are direct Schedule targets only.
+- `schedules` are keyed by name, in the static BOA shape of Build Output
+  `config.json#schedules`, like builder manifests.
+- The host polls the route while the dev command runs, and reconciles changes.
+  A `404` on the first request means the framework serves no manifest, and the
+  host stops polling until the dev command restarts.
+- An invalid manifest, or one that conflicts with builder functions or
+  `vercel.json` schedules, is reported and leaves the last valid snapshot.
+- An empty manifest, or a later `404`, removes the runtime registrations.
+
+Nitro's Vercel preset serves this route under `vercel dev`.
 
 ## Snapshot lifecycle
 

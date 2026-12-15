@@ -1,0 +1,9 @@
+{
+  "version": 2,
+  "builds": [{ "src": "package.json", "use": "@vercel/next" }],
+  "build": {
+    "env": {
+      "NEXT_ENABLE_ADAPTER": "1"
+    }
+  }
+}

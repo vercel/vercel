@@ -55,6 +55,6 @@ export function connectLinqAdapter(
       );
       return { apiKey: response.token };
     },
-    webhookVerifier: createConnectWebhookVerifier(),
+    webhookVerifier: createConnectWebhookVerifier({ connector }),
   };
 }

@@ -23,6 +23,13 @@ pnpm test-unit        # Run unit tests
 pnpm test-e2e         # Run e2e tests
 ```
 
+CLI Testserver tests (`internals/storm-suite`; see `internals/cli-core/AGENTS.md`). Load storm's skills first (see "Storm Suite" below):
+
+```bash
+cd internals/storm-suite
+pnpm test-storm -- test/commands/<name>
+```
+
 Run tests for a specific package:
 
 ```bash
@@ -44,7 +51,7 @@ A changeset is a markdown file in `.changeset/` with YAML frontmatter listing af
 
 1. Every PR must include a changeset (use empty frontmatter for non-package changes).
 2. If your change modifies a package in `/packages/*`, include it in the changeset frontmatter
-3. If your change modifies a package in `/internals/*`, include that `@vercel-internals/...` package. `pnpm ci:version` adds the public packages that bundle it (`vercel`, `@vercel/go`, `@vercel/rust`) so you do not list those by hand.
+3. If your change modifies a package in `/internals/*`, include that `@vercel-internals/...` package. `pnpm ci:version` adds the public packages that bundle it (`vercel`, `@vercel/cli-support`, `@vercel/go`, `@vercel/rust`) so you do not list those by hand.
 4. If your change only affects non-package files (docs, config, examples, `/api`), create a changeset with **empty frontmatter** - just the description
 5. Packages in `/api` and `/examples` are ignored by changesets (see `.changeset/config.json`)
 
@@ -111,6 +118,32 @@ describe('feature', () => {
 });
 ```
 
+## Storm Suite
+
+The CLI Testserver tests in `internals/storm-suite` and the Linux CLI unit test lane in `internals/cli-core` run on storm. storm is a binary from `bin` (Vercel's internal binary manager), pinned in the root `bin.toml`; it is not an npm dependency. The packages install only its SDK, `@cnc-tools/storm-sdk`. If `storm` is not found, or `storm --version` doesn't match the pin, run `bin sync` at the repo root (see https://storm.playground-vercel.tools/ to set up `bin`). storm ships skills for agents. They are the source of information about storm: its concepts, commands, flags, and run output. Get that information from the skills, not from storm's SDK in `node_modules` or from its run directories. Load them before you run the suite. Run these commands in `internals/storm-suite`:
+
+```bash
+storm skills list                  # list the skills
+storm skills get overview          # read this one first
+storm skills get read-run-output
+```
+
+- Read `overview` before your first `pnpm test-storm` run.
+- Read `read-run-output` before you read the results, failed tests, test output, or logs of a run.
+- Read a run with `storm runs ...`. Do not read the files in a run directory.
+- Load each other skill in `skills list` when your task matches its description.
+- Before you use a storm command, run `storm <command> --help`.
+- For now, pass `--testserver-sandboxes 8` on each run: `pnpm test-storm --testserver-sandboxes 8 <args>`.
+- Run `pnpm test-storm` in the foreground, so its logs stream as it runs. Do not run it in the background. Do not pipe its output through `tail`, and do not redirect it to a file.
+
+The suite's own guides are in `internals/storm-suite/docs/`. They cover the suite's code, which storm's skills don't know. Read the one that matches your task:
+
+- Before you write or change a test: `write-a-test.md`.
+- When a test needs data that `login()` doesn't seed, or a factory fails: `seed-data.md`.
+- When a test fails, and before you quarantine one: `failing-test.md`.
+- When a command calls a part of the Vercel API that Testserver doesn't serve: `testserver-coverage.md`.
+- When a test needs `vercel/api` code that is not on the `stable` Testserver build: `testserver-builds.md`.
+
 ## Package Development
 
 Each package follows this structure:
@@ -137,7 +170,7 @@ Workspace dependencies use `workspace:*`:
 
 Internal packages (`@vercel-internals/*`) are private, versioned by changesets, and never published to npm. Public packages must list them as **`devDependencies` only** and bundle them at build time (mark `package.json` `dependencies` as esbuild externals, the same pattern as the CLI and builders). Do not add `@vercel-internals/*` to `dependencies` or `peerDependencies` of a public package.
 
-Changesets will not bump a package that only has a `devDependency` on the changed workspace package. `utils/expand-internal-changesets.mjs` runs before `changeset version` and adds the public packages that bundle the released internals.
+Changesets will not bump a package that only has a `devDependency` on the changed workspace package. `utils/expand-internal-changesets.mjs` runs before `changeset version` and adds the public packages that bundle the released internals. When a public package bundles another public package from source (such as `@vercel/next` bundling `@vercel/go`'s toolchain helpers), list it in `BUNDLED_PUBLIC_PACKAGES` in that script so the bundler is released too.
 
 ### New Package Setup
 
@@ -177,11 +210,13 @@ export async function startDevServer(
 Test the CLI against an external repository:
 
 ```bash
-cd packages/cli
-pnpm vercel --cwd /path/to/external/repo
+cd internals/cli-core
+pnpm vercel deploy --cwd /path/to/external/repo
 ```
 
 This runs your local CLI build against any project without needing to install it globally.
+
+The CLI source, tests and builds live in `internals/cli-core` (`@vercel-internals/cli-core`). The published packages wrap its build: `vercel` (`packages/cli`) is only the launcher, and `@vercel/cli-support` (`packages/cli-support`) is the JS CLI. Name `@vercel-internals/cli-core` in changesets for CLI changes.
 
 ## Common Pitfalls
 

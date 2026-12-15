@@ -24,3 +24,30 @@ export class RefreshAccessTokenFailedError extends Error {
     }
   }
 }
+
+/**
+ * Error thrown when the Vercel token endpoint does not return a Vercel App
+ * token, or when the workload's OIDC token is empty.
+ */
+export class VercelAppTokenError extends Error {
+  name = 'VercelAppTokenError';
+  /**
+   * The error code from the token endpoint: the OAuth `error` code, for example
+   * `invalid_client`, or `rate_limited` after too many requests.
+   */
+  readonly code?: string;
+  /** The HTTP status of the token endpoint response. */
+  readonly status?: number;
+  /** The `Retry-After` time of the token endpoint response, in milliseconds. */
+  readonly retryAfterMs?: number;
+
+  constructor(
+    message: string,
+    options: { code?: string; status?: number; retryAfterMs?: number } = {}
+  ) {
+    super(message);
+    this.code = options.code;
+    this.status = options.status;
+    this.retryAfterMs = options.retryAfterMs;
+  }
+}

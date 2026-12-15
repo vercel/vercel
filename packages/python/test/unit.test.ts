@@ -82,7 +82,10 @@ import {
   getInstalledPythonsFromFilesystem,
 } from '../src/version';
 import type { PythonConstraint, PythonPackage } from '@vercel/python-analysis';
-import { collectImportClosure } from '@vercel/python-analysis';
+import {
+  collectImportClosure,
+  PythonManifestConvertedKind,
+} from '@vercel/python-analysis';
 import { build, getDevSidecars, prepareCache } from '../src/index';
 import type { BuildResultV3, BuildResultV2 } from '@vercel/build-utils';
 import { createVenvEnv, getVenvBinDir } from '../src/utils';
@@ -105,7 +108,7 @@ import {
   isLegacyWorkersProject,
   resolveWorkflowServingMode,
 } from '../src/sdk-detection';
-import { createPyprojectToml } from '../src/install';
+import { createPyprojectToml, getVenvSitePackagesDirs } from '../src/install';
 import { getDjangoSettings, runDjangoCollectStatic } from '../src/django';
 import { runFastAPICollectStatic } from '../src/fastapi';
 import {
@@ -120,6 +123,7 @@ import {
   type SubscriberSubscription,
 } from '../src/subscribers';
 import { getWorkflowOutputPath } from '../src/workflows';
+import { getPyprojectAsyncLibrary } from '../src/utils';
 import { parseBareModuleEntrypoint } from '../src/module-entrypoint';
 import {
   FileBlob,
@@ -130,7 +134,7 @@ import {
 } from '@vercel/build-utils';
 import { derivePycPath } from '../src/compileall';
 import { getServiceCrons } from '../src/crons';
-import { getGeneratedScheduleHandlerPath } from '../src/schedules';
+import { GENERATED_SCHEDULE_HANDLER_PATH } from '../src/schedules';
 import {
   entrypointToModule,
   detectPythonEntrypoint,
@@ -1117,6 +1121,7 @@ describe('Python SDK generation detection', () => {
 });
 
 let warningMessages: string[];
+const pythonDefaultVersionWarning = `No usable Python version is pinned, so Vercel is using Python ${DEFAULT_PYTHON_VERSION_STRING}, its current default. The default will change in the future. We recommend pinning your preferred Python version in a .python-version file. https://vercel.link/python-version`;
 const originalConsoleWarn = console.warn;
 const realDateNow = Date.now.bind(global.Date);
 const origPath = process.env.PATH;
@@ -1485,6 +1490,95 @@ describe('Python 3.13 and 3.14 support', () => {
   });
 });
 
+describe('Python 3.15 support', () => {
+  it('selects Python 3.15 when specified in requires-python', () => {
+    makeMockPython('3.12');
+    makeMockPython('3.14');
+    makeMockPython('3.15');
+    const { pythonVersion: result } = selectVersion({
+      constraints: [makeConstraint('>=3.15', 'pyproject.toml')],
+    });
+    expect(result).toHaveProperty('runtime', 'python3.15');
+  });
+
+  it('selects Python 3.15 from .python-version', () => {
+    makeMockPython('3.12');
+    makeMockPython('3.15');
+    const { pythonVersion: result } = selectVersion({
+      constraints: [makeConstraint('3.15', '.python-version')],
+    });
+    expect(result).toHaveProperty('runtime', 'python3.15');
+  });
+
+  it('respects compatible release "~=3.15.0" (>=3.15.0,<3.16.0)', () => {
+    makeMockPython('3.14');
+    makeMockPython('3.15');
+    const { pythonVersion: result } = selectVersion({
+      constraints: [makeConstraint('~=3.15.0', 'pyproject.toml')],
+    });
+    expect(result).toHaveProperty('runtime', 'python3.15');
+  });
+
+  it('does not select 3.15 for "~=3.14.0"', () => {
+    makeMockPython('3.14');
+    makeMockPython('3.15');
+    const { pythonVersion: result } = selectVersion({
+      constraints: [makeConstraint('~=3.14.0', 'pyproject.toml')],
+    });
+    expect(result).toHaveProperty('runtime', 'python3.14');
+  });
+
+  it('prefers 3.12 when range allows it even with 3.15 installed', () => {
+    makeMockPython('3.12');
+    makeMockPython('3.14');
+    makeMockPython('3.15');
+    const { pythonVersion: result } = selectVersion({
+      constraints: [makeConstraint('>=3.12', 'pyproject.toml')],
+    });
+    expect(result).toHaveProperty('runtime', 'python3.12');
+  });
+
+  it.each([
+    '>=3.13',
+    '>=3.14',
+  ])('keeps 3.14 for "%s" when 3.15 is installed', range => {
+    makeMockPython('3.12');
+    makeMockPython('3.13');
+    makeMockPython('3.14');
+    makeMockPython('3.15');
+    const { pythonVersion: result } = selectVersion({
+      constraints: [makeConstraint(range, 'pyproject.toml')],
+    });
+    expect(result).toHaveProperty('runtime', 'python3.14');
+  });
+
+  it('falls back to 3.14 rather than 3.15 when 3.12 is not installed but matches', () => {
+    makeMockPython('3.14');
+    makeMockPython('3.15');
+    const { pythonVersion: result } = selectVersion({
+      constraints: [makeConstraint('>=3.12', 'pyproject.toml')],
+    });
+    expect(result).toHaveProperty('runtime', 'python3.14');
+  });
+
+  it('selects 3.15 when it is the only installed version that matches', () => {
+    makeMockPython('3.15');
+    const { pythonVersion: result } = selectVersion({
+      constraints: [makeConstraint('>=3.12', 'pyproject.toml')],
+    });
+    expect(result).toHaveProperty('runtime', 'python3.15');
+  });
+
+  it('uses 3.14 rather than 3.15 when no version is specified and 3.12 is not installed', () => {
+    makeMockPython('3.14');
+    makeMockPython('3.15');
+    const { pythonVersion: result } = selectVersion({
+      constraints: undefined,
+    });
+    expect(result).toHaveProperty('runtime', 'python3.14');
+  });
+});
+
 describe('.python-version file support', () => {
   it('selects Python version from .python-version source', () => {
     makeMockPython('3.11');
@@ -1506,26 +1600,29 @@ describe('.python-version file support', () => {
     expect(result).toHaveProperty('runtime', 'python3.10');
   });
 
-  it('warns and falls back when .python-version specifies unavailable version', () => {
+  it('warns and uses the default when .python-version specifies an unavailable version', () => {
     makeMockPython('3.12');
     makeMockPython('3.13');
-    // Request 3.9 which is not installed
     const { pythonVersion: result } = selectVersion({
       constraints: [makeConstraint('3.9', '.python-version')],
     });
-    // Should fall back to default
     expect(result).toHaveProperty('runtime', 'python3.12');
-    expect(warningMessages[0]).toContain('not installed and will be ignored');
+    expect(warningMessages).toEqual([
+      expect.stringContaining('not installed and will be ignored'),
+      pythonDefaultVersionWarning,
+    ]);
   });
 
-  it('warns and falls back when .python-version specifies unrecognized version', () => {
+  it('warns and uses the default when .python-version specifies an unrecognized version', () => {
     makeMockPython('3.12');
     const { pythonVersion: result } = selectVersion({
       constraints: [makeConstraint('999', '.python-version')],
     });
-    // Should fall back to default
     expect(result).toHaveProperty('runtime', 'python3.12');
-    expect(warningMessages[0]).toContain('invalid and will be ignored');
+    expect(warningMessages).toEqual([
+      expect.stringContaining('invalid and will be ignored'),
+      pythonDefaultVersionWarning,
+    ]);
   });
 
   it('logs correct source name when using .python-version', () => {
@@ -1546,20 +1643,21 @@ describe('.python-version file support', () => {
 });
 
 describe('default Python version behavior', () => {
-  it('uses DEFAULT_PYTHON_VERSION_STRING when no version specified and default is installed', () => {
+  it('uses the default and warns about the upcoming change when no version is specified', () => {
     makeMockPython('3.13');
     makeMockPython('3.14');
     makeMockPython(DEFAULT_PYTHON_VERSION_STRING);
     const { pythonVersion: result } = selectVersion({
-      constraints: undefined,
+      constraints: [],
     });
     expect(result).toHaveProperty(
       'runtime',
       `python${DEFAULT_PYTHON_VERSION_STRING}`
     );
+    expect(warningMessages).toEqual([pythonDefaultVersionWarning]);
   });
 
-  it('falls back to latest installed when default is not installed', () => {
+  it('uses the latest installed version without warning when the default is not installed', () => {
     makeMockPython('3.13');
     makeMockPython('3.14');
     // Note: NOT installing DEFAULT_PYTHON_VERSION_STRING (3.12)
@@ -1568,6 +1666,21 @@ describe('default Python version behavior', () => {
     });
     // Should pick 3.14 as the latest installed
     expect(result).toHaveProperty('runtime', 'python3.14');
+    expect(warningMessages).toEqual([]);
+  });
+
+  it('does not warn when .python-version pins the current default', () => {
+    makeMockPython(DEFAULT_PYTHON_VERSION_STRING);
+    makeMockPython('3.14');
+    const { pythonVersion } = selectVersion({
+      constraints: [
+        makeConstraint(DEFAULT_PYTHON_VERSION_STRING, '.python-version'),
+      ],
+    });
+    expect(pythonVersion.runtime).toBe(
+      `python${DEFAULT_PYTHON_VERSION_STRING}`
+    );
+    expect(warningMessages).toEqual([]);
   });
 
   it('respects explicit version even when default is installed', () => {
@@ -1579,6 +1692,30 @@ describe('default Python version behavior', () => {
     });
     // Should pick 3.14 because it was explicitly requested
     expect(result).toHaveProperty('runtime', 'python3.14');
+    expect(warningMessages).toEqual([]);
+  });
+
+  it('warns when an older Pipfile.lock version is replaced with the default', () => {
+    makeMockPython('3.11');
+    makeMockPython(DEFAULT_PYTHON_VERSION_STRING);
+    const { pythonVersion } = resolvePythonVersion({
+      pythonPackage: {
+        requiresPython: [makeConstraint('3.11', 'Pipfile.lock')],
+        manifest: {
+          path: 'Pipfile.lock',
+          data: {},
+          origin: {
+            kind: PythonManifestConvertedKind.PipfileLock,
+            path: 'Pipfile.lock',
+          },
+        },
+      },
+      rootDir: '/tmp',
+    });
+    expect(pythonVersion.runtime).toBe(
+      `python${DEFAULT_PYTHON_VERSION_STRING}`
+    );
+    expect(warningMessages).toEqual([pythonDefaultVersionWarning]);
   });
 
   it('DEFAULT_PYTHON_VERSION_STRING constant is exported and has expected value', () => {
@@ -1626,13 +1763,14 @@ describe('getInstalledPythonsFromFilesystem', () => {
     fs.writeFileSync(path.join(binDir, 'python3.12'), '');
     fs.writeFileSync(path.join(binDir, 'python3.13'), '');
     fs.writeFileSync(path.join(binDir, 'python3.14'), '');
+    fs.writeFileSync(path.join(binDir, 'python3.15'), '');
 
     const origBuildImage = process.env.VERCEL_BUILD_IMAGE;
     process.env.VERCEL_BUILD_IMAGE = '1';
     try {
       resetInstalledPythonsCache();
       const result = getInstalledPythonsFromFilesystem(basePath);
-      expect(result).toEqual(new Set(['3.12', '3.13', '3.14']));
+      expect(result).toEqual(new Set(['3.12', '3.13', '3.14', '3.15']));
     } finally {
       if (origBuildImage === undefined) {
         delete process.env.VERCEL_BUILD_IMAGE;
@@ -1674,8 +1812,8 @@ describe('findUvOnBuildImage', () => {
   });
 });
 
-describe('fallback behavior when requested version is not installed', () => {
-  it('falls back to DEFAULT_PYTHON_VERSION_STRING when Pipfile.lock requests unavailable version', () => {
+describe('Python version selection when the requested version is not installed', () => {
+  it('uses the default when Pipfile.lock requests an unavailable version', () => {
     // Setup: 3.14, 3.13, 3.12 are installed, but NOT 3.9
     makeMockPython('3.14');
     makeMockPython('3.13');
@@ -1685,7 +1823,7 @@ describe('fallback behavior when requested version is not installed', () => {
       constraints: [makeConstraint('3.9', 'Pipfile.lock')],
     });
 
-    // Should fall back to 3.12 (the default), NOT 3.14 (the latest)
+    // Prefer the default (3.12) over the latest installed version (3.14).
     expect(result).toHaveProperty(
       'runtime',
       `python${DEFAULT_PYTHON_VERSION_STRING}`
@@ -1693,7 +1831,7 @@ describe('fallback behavior when requested version is not installed', () => {
     expect(warningMessages[0]).toContain('not installed and will be ignored');
   });
 
-  it('falls back to latest installed when requested AND default are both unavailable', () => {
+  it('uses the latest installed version when the requested version and the default are both unavailable', () => {
     // Setup: 3.14, 3.13 are installed, but NOT 3.9 or 3.12
     makeMockPython('3.14');
     makeMockPython('3.13');
@@ -1703,12 +1841,12 @@ describe('fallback behavior when requested version is not installed', () => {
       constraints: [makeConstraint('3.9', 'Pipfile.lock')],
     });
 
-    // Should fall back to 3.14 (latest installed) since 3.12 is also unavailable
+    // Use the latest installed version (3.14) because the default is unavailable.
     expect(result).toHaveProperty('runtime', 'python3.14');
     expect(warningMessages[0]).toContain('not installed and will be ignored');
   });
 
-  it('falls back to DEFAULT_PYTHON_VERSION_STRING when pyproject.toml requests unavailable version', () => {
+  it('uses the default when pyproject.toml requests an unavailable version', () => {
     // Setup: 3.14, 3.13, 3.12 are installed, but NOT 3.9
     makeMockPython('3.14');
     makeMockPython('3.13');
@@ -1718,7 +1856,7 @@ describe('fallback behavior when requested version is not installed', () => {
       constraints: [makeConstraint('==3.9', 'pyproject.toml')],
     });
 
-    // Should fall back to 3.12 (the default), NOT 3.14 (the latest)
+    // Prefer the default (3.12) over the latest installed version (3.14).
     expect(result).toHaveProperty(
       'runtime',
       `python${DEFAULT_PYTHON_VERSION_STRING}`
@@ -1793,7 +1931,7 @@ it('should select latest supported installed version and warn when invalid Piplo
   expect(result).toHaveProperty('runtime');
   expect(result.runtime).toMatch(/^python3\.\d+$/);
   expect(warningMessages).toStrictEqual([
-    'Warning: Python version "999" detected in Pipfile.lock is invalid and will be ignored. https://vercel.link/python-version',
+    'Python version "999" detected in Pipfile.lock is invalid and will be ignored. https://vercel.link/python-version',
   ]);
 });
 
@@ -2040,6 +2178,31 @@ describe('file exclusions', () => {
 
     // Should not include any excluded directories
     expect(outputFiles.some(f => f.includes(excludedDir))).toBe(false);
+  });
+
+  it('excludes the .vercel directory of a service nested under the root', async () => {
+    const result = await build({
+      workPath: mockWorkPath,
+      files: {
+        'handler.py': new FileBlob({
+          data: 'def app(environ, start_response): pass',
+        }),
+        'services/api/data.json': new FileBlob({ data: '{}' }),
+        // uv writes an empty `.git` file into its cache, and `vercel deploy
+        // --prebuilt` rejects outputs that reference it.
+        'services/api/.vercel/python/cache/uv/sdists-v9/.git': new FileBlob({
+          data: '',
+        }),
+      },
+      entrypoint: 'handler.py',
+      meta: { isDev: true },
+      config: {},
+      repoRootPath: mockWorkPath,
+    });
+
+    const outputFiles = Object.keys(getBuildOutputV3(result).files || {});
+    expect(outputFiles).toContain('services/api/data.json');
+    expect(outputFiles.some(f => f.includes('.vercel/'))).toBe(false);
   });
 
   it('should add config.excludeFiles to predefined exclusions', async () => {
@@ -3772,6 +3935,18 @@ describe('vercel.json entrypoint configuration', () => {
   });
 });
 
+function installTrio(workPath: string) {
+  const sitePackagesDir = path.join(workPath, 'site-packages');
+  const distInfoDir = path.join(sitePackagesDir, 'trio-0.30.0.dist-info');
+  fs.mkdirSync(distInfoDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(distInfoDir, 'METADATA'),
+    'Metadata-Version: 2.1\nName: trio\nVersion: 0.30.0\n'
+  );
+  fs.writeFileSync(path.join(distInfoDir, 'RECORD'), 'trio/__init__.py,,\n');
+  vi.mocked(getVenvSitePackagesDirs).mockResolvedValue([sitePackagesDir]);
+}
+
 describe('handlerFunction validation', () => {
   let mockWorkPath: string;
 
@@ -3783,6 +3958,7 @@ describe('handlerFunction validation', () => {
 
   afterEach(() => {
     vi.mocked(execa).mockReset();
+    vi.mocked(getVenvSitePackagesDirs).mockResolvedValue([]);
     if (fs.existsSync(mockWorkPath)) {
       fs.removeSync(mockWorkPath);
     }
@@ -3834,106 +4010,259 @@ describe('handlerFunction validation', () => {
     expect(result).toBeDefined();
   });
 
-  it('builds schedule scripts into one function that dispatches by name', async () => {
-    const files = {
-      'jobs/nightly.py': new FileBlob({
-        data: 'import os\nprint(os.environ["VERCEL_SCHEDULE_NAME"])\n',
-      }),
-      'jobs/hourly.py': new FileBlob({ data: 'print("hourly")\n' }),
-      'pyproject.toml': new FileBlob({
-        data: '[project]\nname = "x"\nversion = "0.0.1"\n',
-      }),
-    } as Record<string, FileBlob>;
-    const outputPath = '_vercel/schedules/default';
+  function mockScheduleIntrospection(schedules: unknown[] | string | Error) {
+    vi.mocked(execa).mockImplementation(async (_cmd, args, execaOpts) => {
+      const script = Array.isArray(args) ? args[args.length - 1] : undefined;
+      if (
+        typeof script === 'string' &&
+        script.includes('get_registered_schedules')
+      ) {
+        expect(
+          (execaOpts as { env?: Record<string, string> } | undefined)?.env
+            ?.VERCEL
+        ).toBe('1');
+        if (schedules instanceof Error) throw schedules;
+        return {
+          stdout:
+            typeof schedules === 'string'
+              ? schedules
+              : JSON.stringify(schedules),
+        } as any;
+      }
+      return { stdout: '' } as any;
+    });
+  }
 
-    const result = await build({
+  function buildScheduleModule(pyproject: string[] = []) {
+    return build({
       workPath: mockWorkPath,
-      files,
-      entrypoint: 'jobs/nightly.py',
+      files: {
+        'jobs/tasks.py': new FileBlob({
+          data: 'from vercel.schedules import schedule\n',
+        }),
+        'pyproject.toml': new FileBlob({
+          data: ['[project]', 'name = "x"', 'version = "0.0.1"', ...pyproject]
+            .join('\n')
+            .concat('\n'),
+        }),
+      },
+      entrypoint: 'jobs/tasks.py',
       meta: { isDev: false },
       config: {
-        scheduleFunction: {
-          outputPath,
-          entrypoints: [
-            {
-              entrypoint: 'jobs/nightly.py',
-              sourceFile: 'jobs/nightly.py',
-              scheduleNames: ['nightly', 'nightly-retry'],
-            },
-            {
-              entrypoint: 'jobs/hourly.py',
-              sourceFile: 'jobs/hourly.py',
-              scheduleNames: ['hourly'],
-            },
-          ],
-        },
-        functions: { 'jobs/**': { memory: 512 } },
         zeroConfig: true,
+        functions: {},
+        schedulesModule: { module: 'jobs.tasks' },
       },
       repoRootPath: mockWorkPath,
+      service: { name: 'jobs', type: 'job', trigger: 'schedule' },
     });
+  }
 
-    const v2 = getBuildOutputV2(result);
-    expect(Object.keys(v2.output)).toEqual([outputPath]);
-    const output = v2.output[outputPath] as BuildResultV3['output'];
+  it("serves a schedule module's schedules from one function", async () => {
+    mockScheduleIntrospection([
+      { name: 'reindex', cron: '0 3 * * *', timezone: null, jitter: null },
+      {
+        name: 'sync-billing',
+        cron: '*/15 * * * *',
+        timezone: 'America/New_York',
+        jitter: 2,
+      },
+    ]);
+
+    const v2 = getBuildOutputV2(await buildScheduleModule());
+
+    expect(v2.schedules).toEqual({
+      'jobs.reindex': { schedule: '0 3 * * *', function: 'schedules' },
+      'jobs.sync-billing': {
+        schedule: '*/15 * * * *',
+        timezone: 'America/New_York',
+        jitter: 2,
+        function: 'schedules',
+      },
+    });
+    expect(Object.keys(v2.output)).toEqual(['schedules']);
+    const output = v2.output.schedules as BuildResultV3['output'];
     expect(output.experimentalTriggers).toEqual([{ type: 'schedule/v1beta' }]);
-    expect(output.memory).toBe(512);
-
-    const generatedPath = getGeneratedScheduleHandlerPath(outputPath);
-    const generated = output.files?.[generatedPath] as FileBlob;
+    const generated = output.files?.[
+      GENERATED_SCHEDULE_HANDLER_PATH
+    ] as FileBlob;
     expect(generated.data.toString()).toContain(
       [
-        'app = create_schedule_scripts_app({',
-        '    "nightly": os.path.join(_root, "jobs/nightly.py"),',
-        '    "nightly-retry": os.path.join(_root, "jobs/nightly.py"),',
-        '    "hourly": os.path.join(_root, "jobs/hourly.py"),',
-        '})',
+        'importlib.import_module("jobs.tasks")',
+        'app = create_schedule_service_app("jobs", ["reindex","sync-billing"])',
       ].join('\n')
     );
     const trampoline = output.files?.['vc__handler__python.py'] as FileBlob;
     expect(trampoline.data.toString()).toContain(
-      `"__VC_HANDLER_MODULE_NAME": "${generatedPythonPathToModule(generatedPath)}"`
+      `"__VC_HANDLER_MODULE_NAME": "${generatedPythonPathToModule(GENERATED_SCHEDULE_HANDLER_PATH)}"`
     );
   });
 
-  it('matches schedule script functions config by the full path', async () => {
-    const files = {
-      'jobs/nightly.py': new FileBlob({ data: 'print("nightly")\n' }),
-      'pyproject.toml': new FileBlob({
-        data: '[project]\nname = "x"\nversion = "0.0.1"\n',
-      }),
-    } as Record<string, FileBlob>;
-    const outputPath = '_vercel/schedules/default';
+  it('serves a schedule module on the declared async library', async () => {
+    mockScheduleIntrospection([
+      { name: 'reindex', cron: '0 3 * * *', timezone: null, jitter: null },
+    ]);
+    installTrio(mockWorkPath);
 
-    const result = await build({
-      workPath: mockWorkPath,
-      files,
-      entrypoint: 'jobs/nightly.py',
-      meta: { isDev: false },
-      config: {
-        scheduleFunction: {
-          outputPath,
-          entrypoints: [
-            {
-              entrypoint: 'jobs/nightly.py',
-              sourceFile: 'jobs/nightly.py',
-              scheduleNames: ['nightly'],
-            },
-          ],
-        },
-        // Other Python builds also accept the key without `.py`; schedule
-        // scripts match `functions` keys like every other runtime.
-        functions: { 'jobs/nightly': { memory: 512 } },
-        zeroConfig: true,
-      },
-      repoRootPath: mockWorkPath,
+    const v2 = getBuildOutputV2(
+      await buildScheduleModule(['[tool.vercel]', 'async_library = "trio"'])
+    );
+
+    const output = v2.output.schedules as BuildResultV3['output'];
+    const trampoline = output.files?.['vc__handler__python.py'] as FileBlob;
+    expect(trampoline.data.toString()).toContain(
+      '"__VC_ASYNC_LIBRARY": "trio"'
+    );
+  });
+
+  it('packs schedules with the same function settings into one function', async () => {
+    const handler = (
+      name: string,
+      settings: { max_duration?: number; regions?: string[] } = {}
+    ) => ({
+      name,
+      cron: '0 3 * * *',
+      timezone: null,
+      jitter: null,
+      max_duration: settings.max_duration ?? null,
+      regions: settings.regions ?? null,
     });
+    mockScheduleIntrospection([
+      handler('reindex'),
+      handler('rebuild', { max_duration: 900, regions: ['fra1', 'cdg1'] }),
+      handler('cleanup'),
+      // Region order doesn't change where a function runs.
+      handler('export', { max_duration: 900, regions: ['cdg1', 'fra1'] }),
+      handler('rollup', { max_duration: 900 }),
+      handler('digest', { regions: ['iad1'], max_duration: 90 }),
+      handler('archive', { max_duration: 3600 }),
+      // The deployment rejects this region; it can't form a name.
+      handler('probe', { regions: ['../x'] }),
+    ]);
 
-    const output = getBuildOutputV2(result).output[
-      outputPath
-    ] as BuildResultV3['output'];
-    expect(output.memory).toBeUndefined();
-    expect(output.experimentalTriggers).toEqual([{ type: 'schedule/v1beta' }]);
+    const v2 = getBuildOutputV2(await buildScheduleModule());
+
+    const functionOf = (name: string) =>
+      (v2.schedules as Record<string, { function: string }>)[`jobs.${name}`]
+        .function;
+    expect(functionOf('reindex')).toBe('schedules');
+    expect(functionOf('cleanup')).toBe('schedules');
+    expect(functionOf('rebuild')).toBe('schedules-cdg1-fra1-15m');
+    expect(functionOf('export')).toBe('schedules-cdg1-fra1-15m');
+    expect(functionOf('rollup')).toBe('schedules-15m');
+    expect(functionOf('digest')).toBe('schedules-iad1-90s');
+    expect(functionOf('archive')).toBe('schedules-1h');
+    expect(functionOf('probe')).toMatch(/^schedules-[0-9a-f]{8}$/);
+
+    const functions = Object.entries(v2.output).map(([path, output]) => {
+      const lambda = output as BuildResultV3['output'];
+      const generated = lambda.files?.[
+        GENERATED_SCHEDULE_HANDLER_PATH
+      ] as FileBlob;
+      return {
+        path,
+        maxDuration: lambda.maxDuration,
+        regions: lambda.regions,
+        experimentalTriggers: lambda.experimentalTriggers,
+        serves: generated.data.toString().match(/"jobs", (\[.*\])/)![1],
+      };
+    });
+    const trigger = [{ type: 'schedule/v1beta' }];
+    expect(functions).toEqual([
+      {
+        path: 'schedules',
+        maxDuration: undefined,
+        regions: undefined,
+        experimentalTriggers: trigger,
+        serves: '["reindex","cleanup"]',
+      },
+      {
+        path: 'schedules-cdg1-fra1-15m',
+        maxDuration: 900,
+        regions: ['cdg1', 'fra1'],
+        experimentalTriggers: trigger,
+        serves: '["rebuild","export"]',
+      },
+      {
+        path: 'schedules-15m',
+        maxDuration: 900,
+        regions: undefined,
+        experimentalTriggers: trigger,
+        serves: '["rollup"]',
+      },
+      {
+        path: 'schedules-iad1-90s',
+        maxDuration: 90,
+        regions: ['iad1'],
+        experimentalTriggers: trigger,
+        serves: '["digest"]',
+      },
+      {
+        path: 'schedules-1h',
+        maxDuration: 3600,
+        regions: undefined,
+        experimentalTriggers: trigger,
+        serves: '["archive"]',
+      },
+      {
+        path: functionOf('probe'),
+        maxDuration: undefined,
+        regions: ['../x'],
+        experimentalTriggers: trigger,
+        serves: '["probe"]',
+      },
+    ]);
+  });
+
+  it.each([
+    ['no schedules', [], 'declares no schedules'],
+    [
+      'a name over 256 characters with its service',
+      [
+        {
+          name: 'a'.repeat(252),
+          cron: '0 3 * * *',
+          timezone: null,
+          jitter: null,
+        },
+      ],
+      'is invalid',
+    ],
+  ])('rejects a schedule module that declares %s', async (_, schedules, message) => {
+    mockScheduleIntrospection(schedules);
+
+    await expect(buildScheduleModule()).rejects.toMatchObject({
+      code: 'PYTHON_INVALID_SCHEDULE',
+      message: expect.stringContaining(message),
+    });
+  });
+
+  // The uv runner must pass the failed import's stderr on: without it the
+  // error falls back to the command, which embeds the introspection script.
+  it('names the exception when a schedule module raises on import', async () => {
+    mockScheduleIntrospection(
+      Object.assign(new Error('Command failed'), {
+        stderr: 'Traceback (most recent call last):\nValueError: boom\n',
+      })
+    );
+
+    await expect(buildScheduleModule()).rejects.toMatchObject({
+      code: 'PYTHON_INVALID_SCHEDULE',
+      message:
+        'Can\'t build schedule "jobs": importing module "jobs.tasks" raised ValueError: boom. Its traceback is above.',
+    });
+  });
+
+  it.each([
+    '[]\nbye',
+    '{}',
+  ])('rejects introspection output %j that is not a JSON array', async stdout => {
+    mockScheduleIntrospection(stdout);
+
+    await expect(buildScheduleModule()).rejects.toMatchObject({
+      code: 'PYTHON_INVALID_SCHEDULE',
+      message: expect.stringContaining('did not return a JSON array'),
+    });
   });
 
   it('throws PYTHON_HANDLER_NOT_FOUND when handlerFunction does not exist', async () => {
@@ -5094,6 +5423,82 @@ describe('pyproject subscribers', () => {
   });
 });
 
+describe('tool.vercel.async_library', () => {
+  let mockWorkPath: string;
+
+  beforeEach(() => {
+    mockWorkPath = path.join(tmpdir(), `python-async-library-${Date.now()}`);
+    fs.mkdirSync(mockWorkPath, { recursive: true });
+    makeMockPython('3.12');
+    vi.mocked(execa).mockReset();
+  });
+
+  afterEach(() => {
+    vi.mocked(getVenvSitePackagesDirs).mockResolvedValue([]);
+    if (fs.existsSync(mockWorkPath)) {
+      fs.removeSync(mockWorkPath);
+    }
+  });
+
+  async function buildWithPyproject(pyproject: string[]) {
+    const files = {
+      'app.py': new FileBlob({
+        data: 'async def app(scope, receive, send): pass\n',
+      }),
+      'pyproject.toml': new FileBlob({
+        data: ['[project]', 'name = "x"', 'version = "0.0.1"', ...pyproject]
+          .join('\n')
+          .concat('\n'),
+      }),
+    } as Record<string, FileBlob>;
+    const result = await build({
+      workPath: mockWorkPath,
+      files,
+      entrypoint: 'app.py',
+      meta: { isDev: false },
+      config: {},
+      repoRootPath: mockWorkPath,
+    });
+    const handler = getBuildOutputV3(result).files?.['vc__handler__python.py'];
+    if (!handler || !('data' in handler)) {
+      throw new Error('handler bootstrap not found');
+    }
+    return handler.data.toString();
+  }
+
+  it('passes the declared async library to the runtime', async () => {
+    installTrio(mockWorkPath);
+    const trampoline = await buildWithPyproject([
+      '[tool.vercel]',
+      'async_library = "trio"',
+    ]);
+    expect(trampoline).toContain('"__VC_ASYNC_LIBRARY": "trio"');
+  });
+
+  it('fails the build when trio is declared but not installed', async () => {
+    await expect(
+      buildWithPyproject(['[tool.vercel]', 'async_library = "trio"'])
+    ).rejects.toThrow(
+      '"tool.vercel.async_library" is "trio", but "trio" is not installed.'
+    );
+  });
+
+  it('leaves the async library unset by default', async () => {
+    const trampoline = await buildWithPyproject([]);
+    expect(trampoline).not.toContain('__VC_ASYNC_LIBRARY');
+  });
+
+  it('rejects an unrecognized async library', async () => {
+    fs.writeFileSync(
+      path.join(mockWorkPath, 'pyproject.toml'),
+      ['[tool.vercel]', 'async_library = "curio"'].join('\n')
+    );
+    await expect(getPyprojectAsyncLibrary(mockWorkPath)).rejects.toThrow(
+      '"tool.vercel.async_library" must be one of "asyncio", "trio", got "curio"'
+    );
+  });
+});
+
 describe('pyproject.toml service entrypoint', () => {
   let mockWorkPath: string;
   const mockedExeca = vi.mocked(execa);
@@ -5453,6 +5858,8 @@ describe('pyproject workflows', () => {
 
     const workflow = output[workflowPath];
     expect(workflow.handler).toBe('vc__handler__python.vc_handler');
+    expect(workflow.maxDuration).toBe('max');
+    expect(output.flask.maxDuration).toBeUndefined();
     expect(workflow.environment.VERCEL_SERVICE_TYPE).toBe('worker');
     expect(workflow.environment.VERCEL_HAS_WORKER_SERVICES).toBe('1');
     expect(workflow.experimentalTriggers).toEqual([
@@ -5483,6 +5890,7 @@ describe('pyproject workflows', () => {
     const workflowPath = getWorkflowOutputPath('flows_workflows');
     const workflow = output[workflowPath];
     expect(workflow.environment.VERCEL_SERVICE_TYPE).toBe('worker');
+    expect(workflow.maxDuration).toBe('max');
     expect(workflow.experimentalTriggers).toEqual([
       {
         type: 'queue/v2beta',
@@ -5517,6 +5925,8 @@ describe('pyproject workflows', () => {
     expect(output.flask.environment.VERCEL_HAS_WORKER_SERVICES).toBeUndefined();
     const workflow = output[workflowPath];
     expect(workflow).toBeDefined();
+    expect(workflow.maxDuration).toBe('max');
+    expect(output.flask.maxDuration).toBeUndefined();
     expect(workflow.environment.VERCEL_SERVICE_TYPE).toBeUndefined();
     expect(workflow.environment.VERCEL_HAS_WORKER_SERVICES).toBeUndefined();
     expect(workflow.experimentalTriggers).toEqual([
@@ -5565,6 +5975,7 @@ describe('pyproject workflows', () => {
     const workflowPath = getWorkflowOutputPath('flows_workflows');
     const workflow = output[workflowPath];
     expect(workflow.environment.VERCEL_SERVICE_TYPE).toBeUndefined();
+    expect(workflow.maxDuration).toBe('max');
     expect(workflow.experimentalTriggers).toEqual([
       {
         type: 'queue/v2beta',
@@ -6322,6 +6733,56 @@ describe('python version fallback logging', () => {
 
     expect(consoleLogSpy).toHaveBeenCalledWith(
       expect.stringContaining('Using Python 3.11 from .python-version')
+    );
+  });
+});
+
+describe('build step markers', () => {
+  let mockWorkPath: string;
+  let consoleLogSpy: MockInstance;
+  const originalMarkers = process.env.VERCEL_BUILD_STEP_MARKERS;
+
+  beforeEach(() => {
+    mockWorkPath = path.join(tmpdir(), `python-step-markers-${Date.now()}`);
+    fs.mkdirSync(mockWorkPath, { recursive: true });
+    makeMockPython('3.11');
+    consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    process.env.VERCEL_BUILD_STEP_MARKERS = '1';
+  });
+
+  afterEach(() => {
+    consoleLogSpy.mockRestore();
+    if (originalMarkers === undefined) {
+      delete process.env.VERCEL_BUILD_STEP_MARKERS;
+    } else {
+      process.env.VERCEL_BUILD_STEP_MARKERS = originalMarkers;
+    }
+    if (fs.existsSync(mockWorkPath)) {
+      fs.removeSync(mockWorkPath);
+    }
+  });
+
+  it('marks the install step without a custom install command', async () => {
+    const files = {
+      'handler.py': new FileBlob({
+        data: 'def app(environ, start_response): pass',
+      }),
+      'pyproject.toml': new FileBlob({
+        data: '[project]\nname = "x"\nversion = "0.0.1"\n',
+      }),
+    } as Record<string, FileBlob>;
+
+    await build({
+      workPath: mockWorkPath,
+      files,
+      entrypoint: 'handler.py',
+      meta: { isDev: false },
+      config: {},
+      repoRootPath: mockWorkPath,
+    });
+
+    expect(consoleLogSpy).toHaveBeenCalledWith(
+      '[vc:step:INSTALLING_DEPENDENCIES]'
     );
   });
 });
@@ -7223,6 +7684,134 @@ describe('custom install hooks', () => {
       )
     ).toBe(true);
   });
+
+  // https://github.com/vercel/vercel/issues/14474
+  it('installs native wheels (libsql) for the python3.12 x86_64 Linux Lambda target on local builds', async () => {
+    const mockUvSync = vi.fn(async () => {});
+    const mockUvPip = vi.fn(async () => {});
+    const mockEnsureVenv = vi.fn(async () => {});
+    const originalBuildImage = process.env.VERCEL_BUILD_IMAGE;
+    const originalBuildArch = process.env.VERCEL_BUILD_ARCH;
+    delete process.env.VERCEL_BUILD_IMAGE;
+    delete process.env.VERCEL_BUILD_ARCH;
+
+    const realBuildUtils = await vi.importActual<
+      typeof import('@vercel/build-utils')
+    >('@vercel/build-utils');
+    vi.doMock('@vercel/build-utils', () => ({
+      ...realBuildUtils,
+      execCommand: vi.fn(async () => {}),
+    }));
+
+    const realInstall =
+      await vi.importActual<typeof import('../src/install')>('../src/install');
+    vi.doMock('../src/install', () => ({
+      ...realInstall,
+      ensureUvProject: vi.fn(async () => ({
+        projectDir: '/mock/project',
+        pyprojectPath: '/mock/project/pyproject.toml',
+        lockPath: '/mock/project/uv.lock',
+      })),
+      getVenvSitePackagesDirs: vi.fn(async () => []),
+    }));
+
+    const realUtils =
+      await vi.importActual<typeof import('../src/utils')>('../src/utils');
+    vi.doMock('../src/utils', () => ({
+      ...realUtils,
+      ensureVenv: mockEnsureVenv,
+    }));
+
+    const realUv =
+      await vi.importActual<typeof import('../src/uv')>('../src/uv');
+    vi.doMock('../src/uv', () => ({
+      ...realUv,
+      UvRunner: createMockUvRunner({
+        onSync: mockUvSync,
+        onPip: mockUvPip,
+      }),
+    }));
+
+    const { build: buildWithMocks } = await import('../src/index');
+
+    const workPath = path.join(tmpdir(), `python-native-wheels-${Date.now()}`);
+    fs.mkdirSync(workPath, { recursive: true });
+
+    const files = {
+      'pyproject.toml': new FileBlob({
+        data: [
+          '[project]',
+          'name = "libsql-app"',
+          'version = "0.1.0"',
+          'requires-python = "==3.12.*"',
+          'dependencies = ["libsql", "requests"]',
+          '',
+        ].join('\n'),
+      }),
+      'handler.py': new FileBlob({
+        data: 'import libsql\n\ndef app(environ, start_response): pass',
+      }),
+    } as Record<string, FileBlob>;
+
+    let result: Awaited<ReturnType<typeof build>>;
+    try {
+      result = await buildWithMocks({
+        workPath,
+        files,
+        entrypoint: 'handler.py',
+        meta: { isDev: false },
+        config: {
+          framework: 'fastapi',
+        },
+        repoRootPath: workPath,
+      });
+    } finally {
+      if (originalBuildImage === undefined) {
+        delete process.env.VERCEL_BUILD_IMAGE;
+      } else {
+        process.env.VERCEL_BUILD_IMAGE = originalBuildImage;
+      }
+      if (originalBuildArch === undefined) {
+        delete process.env.VERCEL_BUILD_ARCH;
+      } else {
+        process.env.VERCEL_BUILD_ARCH = originalBuildArch;
+      }
+      if (fs.existsSync(workPath)) fs.removeSync(workPath);
+    }
+
+    // The venv is created with the Python 3.12 interpreter, so uv picks
+    // cp312 wheels (e.g. libsql.cpython-312-x86_64-linux-gnu.so)...
+    expect(mockEnsureVenv).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pythonVersion: expect.objectContaining({ major: 3, minor: 12 }),
+      })
+    );
+    // ...for the Lambda's x86_64 glibc platform rather than the build host's.
+    expect(mockUvSync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pythonPlatform: 'x86_64-unknown-linux-gnu',
+      })
+    );
+    const pipInstallArgs: string[][] = mockUvPip.mock.calls
+      .map(call => (call as unknown as [{ args: string[] }])[0].args)
+      .filter(args => args[0] === 'install');
+    expect(pipInstallArgs.length).toBeGreaterThan(0);
+    for (const args of pipInstallArgs) {
+      expect(args).toContain('--python-platform');
+      expect(args[args.indexOf('--python-platform') + 1]).toBe(
+        'x86_64-unknown-linux-gnu'
+      );
+    }
+
+    const output =
+      result.resultVersion === 3
+        ? getBuildOutputV3(result)
+        : getBuildOutputV2Lambda(result);
+    expect(output).toMatchObject({
+      runtime: 'python3.12',
+      architecture: 'x86_64',
+    });
+  });
 });
 
 describe('worker services dependency installation', () => {
@@ -7716,44 +8305,24 @@ describe('UV_PYTHON_DOWNLOADS environment variable protection', () => {
   });
 
   describe('getProtectedUvEnv', () => {
-    it('sets UV_PYTHON_DOWNLOADS to the configured mode by default', () => {
-      const env = getProtectedUvEnv({});
-      expect(env.UV_PYTHON_DOWNLOADS).toBe(UV_PYTHON_DOWNLOADS_MODE);
-    });
-
-    it('overrides UV_PYTHON_DOWNLOADS when user tries to set it to "auto"', () => {
-      const userEnv = { UV_PYTHON_DOWNLOADS: 'auto' };
-      const env = getProtectedUvEnv(userEnv);
-      expect(env.UV_PYTHON_DOWNLOADS).toBe(UV_PYTHON_DOWNLOADS_MODE);
-    });
-
-    it('overrides UV_PYTHON_DOWNLOADS when user tries to unset it (undefined)', () => {
-      const userEnv = { UV_PYTHON_DOWNLOADS: undefined };
-      const env = getProtectedUvEnv(userEnv);
-      expect(env.UV_PYTHON_DOWNLOADS).toBe(UV_PYTHON_DOWNLOADS_MODE);
-    });
-
-    it('overrides UV_PYTHON_DOWNLOADS when user tries to set empty string', () => {
-      const userEnv = { UV_PYTHON_DOWNLOADS: '' };
-      const env = getProtectedUvEnv(userEnv);
-      expect(env.UV_PYTHON_DOWNLOADS).toBe(UV_PYTHON_DOWNLOADS_MODE);
+    it.each([
+      {},
+      { UV_PYTHON_DOWNLOADS: '' },
+      { UV_PYTHON_DOWNLOADS: 'manual' },
+      { VERCEL_BUILD_IMAGE: '1', UV_PYTHON_DOWNLOADS: 'never' },
+    ])('forces UV_PYTHON_DOWNLOADS to automatic with %j', baseEnv => {
+      expect(getProtectedUvEnv(baseEnv).UV_PYTHON_DOWNLOADS).toBe('automatic');
     });
 
     it('overrides UV_PYTHON_DOWNLOADS from process.env', () => {
-      process.env.UV_PYTHON_DOWNLOADS = 'foobar';
+      process.env.UV_PYTHON_DOWNLOADS = 'never';
       const env = getProtectedUvEnv();
       expect(env.UV_PYTHON_DOWNLOADS).toBe(UV_PYTHON_DOWNLOADS_MODE);
     });
 
     it('preserves other environment variables from baseEnv', () => {
-      const userEnv = {
-        HOME: '/home/user',
-        UV_PYTHON_DOWNLOADS: 'auto',
-      };
-      const env = getProtectedUvEnv(userEnv);
-
+      const env = getProtectedUvEnv({ HOME: '/home/user' });
       expect(env.HOME).toBe('/home/user');
-      expect(env.UV_PYTHON_DOWNLOADS).toBe(UV_PYTHON_DOWNLOADS_MODE);
     });
 
     it('sets UV_CACHE_DIR when provided', () => {
@@ -7777,8 +8346,9 @@ describe('UV_PYTHON_DOWNLOADS environment variable protection', () => {
   });
 
   describe('createVenvEnv', () => {
-    it('sets VIRTUAL_ENV and PATH correctly while protecting uv env', () => {
-      process.env.UV_PYTHON_DOWNLOADS = 'manual';
+    it('sets VIRTUAL_ENV and PATH while protecting the uv environment', () => {
+      process.env.UV_PYTHON_DOWNLOADS = 'never';
+      process.env.VERCEL_BUILD_IMAGE = '1';
       process.env.PATH = '/usr/bin';
       const venvPath = '/path/to/venv';
       const cacheDir = getUvCacheDir('/repo');

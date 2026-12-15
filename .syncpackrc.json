@@ -13,10 +13,10 @@
   ],
   "versionGroups": [
     {
-      "label": "@types/node should be 20.11.0",
+      "label": "@types/node should be 22.19.19",
       "packages": ["**"],
       "dependencies": ["@types/node"],
-      "pinVersion": "20.11.0"
+      "pinVersion": "22.19.19"
     },
     {
       "label": "Ignore all other dependencies",

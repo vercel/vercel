@@ -135,6 +135,8 @@ type proxyTestProcess struct {
 	fatals     []ipc.UnrecoverableErrorPayload
 	collected  chan struct{}
 	logs       lockedTestBuffer
+	// In-process reactor fixtures write markers directly through their IPC client.
+	sendBarrier func(ipc.RequestContext) error
 }
 
 type lockedTestBuffer struct {
@@ -163,6 +165,7 @@ func (p *proxyTestProcess) collect(listener net.Listener) {
 	p.collectConnection(conn)
 }
 
+// Share framing and auditing between the real-main socket and reactor fixtures.
 func (p *proxyTestProcess) collectConnection(conn net.Conn) {
 	defer close(p.collected)
 	defer conn.Close()
@@ -463,19 +466,25 @@ func ipcBarrier(t testing.TB) {
 	done := make(chan struct{})
 	p.barriers[id] = done
 	p.mu.Unlock()
-	transport := &http.Transport{DisableKeepAlives: true}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
-	r, _ := http.NewRequest("GET", "http://127.0.0.1:3000"+proxyTestBarrier, nil)
-	r.Header.Set("X-Vercel-Internal-Invocation-Id", proxyTestInvocation)
-	r.Header.Set("X-Vercel-Internal-Request-Id", strconv.FormatUint(id, 10))
-	response, err := client.Do(r)
-	if err != nil {
-		t.Fatalf("IPC barrier request: %v\n%s", err, p.logs.String())
-	}
-	response.Body.Close()
-	if response.StatusCode != http.StatusNoContent {
-		t.Fatalf("IPC barrier status=%d", response.StatusCode)
+	if p.sendBarrier != nil {
+		if err := p.sendBarrier(ipc.RequestContext{InvocationID: proxyTestInvocation, RequestID: id}); err != nil {
+			t.Fatalf("IPC barrier write: %v", err)
+		}
+	} else {
+		transport := &http.Transport{DisableKeepAlives: true}
+		defer transport.CloseIdleConnections()
+		client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+		r, _ := http.NewRequest("GET", "http://127.0.0.1:3000"+proxyTestBarrier, nil)
+		r.Header.Set("X-Vercel-Internal-Invocation-Id", proxyTestInvocation)
+		r.Header.Set("X-Vercel-Internal-Request-Id", strconv.FormatUint(id, 10))
+		response, err := client.Do(r)
+		if err != nil {
+			t.Fatalf("IPC barrier request: %v\n%s", err, p.logs.String())
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusNoContent {
+			t.Fatalf("IPC barrier status=%d", response.StatusCode)
+		}
 	}
 	select {
 	case <-done:

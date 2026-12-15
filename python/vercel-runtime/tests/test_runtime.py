@@ -39,6 +39,7 @@ _COV_WRAPPER = _TEST_ROOT / "_cov_wrapper.py"
 _HIVE_IPC_WRAPPER = _TEST_ROOT / "_hive_ipc_wrapper.py"
 _LAMBDA_INVOKER = _TEST_ROOT / "fixtures" / "lambda_invoke.py"
 _FIXTURES = _TEST_ROOT / "fixtures"
+_TRIO_ENV = {"__VC_ASYNC_LIBRARY": "trio"}
 _DEADLINE_HEADER = "x-vercel-internal-deadline"
 _UNKNOWN_INTERNAL_HEADER = "X-Vercel-Internal-Unknown"
 _TIMING_HEADER = "x-vercel-internal-timing"
@@ -1127,6 +1128,99 @@ class TestASGIApp(_RuntimeTestCase):
             finally:
                 connection.close()
 
+    async def test_trio_async_library(self) -> None:
+        ep_abs, ep_rel, mod = _make_entrypoint(
+            "asgi_trio_app.py", self.tmp_path
+        )
+        async with _run_runtime(
+            entrypoint_abs=ep_abs,
+            entrypoint_rel=ep_rel,
+            module_name=mod,
+            ipc_socket_path=self.n1.socket_path,
+            extra_env={"__VC_ASYNC_LIBRARY": "trio"},
+        ):
+            ss = await self.n1.wait_for_message(
+                ServerStartedMessage, timeout=10.0
+            )
+            resp = await _http_get(ss.payload.http_port, "/")
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.read(), b"trio")
+
+            await self.n1.wait_for_message(HandlerStartedMessage, timeout=5.0)
+            await self.n1.wait_for_message(EndMessage, timeout=5.0)
+
+    async def _check_forwarded_headers(self, extra_env: dict[str, str]) -> None:
+        ep_abs, ep_rel, mod = _make_entrypoint(
+            "asgi_scope_app.py", self.tmp_path
+        )
+        async with _run_runtime(
+            entrypoint_abs=ep_abs,
+            entrypoint_rel=ep_rel,
+            module_name=mod,
+            ipc_socket_path=self.n1.socket_path,
+            extra_env=extra_env,
+        ):
+            ss = await self.n1.wait_for_message(
+                ServerStartedMessage, timeout=10.0
+            )
+            resp = await _http_get(
+                ss.payload.http_port,
+                "/",
+                headers={
+                    "x-forwarded-proto": "https",
+                    "x-forwarded-for": "203.0.113.7",
+                },
+            )
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(
+                json.loads(resp.read()),
+                {"scheme": "https", "client": "203.0.113.7"},
+            )
+            await self.n1.wait_for_message(EndMessage, timeout=5.0)
+
+    async def test_asgi_trusts_forwarded_headers_from_the_proxy(
+        self,
+    ) -> None:
+        await self._check_forwarded_headers({})
+
+    async def test_trio_trusts_forwarded_headers_from_the_proxy(
+        self,
+    ) -> None:
+        await self._check_forwarded_headers(_TRIO_ENV)
+
+    async def _check_app_exception_is_logged(
+        self, extra_env: dict[str, str]
+    ) -> None:
+        ep_abs, ep_rel, mod = _make_entrypoint(
+            "asgi_scope_app.py", self.tmp_path
+        )
+        async with _run_runtime(
+            entrypoint_abs=ep_abs,
+            entrypoint_rel=ep_rel,
+            module_name=mod,
+            ipc_socket_path=self.n1.socket_path,
+            extra_env=extra_env,
+        ):
+            ss = await self.n1.wait_for_message(
+                ServerStartedMessage, timeout=10.0
+            )
+            resp = await _http_get(ss.payload.http_port, "/raise")
+            self.assertEqual(resp.status, 500)
+            resp.read()
+            log = await self.n1.wait_for_message(LogMessage, timeout=5.0)
+            self.assertEqual(log.payload.level, "error")
+            self.assertIn(
+                "RuntimeError: asgi scope app failure",
+                base64.b64decode(log.payload.message).decode(),
+            )
+            await self.n1.wait_for_message(EndMessage, timeout=5.0)
+
+    async def test_asgi_logs_unhandled_app_exceptions(self) -> None:
+        await self._check_app_exception_is_logged({})
+
+    async def test_trio_logs_unhandled_app_exceptions(self) -> None:
+        await self._check_app_exception_is_logged(_TRIO_ENV)
+
     async def test_asgi_requests_ping_and_lifecycle(
         self,
     ) -> None:
@@ -2114,6 +2208,7 @@ class TestServerStartedAfterLifespan(_RuntimeTestCase):
         *,
         startup_seconds: float,
         on_hive: bool,
+        extra_env: dict[str, str] | None = None,
     ) -> tuple[ServerStartedMessage, bool, int]:
         """Boot the slow-lifespan app.
 
@@ -2133,6 +2228,7 @@ class TestServerStartedAfterLifespan(_RuntimeTestCase):
             extra_env={
                 "LIFESPAN_MARKER_PATH": str(marker),
                 "LIFESPAN_STARTUP_SECONDS": str(startup_seconds),
+                **(extra_env or {}),
             },
             on_hive=on_hive,
         ):
@@ -2153,6 +2249,26 @@ class TestServerStartedAfterLifespan(_RuntimeTestCase):
         self.assertGreaterEqual(ss.payload.init_duration, 500)
         self.assertEqual(status, 200)
 
+    async def test_trio_hive_waits_for_lifespan_startup(self) -> None:
+        ss, lifespan_done, status = await self._boot_slow_lifespan(
+            startup_seconds=0.5, on_hive=True, extra_env=_TRIO_ENV
+        )
+
+        self.assertTrue(lifespan_done)
+        self.assertGreaterEqual(ss.payload.init_duration, 500)
+        self.assertEqual(status, 200)
+
+    async def test_trio_announces_before_lifespan_startup_off_hive(
+        self,
+    ) -> None:
+        ss, lifespan_done, status = await self._boot_slow_lifespan(
+            startup_seconds=1.5, on_hive=False, extra_env=_TRIO_ENV
+        )
+
+        self.assertFalse(lifespan_done)
+        self.assertLess(ss.payload.init_duration, 1500)
+        self.assertEqual(status, 200)
+
     async def test_announces_before_lifespan_startup_off_hive(self) -> None:
         ss, lifespan_done, status = await self._boot_slow_lifespan(
             startup_seconds=1.5, on_hive=False
@@ -2163,6 +2279,16 @@ class TestServerStartedAfterLifespan(_RuntimeTestCase):
         self.assertEqual(status, 200)
 
     async def test_failed_lifespan_startup_is_unrecoverable(self) -> None:
+        await self._check_failed_lifespan_startup_is_unrecoverable({})
+
+    async def test_trio_failed_lifespan_startup_is_unrecoverable(
+        self,
+    ) -> None:
+        await self._check_failed_lifespan_startup_is_unrecoverable(_TRIO_ENV)
+
+    async def _check_failed_lifespan_startup_is_unrecoverable(
+        self, extra_env: dict[str, str]
+    ) -> None:
         ep_abs, ep_rel, mod = _make_entrypoint(
             "asgi_lifespan_startup_failed.py", self.tmp_path
         )
@@ -2171,6 +2297,7 @@ class TestServerStartedAfterLifespan(_RuntimeTestCase):
             entrypoint_rel=ep_rel,
             module_name=mod,
             ipc_socket_path=self.n1.socket_path,
+            extra_env=extra_env,
             on_hive=True,
         ) as proc:
             msg = await self.n1.wait_for_message(
@@ -2507,6 +2634,20 @@ class TestLambdaWSGI(_LambdaTestCase):
 
 class TestLambdaASGI(_LambdaTestCase):
     """Legacy Lambda mode with ASGI app."""
+
+    async def test_trio_async_library(self) -> None:
+        ep_abs, ep_rel, mod = _make_entrypoint(
+            "asgi_trio_app.py", self.tmp_path
+        )
+        result = await _invoke_lambda(
+            entrypoint_abs=ep_abs,
+            entrypoint_rel=ep_rel,
+            module_name=mod,
+            event=_lambda_event("GET", "/"),
+            extra_env={"__VC_ASYNC_LIBRARY": "trio"},
+        )
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(get_body(result), "trio")
 
     async def test_get_request(self) -> None:
         ep_abs, ep_rel, mod = _make_entrypoint("asgi_app.py", self.tmp_path)

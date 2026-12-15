@@ -490,29 +490,44 @@ it('extractAndExecuteLambda throws with invalid code', async () => {
 });
 
 it('uses the natural index output for an isolated V2 service', async () => {
-  const fixtureName = '01-express-index-ts-esm';
-  const fixtureSource = join(__dirname, 'fixtures', fixtureName);
-  const { workDir } = await getWorkDir(fixtureName, fixtureSource);
+  // This checks output names, not framework installation. A dependency-free
+  // handler keeps registry/Windows install latency out of the test deadline.
+  const workDir = await realpath(
+    await mkdtemp(join(tmpdir(), 'isolated-v2-service-'))
+  );
+  try {
+    await writeFile(
+      join(workDir, 'package.json'),
+      JSON.stringify({ name: 'isolated-v2-service', type: 'module' })
+    );
+    await writeFile(
+      join(workDir, 'index.js'),
+      'export default (req, res) => res.end("hello");'
+    );
 
-  const result = (await build({
-    files: {},
-    workPath: workDir,
-    config: {
-      ...defaultConfig,
-      serviceName: 'js-api',
-    },
-    meta,
-    entrypoint: 'package.json',
-    repoRootPath: workDir,
-    service: { name: 'js-api' },
-  })) as BuildResultV2Typical;
+    const result = (await build({
+      files: {},
+      workPath: workDir,
+      config: {
+        ...defaultConfig,
+        projectSettings: { installCommand: '' },
+        serviceName: 'js-api',
+      },
+      meta,
+      entrypoint: 'package.json',
+      repoRootPath: workDir,
+      service: { name: 'js-api' },
+    })) as BuildResultV2Typical;
 
-  const lambda = result.output.index as unknown as NodejsLambda;
-  expect(result.routes?.some(route => route.dest === '/index')).toBe(true);
-  expect(result.output.index).toBeDefined();
-  expect(result.output['_svc/js-api/index']).toBeUndefined();
-  expect(result.output['/_svc/js-api/index']).toBeUndefined();
-  expect(lambda.handler).toBe('index.mjs');
+    const lambda = result.output.index as unknown as NodejsLambda;
+    expect(result.routes?.some(route => route.dest === '/index')).toBe(true);
+    expect(result.output.index).toBeDefined();
+    expect(result.output['_svc/js-api/index']).toBeUndefined();
+    expect(result.output['/_svc/js-api/index']).toBeUndefined();
+    expect(lambda.handler).toBe('index.mjs');
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
 }, 30000);
 
 it('rejects a service whose entrypoint sets the Edge runtime', async () => {
@@ -862,6 +877,9 @@ const extractAndExecuteLambda = async (
   await new Promise<void>((resolve, reject) => {
     const fakeLambdaProcess = execa('node', [handlerPath], {
       cwd: unzipPath,
+      // Servers that listen on `PORT || 3000` get a free port instead, since
+      // other packages' tests may hold port 3000 on the same CI runner.
+      env: { PORT: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
@@ -937,9 +955,21 @@ const extractLambda = async (
   // When extractDirectly is true, extract to dir directly (for debug output)
   // Otherwise, extract to dir/lambda subfolder
   const unzipPath = extractDirectly ? dir : join(dir, 'lambda');
-  await execa('unzip', ['-o', lambdaZipPath, '-d', unzipPath], {
-    stdio: 'ignore',
-  });
+  if (process.platform === 'win32') {
+    const tar = join(
+      process.env.SystemRoot || 'C:\\Windows',
+      'System32',
+      'tar.exe'
+    );
+    await mkdir(unzipPath, { recursive: true });
+    await execa(tar, ['-xf', lambdaZipPath, '-C', unzipPath], {
+      stdio: 'ignore',
+    });
+  } else {
+    await execa('unzip', ['-o', lambdaZipPath, '-d', unzipPath], {
+      stdio: 'ignore',
+    });
+  }
 
   return {
     unzipPath,

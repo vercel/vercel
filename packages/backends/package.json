@@ -1,6 +1,6 @@
 {
   "name": "@vercel/backends",
-  "version": "23.0.0",
+  "version": "36.0.0",
   "license": "Apache-2.0",
   "main": "./dist/index.mjs",
   "homepage": "https://vercel.com/docs",
@@ -25,14 +25,17 @@
     "vitest": "tsdown && vitest",
     "type-check": "tsc --noEmit",
     "test-unit": "vitest run --config ../../vitest.config.mts test/unit.",
+    "test-e2e": "vitest run --config ../../vitest.e2e.config.mts test/e2e.test.ts",
+    "test-e2e-builder": "pnpm run test-e2e",
     "test": "vitest run --config ../../vitest.config.mts"
   },
   "files": [
     "dist",
-    "templates"
+    "templates",
+    "CHANGELOG.md"
   ],
   "dependencies": {
-    "@vercel/nft": "1.10.0",
+    "@vercel/nft": "1.11.2",
     "@vercel/static-config": "workspace:*",
     "execa": "3.2.0",
     "fs-extra": "11.1.0",
@@ -44,7 +47,7 @@
     "srvx": "0.11.16",
     "ts-morph": "12.0.0",
     "tsx": "4.21.0",
-    "zod": "3.22.4"
+    "zod": "4.6.7"
   },
   "peerDependencies": {
     "@vercel/build-utils": "workspace:*"
@@ -54,7 +57,7 @@
     "@types/express": "5.0.3",
     "@types/fs-extra": "11",
     "@types/js-yaml": "3.12.1",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "hono": "4.10.1",
     "tsdown": "0.16.3",
     "vite": "^6.4.3",

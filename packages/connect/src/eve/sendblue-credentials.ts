@@ -36,6 +36,6 @@ export function connectSendblueCredentials(
 ): ConnectSendblueCredentials {
   return {
     ...createConnectSendblueConfig(connector, params, options),
-    webhookVerifier: createConnectWebhookVerifier(),
+    webhookVerifier: createConnectWebhookVerifier({ connector }),
   };
 }

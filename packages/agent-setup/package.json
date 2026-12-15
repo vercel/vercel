@@ -1,10 +1,10 @@
 {
   "name": "@vercel/agent-setup",
-  "version": "0.1.0",
-  "private": true,
+  "version": "1.1.0",
   "description": "Headless setup for coding agents: point them at AI Gateway and write their MCP server configs, with previews, backups and install receipts",
   "license": "Apache-2.0",
   "author": "Vercel",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -23,7 +23,7 @@
     "directory": "packages/agent-setup"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">= 22"
   },
   "scripts": {
     "build": "node ../../utils/build.mjs",
@@ -37,13 +37,13 @@
     "CHANGELOG.md"
   ],
   "dependencies": {
-    "js-yaml": "4.1.1",
+    "js-yaml": "4.3.2",
     "jsonc-parser": "3.3.1",
-    "smol-toml": "1.5.2"
+    "smol-toml": "1.9.1"
   },
   "devDependencies": {
     "@types/js-yaml": "4.0.9",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "vite": "^6.4.3",
     "vitest": "^4.1.10"
   }

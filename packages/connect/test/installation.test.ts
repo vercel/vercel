@@ -88,6 +88,24 @@ describe('experimental_startInstallation', () => {
     });
   });
 
+  it('sends the headers of a header function', async () => {
+    // The mock counts the calls of earlier tests in this file.
+    vi.mocked(getVercelOidcToken).mockClear();
+    fetchMock.mockResolvedValueOnce(installationResponse());
+    const getAuthHeaders = vi.fn(async () => ({
+      authorization: 'Bearer vca_function',
+    }));
+
+    await experimental_startInstallation(CONNECTOR, {}, { getAuthHeaders });
+
+    expect(getVercelOidcToken).not.toHaveBeenCalled();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(getAuthHeaders).toHaveBeenCalledWith('POST', url);
+    expect(init.headers).toMatchObject({
+      authorization: 'Bearer vca_function',
+    });
+  });
+
   it('uses the Vercel OIDC token when no explicit token is provided', async () => {
     fetchMock.mockResolvedValueOnce(installationResponse());
 

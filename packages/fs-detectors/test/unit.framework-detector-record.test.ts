@@ -1,5 +1,5 @@
 import { frameworkList } from '@vercel/frameworks';
-import { detectFrameworkRecord } from '../src';
+import { detectFrameworkRecord, detectFrameworks } from '../src';
 import VirtualFilesystem from './virtual-file-system';
 
 describe('detectFrameworkRecord', () => {
@@ -359,5 +359,57 @@ describe('detectFrameworkRecord', () => {
 
     const framework = await detectFrameworkRecord({ fs, frameworkList });
     expect(framework?.slug).toBe('nestjs');
+  });
+
+  describe('NestJS supersedes its platform adapters', () => {
+    const nestMain =
+      'import { NestFactory } from "@nestjs/core";\nimport { AppModule } from "./app.module";\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  await app.listen(3000);\n}\nbootstrap();';
+
+    it.each([
+      [
+        'express wrapper in src/index.ts',
+        { '@nestjs/core': 'latest', express: 'latest' },
+        {
+          'src/main.ts': nestMain,
+          'src/index.ts':
+            'import express from "express";\nimport { NestFactory } from "@nestjs/core";',
+        },
+      ],
+      [
+        'express-only src/app.ts',
+        { '@nestjs/core': 'latest', express: 'latest' },
+        {
+          'src/main.ts': nestMain,
+          'src/app.ts': 'import express from "express";',
+        },
+      ],
+      [
+        'root server.ts importing express and nest',
+        { '@nestjs/core': 'latest', express: 'latest' },
+        {
+          'server.ts':
+            'import express from "express";\nimport { NestFactory } from "@nestjs/core";',
+        },
+      ],
+      [
+        'fastify import in src/server.ts',
+        { '@nestjs/core': 'latest', fastify: 'latest' },
+        {
+          'src/main.ts': nestMain,
+          'src/server.ts': 'import Fastify from "fastify";',
+        },
+      ],
+    ])('detects only NestJS with %s', async (_name, dependencies, files) => {
+      const fs = new VirtualFilesystem({
+        'package.json': JSON.stringify({ dependencies }),
+        ...files,
+      });
+
+      const framework = await detectFrameworkRecord({ fs, frameworkList });
+      expect(framework?.slug).toBe('nestjs');
+
+      const frameworks = await detectFrameworks({ fs, frameworkList });
+      expect(frameworks.map(f => f.slug)).toEqual(['nestjs']);
+    });
   });
 });

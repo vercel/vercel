@@ -37,6 +37,46 @@ describe('getLambdaOptionsFromFunction', () => {
     });
   });
 
+  it.each([
+    'triggers',
+    'experimentalTriggers',
+  ] as const)('returns %s as experimentalTriggers', async key => {
+    const options = await getLambdaOptionsFromFunction({
+      sourceFile: 'api/user.js',
+      config: {
+        functions: {
+          'api/*.js': { [key]: [{ type: 'queue/v2beta', topic: 'orders' }] },
+        },
+      },
+    });
+
+    expect(options.experimentalTriggers).toEqual([
+      {
+        type: 'queue/v2beta',
+        topic: 'orders',
+        consumer: sanitizeConsumerName('api/*.js'),
+      },
+    ]);
+  });
+
+  it('rejects a function that sets both triggers and experimentalTriggers', async () => {
+    await expect(
+      getLambdaOptionsFromFunction({
+        sourceFile: 'api/user.js',
+        config: {
+          functions: {
+            'api/*.js': {
+              triggers: [{ type: 'schedule/v1beta' }],
+              experimentalTriggers: [{ type: 'schedule/v1beta' }],
+            },
+          },
+        },
+      })
+    ).rejects.toThrow(
+      'functions["api/*.js"] cannot set both `triggers` and `experimentalTriggers`'
+    );
+  });
+
   it('returns matching function options with maxDuration set to "max"', async () => {
     const config: Pick<Config, 'functions'> = {
       functions: {
@@ -56,6 +96,35 @@ describe('getLambdaOptionsFromFunction', () => {
       memory: 1024,
       maxDuration: 'max',
     });
+  });
+
+  it('returns the perimeter of the first matching pattern', async () => {
+    const config: Pick<Config, 'functions'> = {
+      functions: {
+        'api/private/*.js': {
+          perimeter: 'pmtr_0123456789abcdefghijklmnopqr',
+        },
+        'api/**/*.js': {
+          maxDuration: 60,
+        },
+      },
+    };
+
+    const [privateOptions, publicOptions] = await Promise.all([
+      getLambdaOptionsFromFunction({
+        sourceFile: 'api/private/user.js',
+        config,
+      }),
+      getLambdaOptionsFromFunction({
+        sourceFile: 'api/public/user.js',
+        config,
+      }),
+    ]);
+
+    expect(privateOptions.perimeter).toBe('pmtr_0123456789abcdefghijklmnopqr');
+    expect(privateOptions.maxDuration).toBeUndefined();
+    expect(publicOptions.perimeter).toBeUndefined();
+    expect(publicOptions.maxDuration).toBe(60);
   });
 
   it('returns empty object when no function config matches', async () => {
@@ -190,6 +259,61 @@ describe('getLambdaOptionsFromFunction', () => {
           functions: {
             'jobs/*.ts': {
               experimentalTriggers: [{ type: 'queue/v2beta', topic: 'orders' }],
+            },
+          },
+        },
+        isScheduleEntrypoint: true,
+      })
+    ).rejects.toThrow('conflicts with the schedule entrypoint trigger');
+  });
+
+  it.each([
+    'triggers',
+    'experimentalTriggers',
+  ] as const)('preserves the bare queue/v1 marker from %s', async key => {
+    const options = await getLambdaOptionsFromFunction({
+      sourceFile: 'api/worker.ts',
+      config: {
+        functions: {
+          'api/worker.ts': {
+            [key]: [{ type: 'queue/v1' }],
+          },
+        },
+      },
+    });
+
+    expect(options.experimentalTriggers).toEqual([{ type: 'queue/v1' }]);
+  });
+
+  it.each([
+    'triggers',
+    'experimentalTriggers',
+  ] as const)('rejects mixing the queue/v1 marker with legacy triggers in %s', async key => {
+    await expect(
+      getLambdaOptionsFromFunction({
+        sourceFile: 'api/worker.ts',
+        config: {
+          functions: {
+            'api/worker.ts': {
+              [key]: [
+                { type: 'queue/v1' },
+                { type: 'queue/v2beta', topic: 'orders' },
+              ],
+            },
+          },
+        },
+      })
+    ).rejects.toThrow(`.${key} must contain only one item when using queue/v1`);
+  });
+
+  it('rejects bare queue triggers on a schedule entrypoint', async () => {
+    await expect(
+      getLambdaOptionsFromFunction({
+        sourceFile: 'jobs/nightly.ts',
+        config: {
+          functions: {
+            'jobs/*.ts': {
+              experimentalTriggers: [{ type: 'queue/v1' }],
             },
           },
         },

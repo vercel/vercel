@@ -1,10 +1,20 @@
 import { posix as posixPath } from 'path';
-import { isNodeBackendFramework } from '@vercel/build-utils';
+import {
+  DOCKERFILE_STAGE_HINT,
+  getVcrImageProblem,
+  isNodeBackendFramework,
+  isValidDockerfileStage,
+  normalizeVcrImageRef,
+  SERVICE_IMAGE_BUILD_SETTINGS,
+  SERVICE_NAME_PATTERN,
+  splitDockerfileEntrypoint,
+} from '@vercel/build-utils';
 import { frameworkList } from '@vercel/frameworks';
 import type {
   ExperimentalServiceV2,
   ExperimentalServiceV2Config,
   ExperimentalServicesV2,
+  ServiceConfig,
   ServiceDetectionError,
   ServiceRuntime,
 } from './types';
@@ -35,11 +45,20 @@ import {
 } from './resolve';
 import { hasFile } from './utils';
 import type { DetectorFilesystem } from '../detectors/filesystem';
+import {
+  escapeMinimatchPath,
+  parseProxyEntrypoint,
+  validateProxy,
+  validateProxyConfig,
+  validateResolvedProxy,
+  VERCEL_PLATFORM_FILES,
+  type ProxyValidationOptions,
+} from '../detect-builders';
 
 const frameworksBySlug = new Map(frameworkList.map(f => [f.slug, f]));
 
 const MAX_SERVICE_NAME_LENGTH = 64;
-const SERVICE_NAME_REGEX = /^[a-z]([a-z_-]*[a-z])?$/;
+const SERVICE_NAME_REGEX = new RegExp(SERVICE_NAME_PATTERN);
 
 function isValidServiceName(name: string): boolean {
   return (
@@ -48,7 +67,7 @@ function isValidServiceName(name: string): boolean {
 }
 
 function getInvalidServiceNameMessage(name: string): string {
-  return `Service name "${name}" is invalid. Names must be 1-${MAX_SERVICE_NAME_LENGTH} characters, start and end with a lowercase letter, and contain only lowercase letters, hyphens, and underscores.`;
+  return `Service name "${name}" is invalid. Names must be 1-${MAX_SERVICE_NAME_LENGTH} characters, start with a lowercase letter, end with a lowercase letter or digit, and contain only lowercase letters, digits, hyphens, and underscores.`;
 }
 
 /**
@@ -104,10 +123,13 @@ async function resolveContainerServiceV2(
 
   const entrypoint = config.entrypoint;
   let dockerfile: string | undefined;
+  let buildTarget: string | undefined;
   if (typeof entrypoint === 'string') {
+    // `Dockerfile#worker` builds the `worker` stage of `Dockerfile`.
+    const { path, buildTarget: stage } = splitDockerfileEntrypoint(entrypoint);
     // An explicit entrypoint must name a Dockerfile/Containerfile; there is no
     // longer any prebuilt-image-reference entrypoint.
-    if (!isDockerfileEntrypoint(entrypoint)) {
+    if (!isDockerfileEntrypoint(path)) {
       return {
         error: {
           code: 'INVALID_SERVICE_CONFIG',
@@ -116,7 +138,17 @@ async function resolveContainerServiceV2(
         },
       };
     }
-    dockerfile = posixPath.normalize(entrypoint);
+    if (stage !== undefined && !isValidDockerfileStage(stage)) {
+      return {
+        error: {
+          code: 'INVALID_SERVICE_CONFIG',
+          message: `Container service "${name}" has invalid "entrypoint" "${entrypoint}". ${DOCKERFILE_STAGE_HINT}`,
+          serviceName: name,
+        },
+      };
+    }
+    dockerfile = posixPath.normalize(path);
+    buildTarget = stage;
   } else {
     // No entrypoint: auto-detect one of the blessed Dockerfile candidates in
     // the service root.
@@ -139,6 +171,16 @@ async function resolveContainerServiceV2(
     ? dockerfile
     : posixPath.join(normalizedRoot, dockerfile);
 
+  const proxyError = await validateServiceProxy(
+    name,
+    config,
+    serviceFs,
+    undefined
+  );
+  if (proxyError) {
+    return { error: proxyError };
+  }
+
   const builderConfig: Record<string, unknown> = { zeroConfig: true };
   if (!isRoot) {
     builderConfig.workspace = normalizedRoot;
@@ -146,6 +188,12 @@ async function resolveContainerServiceV2(
   const command = normalizeContainerCommand(config.command);
   if (command) {
     builderConfig.command = command;
+  }
+  if (buildTarget) {
+    builderConfig.buildTarget = buildTarget;
+  }
+  if (typeof config.publishContainerImages === 'boolean') {
+    builderConfig.publishContainerImages = config.publishContainerImages;
   }
 
   return {
@@ -163,6 +211,7 @@ async function resolveContainerServiceV2(
       },
       bindings: config.bindings,
       functions: config.functions,
+      proxy: config.proxy,
       headers: config.headers,
       redirects: config.redirects,
       rewrites: config.rewrites,
@@ -171,6 +220,48 @@ async function resolveContainerServiceV2(
       trailingSlash: config.trailingSlash,
     },
   };
+}
+
+/**
+ * Validate a service's `proxy` the way a project's top-level `proxy` is
+ * validated, with the service root standing in for the project root and the
+ * service's framework for the project's.
+ */
+async function validateServiceProxy(
+  name: string,
+  config: ServiceConfig,
+  serviceFs: DetectorFilesystem,
+  framework: string | undefined
+): Promise<ServiceDetectionError | null> {
+  const { proxy } = config;
+  if (!proxy) {
+    return null;
+  }
+
+  const validationOptions: ProxyValidationOptions = {
+    field: `services.${name}.proxy`,
+    level: 'service',
+  };
+  const toServiceError = (error: { code: string; message: string }) => ({
+    code: error.code.toUpperCase(),
+    message: error.message,
+    serviceName: name,
+  });
+  // Check the entrypoint before looking it up in the service.
+  const configError = validateProxyConfig(proxy, validationOptions);
+  if (configError) {
+    return toServiceError(configError);
+  }
+  const { file } = parseProxyEntrypoint(proxy.entrypoint);
+  const files = (await hasFile(serviceFs, file)) ? [file] : [];
+  const error =
+    validateProxy({ proxy }, files, framework, validationOptions) ??
+    validateResolvedProxy(
+      { source: 'vercel-config', entrypoint: proxy.entrypoint, file },
+      framework,
+      validationOptions
+    );
+  return error ? toServiceError(error) : null;
 }
 
 export function validateServiceConfigV2(
@@ -191,25 +282,29 @@ export function validateServiceConfigV2(
       serviceName: name,
     };
   }
-  if (typeof config.root !== 'string' || config.root.length === 0) {
+  if (config.image !== undefined) {
+    const imageError = validateImageServiceConfigV2(name, config);
+    if (imageError) return imageError;
+  } else if (typeof config.root !== 'string' || config.root.length === 0) {
     return {
       code: 'MISSING_ROOT',
-      message: `Service "${name}" must specify a "root".`,
+      message: `Service "${name}" must specify a "root" or an "image".`,
       serviceName: name,
     };
   }
-  const normalizedRoot = posixPath.normalize(config.root);
+  const root = config.root ?? '.';
+  const normalizedRoot = posixPath.normalize(root);
   if (normalizedRoot.startsWith('/')) {
     return {
       code: 'INVALID_ROOT',
-      message: `Service "${name}" has invalid "root" "${config.root}". Must be a relative path.`,
+      message: `Service "${name}" has invalid "root" "${root}". Must be a relative path.`,
       serviceName: name,
     };
   }
   if (normalizedRoot === '..' || normalizedRoot.startsWith('../')) {
     return {
       code: 'INVALID_ROOT',
-      message: `Service "${name}" has invalid "root" "${config.root}". Must not escape the project root.`,
+      message: `Service "${name}" has invalid "root" "${root}". Must not escape the project root.`,
       serviceName: name,
     };
   }
@@ -242,6 +337,97 @@ export function validateServiceConfigV2(
   return null;
 }
 
+function validateImageServiceConfigV2(
+  name: string,
+  config: ExperimentalServiceV2Config
+): ServiceDetectionError | null {
+  const invalid = (message: string): ServiceDetectionError => ({
+    code: 'INVALID_SERVICE_CONFIG',
+    message,
+    serviceName: name,
+  });
+  const imageProblem = getVcrImageProblem(config.image);
+  if (imageProblem) {
+    return invalid(`Service "${name}" has invalid "image": it ${imageProblem}`);
+  }
+  const conflicts = SERVICE_IMAGE_BUILD_SETTINGS.filter(
+    field => config[field] !== undefined
+  );
+  if (conflicts.length > 0) {
+    const fields = conflicts.map(field => `"${field}"`).join(', ');
+    return invalid(
+      `Service "${name}" sets "image", so it isn't built and can't set ${fields}.`
+    );
+  }
+  if (config.runtime !== undefined && config.runtime !== 'container') {
+    return invalid(
+      `Service "${name}" sets "image", so its "runtime" can only be "container".`
+    );
+  }
+  if (config.functions !== undefined) {
+    return invalid(
+      `Service "${name}" sets "image", so it can't set "functions". The functions configuration isn't supported for image services.`
+    );
+  }
+  if (config.proxy !== undefined) {
+    return invalid(
+      `Service "${name}" sets "image", so it can't set "proxy". A proxy isn't supported for image services.`
+    );
+  }
+  return null;
+}
+
+/**
+ * Resolve a service that runs a prebuilt image. It builds through
+ * `@vercel/container` like a Dockerfile service, which passes `config.handler`
+ * through as the image instead of building one.
+ */
+function resolveImageServiceV2(
+  name: string,
+  config: ExperimentalServiceV2Config & { image: string },
+  normalizedRoot: string
+): { service: ExperimentalServiceV2 } {
+  const isRoot = normalizedRoot === '.';
+  const command = normalizeContainerCommand(config.command);
+  // An untagged ref means `:latest`; Build Output carries it explicitly.
+  const image = normalizeVcrImageRef(config.image);
+  const builderConfig: Record<string, unknown> = {
+    zeroConfig: true,
+    handler: image,
+  };
+  if (!isRoot) {
+    builderConfig.workspace = normalizedRoot;
+  }
+  if (command) {
+    builderConfig.command = command;
+  }
+
+  return {
+    service: {
+      schema: 'experimentalServicesV2',
+      name,
+      root: normalizedRoot,
+      runtime: 'container',
+      image,
+      command,
+      builder: {
+        // Names no file, but must be unique per build and must not look like a
+        // Dockerfile.
+        src: posixPath.join(normalizedRoot, `.vercel/images/${name}/<image>`),
+        use: '@vercel/container',
+        config: builderConfig,
+      },
+      bindings: config.bindings,
+      headers: config.headers,
+      redirects: config.redirects,
+      rewrites: config.rewrites,
+      routes: config.routes,
+      cleanUrls: config.cleanUrls,
+      trailingSlash: config.trailingSlash,
+    },
+  };
+}
+
 export async function resolveConfiguredServiceV2(
   name: string,
   config: ExperimentalServiceV2Config,
@@ -250,7 +436,17 @@ export async function resolveConfiguredServiceV2(
   // `posixPath.normalize` preserves trailing slashes ("frontend/" stays
   // "frontend/"), which double-prefixes builder paths downstream. Strip it so
   // "frontend/" and "frontend" resolve identically.
-  const normalizedRoot = stripTrailingSlash(posixPath.normalize(config.root));
+  const normalizedRoot = stripTrailingSlash(
+    posixPath.normalize(config.root ?? '.')
+  );
+
+  if (config.image !== undefined) {
+    return resolveImageServiceV2(
+      name,
+      { ...config, image: config.image },
+      normalizedRoot
+    );
+  }
 
   // Scope the filesystem to the service root for entrypoint/framework detection
   // (and container Dockerfile auto-detection). A root of "." is the project root
@@ -271,7 +467,9 @@ export async function resolveConfiguredServiceV2(
   const isContainer =
     config.runtime === 'container' ||
     (typeof config.entrypoint === 'string' &&
-      isDockerfileEntrypoint(config.entrypoint));
+      isDockerfileEntrypoint(
+        splitDockerfileEntrypoint(config.entrypoint).path
+      ));
   if (isContainer) {
     return resolveContainerServiceV2(name, config, normalizedRoot, serviceFs);
   }
@@ -463,6 +661,34 @@ export async function resolveConfiguredServiceV2(
   if (builderUse === '@vercel/backends') {
     builderConfig.serviceName = name;
   }
+  const proxyError = await validateServiceProxy(
+    name,
+    config,
+    serviceFs,
+    framework
+  );
+  if (proxyError) {
+    return { error: proxyError };
+  }
+  // Static builders publish the files in the service as static assets. A
+  // proxy file is source code that is built into a function. Exclude it so
+  // that its source can't be downloaded.
+  const proxyFileExclusions = config.proxy
+    ? [escapeMinimatchPath(parseProxyEntrypoint(config.proxy.entrypoint).file)]
+    : [];
+  if (builderUse === '@vercel/static') {
+    // Also exclude platform files, the same as for static projects without
+    // services.
+    builderConfig.excludeFiles = [
+      ...VERCEL_PLATFORM_FILES,
+      ...proxyFileExclusions,
+    ];
+  } else if (
+    builderUse === '@vercel/static-build' &&
+    proxyFileExclusions.length > 0
+  ) {
+    builderConfig.excludeFiles = proxyFileExclusions;
+  }
   if (framework) {
     builderConfig.framework = framework;
   }
@@ -512,6 +738,7 @@ export async function resolveConfiguredServiceV2(
       outputDirectory: config.outputDirectory,
       bindings: config.bindings,
       functions: config.functions,
+      proxy: config.proxy,
       headers: config.headers,
       redirects: config.redirects,
       rewrites: config.rewrites,

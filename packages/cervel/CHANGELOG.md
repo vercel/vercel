@@ -1,5 +1,125 @@
 # @vercel/cervel
 
+## 0.1.107
+
+### Patch Changes
+
+- Updated dependencies [22e53a8]
+  - @vercel/backends@36.0.0
+
+## 0.1.106
+
+### Patch Changes
+
+- Updated dependencies [9e10186]
+  - @vercel/backends@35.0.0
+
+## 0.1.105
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+- Updated dependencies [bb5190c]
+- Updated dependencies [49d3052]
+- Updated dependencies [9e9c9e6]
+  - @vercel/backends@34.0.1
+
+## 0.1.104
+
+### Patch Changes
+
+- @vercel/backends@34.0.0
+
+## 0.1.103
+
+### Patch Changes
+
+- Updated dependencies [a298d8d]
+  - @vercel/backends@33.0.0
+
+## 0.1.102
+
+### Patch Changes
+
+- Updated dependencies [e307c03]
+  - @vercel/backends@32.0.0
+
+## 0.1.101
+
+### Patch Changes
+
+- Updated dependencies [d4d8d04]
+  - @vercel/backends@31.0.0
+
+## 0.1.100
+
+### Patch Changes
+
+- @vercel/backends@30.0.0
+
+## 0.1.99
+
+### Patch Changes
+
+- @vercel/backends@29.0.0
+
+## 0.1.98
+
+### Patch Changes
+
+- Updated dependencies [fcc7f83]
+- Updated dependencies [9daaa39]
+  - @vercel/backends@28.0.0
+
+## 0.1.97
+
+### Patch Changes
+
+- @vercel/backends@27.0.0
+
+## 0.1.96
+
+### Patch Changes
+
+- @vercel/backends@26.0.2
+
+## 0.1.95
+
+### Patch Changes
+
+- Updated dependencies [9d50eb8]
+  - @vercel/backends@26.0.1
+
+## 0.1.94
+
+### Patch Changes
+
+- @vercel/backends@26.0.0
+
+## 0.1.93
+
+### Patch Changes
+
+- @vercel/backends@25.0.0
+
+## 0.1.92
+
+### Patch Changes
+
+- @vercel/backends@24.0.1
+
+## 0.1.91
+
+### Patch Changes
+
+- @vercel/backends@24.0.0
+
+## 0.1.90
+
+### Patch Changes
+
+- @vercel/backends@23.0.1
+
 ## 0.1.89
 
 ### Patch Changes

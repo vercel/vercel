@@ -2,9 +2,7 @@ import { FileBlob, type Files } from '@vercel/build-utils';
 import { readFileSync } from 'node:fs';
 import { dirname, extname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveEntrypointAndFormat } from './rolldown/resolve-format.js';
-
-type ModuleFormat = 'esm' | 'cjs';
+import { resolveShimFormat } from './shims.js';
 
 const TEMPLATES_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -95,21 +93,4 @@ export async function applyCronDispatch(args: {
       }),
     },
   };
-}
-
-async function resolveShimFormat(args: {
-  handler: string;
-  workPath: string;
-}): Promise<{ format: ModuleFormat; extension: string }> {
-  const { format } = await resolveEntrypointAndFormat({
-    entrypoint: args.handler,
-    workPath: args.workPath,
-    // Cron-service users may have a tiny project with just an entrypoint
-    // and a vercel.json, but no package.json. Node would treat that file
-    // as CJS and we should too.
-    defaultFormat: 'cjs',
-  });
-  const extension =
-    extname(args.handler) || (format === 'esm' ? '.mjs' : '.cjs');
-  return { format, extension };
 }

@@ -42,7 +42,7 @@ func detectAgent(getenv func(string) string) string {
 		return "claude"
 	case getenv("REPL_ID") != "":
 		return "replit"
-	case getenv("COPILOT_MODEL") != "" || getenv("COPILOT_ALLOW_ALL") != "" || getenv("COPILOT_GITHUB_TOKEN") != "":
+	case getenv("COPILOT_CLI") != "" || getenv("COPILOT_AGENT_SESSION_ID") != "":
 		return "github-copilot"
 	}
 	if _, err := os.Stat("/opt/.devin"); err == nil {
@@ -83,19 +83,19 @@ func modeDebug(mode cli.Mode, flag bool, env Env) string {
 		mode.AgentName != "", name, tty, flag, explicitFalse, mode.NonInteractive)
 }
 
-// printsBanner is shouldPrintVersionBanner: --help shows it; api, --json
-// and --format json hide it.
-func printsBanner(command string, args []string) bool {
-	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
-		return true
-	}
-	if command == "api" || slices.Contains(args, "--json") {
-		return false
-	}
-	for i, a := range args {
-		if strings.ToLower(a) == "--format=json" || a == "--format" && i+1 < len(args) && strings.ToLower(args[i+1]) == "json" {
+// printsBanner is shouldPrintVersionBanner: api, --json and --format json
+// hide it, except with --help. Then a non-interactive run gets none, but
+// `vercel --version` always prints it.
+func printsBanner(command string, args []string, nonInteractive, versionOnly bool) bool {
+	if !slices.Contains(args, "--help") && !slices.Contains(args, "-h") {
+		if command == "api" || slices.Contains(args, "--json") {
 			return false
 		}
+		for i, a := range args {
+			if strings.ToLower(a) == "--format=json" || a == "--format" && i+1 < len(args) && strings.ToLower(args[i+1]) == "json" {
+				return false
+			}
+		}
 	}
-	return true
+	return versionOnly || !nonInteractive
 }

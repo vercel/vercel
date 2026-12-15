@@ -105,11 +105,19 @@ func serveWithUpgradeLifecycle(
 	onEnd func(),
 ) {
 	endRequest := onceCallback(onEnd)
+	// ReverseProxy panics with http.ErrAbortHandler when response copying
+	// fails. Complete the invocation while preserving net/http's abort handling.
+	defer endRequest()
 	handler.ServeHTTP(&hijackAwareResponseWriter{
 		ResponseWriter: w,
 		onUpgrade:      endRequest,
 	}, r)
-	endRequest()
+}
+
+const experimentalIPCProxyEnv = "VERCEL_EXPERIMENTAL_IPC_PROXY"
+
+func experimentalIPCProxyEnabled() bool {
+	return os.Getenv(experimentalIPCProxyEnv) == "1"
 }
 
 var (
@@ -252,74 +260,10 @@ func main() {
 		)
 	}()
 
-	// Create reverse proxy to user's server
-	targetURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", userPort))
-	proxy := httputil.NewSingleHostReverseProxy(targetURL)
-
-	// Customize the proxy director to preserve headers
-	originalDirector := proxy.Director
-	proxy.Director = func(req *http.Request) {
-		originalDirector(req)
-		// Preserve the original Host header
-		if host := req.Header.Get("X-Forwarded-Host"); host != "" {
-			req.Host = host
-		}
-	}
-
-	// The port we'll listen on (Vercel will route traffic here)
 	listenPort := 3000
-
-	// Create HTTP server with IPC-aware handler
 	server := &http.Server{
-		Addr: fmt.Sprintf("127.0.0.1:%d", listenPort),
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Handle Vercel health check
-			if r.URL.Path == "/_vercel/ping" {
-				w.WriteHeader(http.StatusOK)
-				w.Write([]byte("OK"))
-				return
-			}
-
-			// Extract Vercel internal headers
-			requestContext := ipc.ContextFromRequest(r)
-
-			// A successful protocol upgrade detaches the connection from the
-			// request lifecycle. End the invocation at that boundary while the
-			// reverse proxy continues tunneling the upgraded connection. The
-			// fallback after ServeHTTP handles ordinary responses and failed
-			// upgrades. sync.Once prevents a second end message when an upgraded
-			// connection eventually closes and ServeHTTP returns.
-			endRequest := func() {
-				if ipcClient != nil && requestContext.InvocationID != "" {
-					endMsg := ipc.EndMessage{
-						Type: "end",
-						Payload: ipc.EndPayload{
-							Context: requestContext,
-						},
-					}
-					ipcClient.Send(endMsg)
-				}
-			}
-
-			// Remove internal headers before forwarding
-			for key := range r.Header {
-				if strings.HasPrefix(strings.ToLower(key), "x-vercel-internal-") {
-					r.Header.Del(key)
-				}
-			}
-
-			if r.URL != nil {
-				originalPath := r.URL.Path
-				r.URL.Path = stripServiceRoutePrefix(r.URL.Path, serviceRoutePrefix)
-				if r.URL.Path != originalPath {
-					// Keep URL path encoding fields consistent after rewrite.
-					r.URL.RawPath = ""
-				}
-			}
-
-			// Forward request to user's server
-			serveWithUpgradeLifecycle(proxy, w, r, endRequest)
-		}),
+		Addr:    fmt.Sprintf("127.0.0.1:%d", listenPort),
+		Handler: newProxyHandler(userPort, serviceRoutePrefix, nil),
 	}
 
 	// Send server-started IPC message
@@ -344,11 +288,74 @@ func main() {
 	}
 
 	// Start the proxy server
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := serveProxy(server, userPort, serviceRoutePrefix); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 		os.Exit(1)
 	}
 
 	// Clean up
 	cmd.Process.Kill()
+}
+
+// newProxyHandler is shared by the regular listener and optimized compatibility
+// connections, including successful upgrades and service-prefix rewrites.
+func newProxyHandler(userPort int, serviceRoutePrefix string, transport http.RoundTripper) http.Handler {
+	experimental := experimentalIPCProxyEnabled()
+	// Preserve the same request and lifecycle handling on compatibility paths.
+	targetURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", userPort))
+	proxy := httputil.NewSingleHostReverseProxy(targetURL)
+
+	proxy.Transport = transport
+
+	// Customize the proxy director to preserve headers
+	originalDirector := proxy.Director
+	proxy.Director = func(req *http.Request) {
+		originalDirector(req)
+		// Preserve the original Host header
+		if host := req.Header.Get("X-Forwarded-Host"); host != "" {
+			req.Host = host
+		}
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Handle Vercel health check
+		if r.URL.Path == "/_vercel/ping" {
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte("OK"))
+			return
+		}
+
+		// Extract Vercel internal headers using the shared runtime protocol.
+		requestContext := ipc.ContextFromRequest(r)
+
+		// Keep the legacy encoding unless the rollout is enabled.
+		endRequest := func() {
+			if requestContext.InvocationID != "" {
+				if experimental {
+					ipcClient.SendEnd(requestContext)
+				} else {
+					ipcClient.Send(ipc.EndMessage{Type: "end", Payload: ipc.EndPayload{Context: requestContext}})
+				}
+			}
+		}
+
+		// Remove internal headers before forwarding
+		for key := range r.Header {
+			if strings.HasPrefix(strings.ToLower(key), "x-vercel-internal-") {
+				r.Header.Del(key)
+			}
+		}
+
+		if r.URL != nil {
+			originalPath := r.URL.Path
+			r.URL.Path = stripServiceRoutePrefix(r.URL.Path, serviceRoutePrefix)
+			if r.URL.Path != originalPath {
+				// Keep URL path encoding fields consistent after rewrite.
+				r.URL.RawPath = ""
+			}
+		}
+
+		// Forward request to user's server
+		serveWithUpgradeLifecycle(proxy, w, r, endRequest)
+	})
 }
