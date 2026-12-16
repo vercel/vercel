@@ -21,7 +21,17 @@
       "status": 200
     },
     {
-      "path": "/api/not-okay/",
+      "path": "/api/my-endpoint/",
+      "mustContain": "my-endpoint",
+      "status": 200
+    },
+    {
+      "path": "/api/team/zeit/",
+      "mustContain": "team/zeit",
+      "status": 200
+    },
+    {
+      "path": "/api/not/okay/at-all",
       "status": 404
     },
     {

@@ -23,6 +23,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
 import { FileLock } from '../src/buildah-store-cache/lock';
 import { storeCommand } from '../src/buildah-store-cache/command';
@@ -171,9 +172,15 @@ if (command === 'flock') {
       : layer);
   }
 } else if (command === 'buildah') {
-  while (['--root', '--runroot'].includes(args[0])) args.splice(0, 2);
+  let graphRoot;
+  while (['--root', '--runroot'].includes(args[0])) {
+    const [flag, value] = args.splice(0, 2);
+    if (flag === '--root') graphRoot = value;
+  }
   const [action, ...values] = args;
-  if (action === 'containers' || action === 'images') {
+  if (action === 'info') {
+    fs.mkdirSync(path.join(graphRoot, 'overlay'), { recursive: true });
+  } else if (action === 'containers' || action === 'images') {
     process.stdout.write(fs.readFileSync(path.join(root, action), 'utf8'));
   } else if (action === 'rm') {
     const file = path.join(root, 'containers');
@@ -217,6 +224,15 @@ class StoreCommandFixture {
     '--runroot',
     join(this.root, 'runroot'),
   ];
+  readonly prewarm = {
+    graphRoot: `${this.store}.prewarm`,
+    buildahArgs: [
+      '--root',
+      `${this.store}.prewarm`,
+      '--runroot',
+      join(this.root, 'runroot'),
+    ],
+  };
 
   constructor(shims = ['buildah', 'tar', 'mv', 'flock']) {
     this.usesFlockShim = shims.includes('flock');
@@ -490,6 +506,7 @@ class StoreCommandFixture {
         storeLock: this.storeLock.path,
         marker: this.marker,
         blobInfoCache: this.blobInfoCache,
+        prewarm: this.prewarm,
       },
     };
   }
@@ -591,12 +608,17 @@ class StoreCommandFixture {
     return readdirSync(this.root).filter(
       name =>
         name.startsWith('store.restore.') ||
+        name === 'store.prewarm' ||
         name.startsWith('snapshot.tar.zst.')
     );
   }
 }
 
 describe('Buildah store command protocol', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('passes the request as one JSON argument', () => {
     const graphRoot = '/store with spaces';
     const request: StoreCommandRequest = {
@@ -618,6 +640,43 @@ describe('Buildah store command protocol', () => {
       JSON.stringify(request),
     ]);
     expect(JSON.parse(command[2])).toEqual(request);
+  });
+
+  it('executes the store helper with Node.js in native CLI workers', () => {
+    const root = mkdtempSync(join(bundleDirectory, 'native-worker-'));
+    const request: StoreCommandRequest = {
+      action: 'restore',
+      options: {
+        graphRoot: join(root, 'store'),
+        archive: join(root, 'missing.tar.zst'),
+        blobInfoCache: join(root, 'blob-info.sqlite'),
+        storeLock: join(root, 'store.lock'),
+        marker: join(root, 'restored'),
+        prewarm: { graphRoot: join(root, 'store.prewarm'), buildahArgs: [] },
+      },
+    };
+    vi.stubEnv('VERCEL_VC_NATIVE', '1');
+    vi.stubEnv('VERCEL_NODE_EXEC_PATH', process.execPath);
+    const execPath = Object.getOwnPropertyDescriptor(process, 'execPath')!;
+    let command: string[];
+    try {
+      Object.defineProperty(process, 'execPath', {
+        value: join(root, 'vercel'),
+      });
+      command = storeCommand(request, commandScript);
+    } finally {
+      Object.defineProperty(process, 'execPath', execPath);
+    }
+
+    const result = spawnSync(command[0], command.slice(1), {
+      encoding: 'utf8',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      status: 'miss',
+      reason: 'no_compatible_snapshot',
+    });
+    expect(existsSync(request.options.marker)).toBe(true);
   });
 });
 
@@ -653,10 +712,12 @@ describe.runIf(isPosix)('Buildah store command behavior', () => {
             graphRoot: fixture.store,
             archive: fixture.archive,
             blobInfoCache: fixture.blobInfoCache,
+            prewarm: fixture.prewarm,
           },
         }),
       ],
     ]);
+    expect(fixture.scopes('buildah')).toEqual([[gate, store]]);
     expect(fixture.scopes('tar')).toEqual([[gate, store]]);
     expect(fixture.scopes('mv')).toEqual([[gate, store]]);
 
@@ -805,6 +866,40 @@ describe.runIf(isPosix)('Buildah store command behavior', () => {
     expect(fixture.temporaryFiles()).toEqual([]);
   });
 
+  it.each([
+    { outcome: 'opens', failCommand: '', error: undefined },
+    {
+      outcome: 'fails to open',
+      failCommand: 'buildah',
+      error: expect.stringContaining('simulated buildah failure'),
+    },
+  ])('extracts after Buildah $outcome a throwaway store', ({
+    failCommand,
+    error,
+  }) => {
+    writeFileSync(fixture.archive, 'cached layer');
+    const { status, output } = fixture.restore({ FAIL_COMMAND: failCommand });
+    expect(status).toBe(0);
+    expect(output).toEqual({
+      status: 'hit',
+      bytes: Buffer.byteLength('cached layer'),
+      prewarm: { durationMs: expect.any(Number), error },
+    });
+    expect(fixture.calls().map(([command]) => command)).toEqual([
+      'flock',
+      'buildah',
+      'tar',
+      'mv',
+    ]);
+    expect(fixture.calls('buildah')).toEqual([
+      [...fixture.prewarm.buildahArgs, 'info'],
+    ]);
+    expect(readFileSync(join(fixture.store, 'layer'), 'utf8')).toBe(
+      'cached layer'
+    );
+    expect(fixture.temporaryFiles()).toEqual([]);
+  });
+
   it('rejects a symlinked archive with a clear diagnostic', () => {
     const target = join(fixture.root, 'actual-archive');
     writeFileSync(target, 'cached layer');
@@ -881,6 +976,7 @@ describe.runIf(isPosix)('Buildah store command behavior', () => {
       'live layer'
     );
     expect(readdirSync(fixture.store)).toEqual(['layer']);
+    expect(fixture.calls('buildah')).toEqual([]);
     expect(fixture.calls('tar')).toEqual([]);
     expect(fixture.calls('mv')).toEqual([]);
     expect(fixture.temporaryFiles()).toEqual([]);

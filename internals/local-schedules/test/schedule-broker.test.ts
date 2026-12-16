@@ -37,10 +37,30 @@ function setup(options: Partial<ScheduleBrokerOptions> = {}) {
     trackId: 'production',
     dispatch,
     onError,
+    // No delay unless a test samples one, including for the default jitter.
+    random: () => 0,
     ...options,
   });
   brokers.push(broker);
   return { broker, dispatch, onError };
+}
+
+function scheduledAts(
+  dispatch: ReturnType<typeof setup>['dispatch']
+): string[] {
+  return dispatch.mock.calls.map(([call]) => call.scheduledAt);
+}
+
+/** The dispatch for one nominal time, asserting there is exactly one. */
+function callAt(
+  dispatch: ReturnType<typeof setup>['dispatch'],
+  scheduledAt: string
+): ScheduleDispatch {
+  const calls = dispatch.mock.calls.filter(
+    ([call]) => call.scheduledAt === scheduledAt
+  );
+  expect(calls).toHaveLength(1);
+  return calls[0][0];
 }
 
 beforeEach(() => {
@@ -486,10 +506,7 @@ describe('management contract', () => {
     await vi.advanceTimersByTimeAsync(MINUTE);
     broker.reconcileStatic([{ ...input, jitter: 1 }]);
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(dispatch).toHaveBeenCalledTimes(1);
-    expect(dispatch.mock.calls[0][0].scheduledAt).toBe(
-      '2026-01-01T00:01:00.000Z'
-    );
+    expect(scheduledAts(dispatch)).toEqual(['2026-01-01T00:01:00.000Z']);
   });
 
   it('prevalidates without replacing resources or disturbing pending timers', async () => {
@@ -514,7 +531,7 @@ describe('management contract', () => {
     expect(broker.list()).toEqual(before);
     expect(vi.getTimerCount()).toBe(timers);
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(dispatch).toHaveBeenCalledOnce();
+    expect(scheduledAts(dispatch)).toEqual(['2026-01-01T00:01:00.000Z']);
     expect(dispatch.mock.calls[0][0].delivery).not.toHaveProperty(
       'message.payload'
     );
@@ -609,8 +626,8 @@ describe('execution and lifecycle', () => {
       jitter: 15,
     });
     broker.start();
-    // Up to the window's last 10 seconds: floor(0.5 * (15 * 60 - 10 + 1)).
-    await vi.advanceTimersByTimeAsync(MINUTE + 444_999);
+    // The whole window: floor(0.5 * (15 * 60 + 1)) = 450 s.
+    await vi.advanceTimersByTimeAsync(MINUTE + 449_999);
     expect(dispatch).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(dispatch.mock.calls[0][0].scheduledAt).toBe(
@@ -624,7 +641,7 @@ describe('execution and lifecycle', () => {
     'disable',
     'update',
     'close',
-  ] as const)('cancels pending jitter on %s', async operation => {
+  ] as const)('drops pending jitter on %s', async operation => {
     const { broker, dispatch } = setup({ random: () => 0.99 });
     broker.create({ ...input, jitter: 1 });
     broker.start();
@@ -743,7 +760,7 @@ describe('execution and lifecycle', () => {
   ])('one-shot cancellation with jitter %s', jitter => {
     it.each([
       'reconcile',
-    ] as const)('does not rearm an occurrence on same-millisecond %s', async operation => {
+    ] as const)('delivers a pending occurrence once with the definition current on a same-millisecond %s', async operation => {
       const { broker, dispatch } = setup({ random: () => 0.5 });
       const definition = {
         ...input,
@@ -762,7 +779,10 @@ describe('execution and lifecycle', () => {
       ]);
 
       await vi.advanceTimersByTimeAsync(MINUTE);
-      expect(dispatch).not.toHaveBeenCalled();
+      expect(dispatch).toHaveBeenCalledOnce();
+      expect(dispatch.mock.calls[0][0].delivery).toMatchObject({
+        topic: 'changed',
+      });
       expect(vi.getTimerCount()).toBe(0);
     });
   });
@@ -937,6 +957,221 @@ describe('execution and lifecycle', () => {
   });
 });
 
+describe('dispatch-time state, like the hosted dispatcher', () => {
+  // random 0.5 samples a 30 s delay from the default 1-minute jitter's 0-60 s.
+  const T = START + MINUTE;
+  const AT = '2026-01-01T00:01:00.000Z';
+
+  it('delays schedules without jitter by the default one-minute jitter', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.5 });
+    broker.create(input);
+    broker.start();
+    await vi.advanceTimersByTimeAsync(T + 29_999 - Date.now());
+    expect(dispatch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(scheduledAts(dispatch)).toEqual([AT]);
+    expect(broker.get(id)).not.toHaveProperty('jitter');
+  });
+
+  it('samples the default jitter through the whole minute', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.999 });
+    broker.create(input);
+    broker.start();
+    // floor(0.999 * (60 + 1)) = 60 s.
+    await vi.advanceTimersByTimeAsync(T + 59_999 - Date.now());
+    expect(dispatch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(scheduledAts(dispatch)).toEqual([AT]);
+  });
+
+  it('delivers at nominal time when the default jitter is 0', async () => {
+    const random = vi.fn(() => 0.5);
+    const { broker, dispatch } = setup({ random, defaultJitter: 0 });
+    broker.create(input);
+    broker.start();
+    await vi.advanceTimersByTimeAsync(T - Date.now());
+    expect(scheduledAts(dispatch)).toEqual([AT]);
+    expect(random).not.toHaveBeenCalled();
+  });
+
+  it.each([-1, 1.5, 16])('rejects a default jitter of %s', defaultJitter => {
+    expect(() => setup({ defaultJitter })).toThrow(/Default jitter/);
+  });
+
+  it("caps the default jitter at the cron's cadence", async () => {
+    const { broker, dispatch } = setup({
+      random: () => 0.999,
+      defaultJitter: 15,
+    });
+    broker.create(input);
+    broker.start();
+    // An every-minute cron gets one minute of jitter, not 15: 60 s, not 900 s.
+    await vi.advanceTimersByTimeAsync(T + 60_000 - Date.now());
+    expect(scheduledAts(dispatch)).toEqual([AT]);
+  });
+
+  it('applies a larger default jitter to a cron with a longer cadence', async () => {
+    const { broker, dispatch } = setup({
+      random: () => 0.5,
+      defaultJitter: 15,
+    });
+    broker.create({
+      ...input,
+      expression: { type: 'cron', cron: '0 * * * *' },
+    });
+    broker.start();
+    // floor(0.5 * (15 * 60 + 1)) = 450 s after 01:00.
+    await vi.advanceTimersByTimeAsync(60 * MINUTE + 449_999);
+    expect(dispatch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(scheduledAts(dispatch)).toEqual(['2026-01-01T01:00:00.000Z']);
+  });
+
+  it('drops the last occurrence before until when its delay ends after until', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.5 });
+    broker.create(input);
+    broker.disable(id);
+    broker.enable(id, { until: T + 5_000 });
+    broker.start();
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(broker.get(id).state).toBe('inactive');
+  });
+
+  it('delivers the occurrence before until when its delay ends first', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.5 });
+    broker.create(input);
+    broker.disable(id);
+    broker.enable(id, { until: T + 35_000 });
+    broker.start();
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    expect(scheduledAts(dispatch)).toEqual([AT]);
+  });
+
+  it('does not give a schedule created just after a minute that minute', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.5 });
+    broker.start();
+    vi.setSystemTime(T + 4_000);
+    broker.create(input);
+    await vi.advanceTimersByTimeAsync(MINUTE + 30_000);
+    expect(scheduledAts(dispatch)).toEqual(['2026-01-01T00:02:00.000Z']);
+  });
+
+  it('does not give a schedule enabled just after a minute that minute', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.5 });
+    broker.create(input);
+    broker.disable(id);
+    broker.start();
+    await vi.advanceTimersByTimeAsync(T + 4_000 - Date.now());
+    broker.enable(id);
+    await vi.advanceTimersByTimeAsync(MINUTE + 30_000);
+    expect(scheduledAts(dispatch)).toEqual(['2026-01-01T00:02:00.000Z']);
+  });
+
+  it('does not give a static schedule added just after a minute that minute', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.5 });
+    broker.start();
+    vi.setSystemTime(T + 4_000);
+    broker.reconcileStatic([input]);
+    await vi.advanceTimersByTimeAsync(MINUTE + 30_000);
+    expect(scheduledAts(dispatch)).toEqual(['2026-01-01T00:02:00.000Z']);
+  });
+
+  it('does not replay an occurrence delivered before a restart', async () => {
+    const first = setup({ random: () => 0.5 });
+    first.broker.reconcileStatic([input]);
+    first.broker.start();
+    await vi.advanceTimersByTimeAsync(T + 30_000 - Date.now());
+    expect(scheduledAts(first.dispatch)).toEqual([AT]);
+    await first.broker.close();
+
+    vi.setSystemTime(T + 35_000);
+    const second = setup({ random: () => 0.5 });
+    second.broker.reconcileStatic([input]);
+    second.broker.start();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(scheduledAts(second.dispatch)).toEqual(['2026-01-01T00:02:00.000Z']);
+  });
+
+  it('cancels the minute for a schedule disabled during its delay', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.5 });
+    broker.create(input);
+    broker.start();
+    await vi.advanceTimersByTimeAsync(T + 5_000 - Date.now());
+    broker.disable(id);
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('delivers a minute once when disabled and re-enabled during its delay', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.5 });
+    broker.create(input);
+    broker.start();
+    await vi.advanceTimersByTimeAsync(T + 5_000 - Date.now());
+    broker.disable(id);
+    broker.enable(id);
+    broker.disable(id);
+    broker.enable(id);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(scheduledAts(dispatch)).toEqual([AT]);
+  });
+
+  it('drops the minute of a schedule deleted and re-created during its delay', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.5 });
+    const original = broker.create({ ...input, payload: { gen: 1 } });
+    broker.start();
+    await vi.advanceTimersByTimeAsync(T + 4_000 - Date.now());
+    broker.delete(id);
+    const recreated = broker.create({ ...input, payload: { gen: 2 } });
+    expect(recreated.scheduleId).not.toBe(original.scheduleId);
+    await vi.advanceTimersByTimeAsync(MINUTE + 30_000);
+    // The pending 00:01 belonged to the deleted schedule ID.
+    expect(scheduledAts(dispatch)).toEqual(['2026-01-01T00:02:00.000Z']);
+    expect(dispatch.mock.calls[0][0].delivery).toMatchObject({
+      message: { scheduleId: recreated.scheduleId, payload: { gen: 2 } },
+    });
+  });
+
+  it('drops the minute of a static schedule removed and added back during its delay', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.5 });
+    broker.reconcileStatic([input]);
+    broker.start();
+    await vi.advanceTimersByTimeAsync(T + 4_000 - Date.now());
+    broker.reconcileStatic([]);
+    broker.reconcileStatic([input]);
+    await vi.advanceTimersByTimeAsync(MINUTE + 30_000);
+    expect(scheduledAts(dispatch)).toEqual(['2026-01-01T00:02:00.000Z']);
+  });
+
+  it('checks a pending minute against an expression updated during its delay', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.5 });
+    broker.create({ ...input, payload: { gen: 1 } });
+    broker.start();
+    await vi.advanceTimersByTimeAsync(T + 9_000 - Date.now());
+    broker.update(id, {
+      expression: { type: 'cron', cron: '*/2 * * * *' },
+      payload: { gen: 2 },
+    });
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(scheduledAts(dispatch)).toEqual(['2026-01-01T00:02:00.000Z']);
+    expect(dispatch.mock.calls[0][0].delivery).toMatchObject({
+      message: { payload: { gen: 2 } },
+    });
+  });
+
+  it('delivers a pending minute with a payload updated during its delay', async () => {
+    const { broker, dispatch } = setup({ random: () => 0.5 });
+    broker.create({ ...input, payload: { gen: 1 } });
+    broker.start();
+    await vi.advanceTimersByTimeAsync(T + 9_000 - Date.now());
+    broker.update(id, { payload: { gen: 2 } });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(callAt(dispatch, AT).delivery).toMatchObject({
+      message: { payload: { gen: 2 } },
+    });
+  });
+});
+
 describe('dispatch contract', () => {
   it('sends the current Queue envelope with nominal time and stable occurrence ID after jitter', async () => {
     const { broker, dispatch } = setup({ random: () => 0.5 });
@@ -947,7 +1182,8 @@ describe('dispatch contract', () => {
     });
     broker.start();
     await vi.advanceTimersByTimeAsync(MINUTE + 30_000);
-    expect(dispatch.mock.calls[0][0].delivery).toEqual({
+    const first = callAt(dispatch, '2026-01-01T00:01:00.000Z');
+    expect(first.delivery).toEqual({
       type: 'queue',
       topic: 'jobs',
       message: {
@@ -961,20 +1197,18 @@ describe('dispatch contract', () => {
         payload: { hello: 'world' },
       },
     });
-    expect(dispatch.mock.calls[0][0].occurrenceId).toBe(
+    expect(first.occurrenceId).toBe(
       scheduleExecutionId(schedule.scheduleId, START + MINUTE)
     );
-    expect(dispatch.mock.calls[0][0].occurrenceId).not.toBe(
+    expect(first.occurrenceId).not.toBe(
       scheduleExecutionId(schedule.scheduleId, Date.now())
     );
     await vi.advanceTimersByTimeAsync(MINUTE);
-    expect(dispatch).toHaveBeenCalledTimes(2);
-    expect(dispatch.mock.calls[1][0].occurrenceId).toBe(
+    const second = callAt(dispatch, '2026-01-01T00:02:00.000Z');
+    expect(second.occurrenceId).toBe(
       scheduleExecutionId(schedule.scheduleId, START + 2 * MINUTE)
     );
-    expect(dispatch.mock.calls[1][0].occurrenceId).not.toBe(
-      dispatch.mock.calls[0][0].occurrenceId
-    );
+    expect(second.occurrenceId).not.toBe(first.occurrenceId);
   });
 
   it('sends bodyless function CloudEvents', async () => {
@@ -989,7 +1223,7 @@ describe('dispatch contract', () => {
     ]);
     broker.start();
     await vi.advanceTimersByTimeAsync(MINUTE + 30_000);
-    expect(dispatch.mock.calls[0][0].delivery).toEqual({
+    expect(callAt(dispatch, '2026-01-01T00:01:00.000Z').delivery).toEqual({
       type: 'function',
       function: 'api/job',
       headers: {
@@ -1013,10 +1247,10 @@ describe('dispatch contract', () => {
       },
     ]);
     await broker.invoke({ ...id, namespace: 'tasks' });
-    expect(dispatch.mock.calls[1][0].delivery).not.toHaveProperty('body');
-    expect(dispatch.mock.calls[1][0].delivery).not.toHaveProperty(
-      'headers.content-type'
-    );
+    const manual = dispatch.mock.lastCall![0];
+    expect(manual.invokeSource).toBe('manual');
+    expect(manual.delivery).not.toHaveProperty('body');
+    expect(manual.delivery).not.toHaveProperty('headers.content-type');
   });
 
   it.each([

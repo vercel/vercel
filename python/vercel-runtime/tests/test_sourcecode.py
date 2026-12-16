@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import os
 import subprocess
@@ -8,6 +9,42 @@ from tests._dist import PROJECT_ROOT
 
 
 class TestLint(unittest.TestCase):
+    def test_runtime_does_not_import_asyncio_directly(self) -> None:
+        source_root = PROJECT_ROOT / "src" / "vercel_runtime"
+        # The trio guest bridges into the asyncio server.
+        allowed_importers = {
+            source_root / "allio.py",
+            source_root / "trio_guest.py",
+        }
+        direct_imports: list[str] = []
+
+        for source_path in source_root.rglob("*.py"):
+            if (
+                "_vendor" in source_path.parts
+                or source_path in allowed_importers
+            ):
+                continue
+
+            tree = ast.parse(source_path.read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    imports_asyncio = any(
+                        alias.name.partition(".")[0] == "asyncio"
+                        for alias in node.names
+                    )
+                elif isinstance(node, ast.ImportFrom):
+                    imports_asyncio = (node.module or "").partition(".")[
+                        0
+                    ] == "asyncio"
+                else:
+                    continue
+
+                if imports_asyncio:
+                    relative_path = source_path.relative_to(PROJECT_ROOT)
+                    direct_imports.append(f"{relative_path}:{node.lineno}")
+
+        self.assertEqual(direct_imports, [])
+
     def test_cqa_ruff_lint_check(self) -> None:
         if not importlib.util.find_spec("ruff"):
             raise unittest.SkipTest("ruff is not installed") from None

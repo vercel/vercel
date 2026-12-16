@@ -1,5 +1,242 @@
 # @vercel/python
 
+## 42.0.0
+
+### Patch Changes
+
+- 22e53a8: Parallelize GitHub Actions E2E test suites across and within runners:
+
+  - Harden `test/lib/deployment/` helpers: isolate failure page dumps to unique temp files, coalesce token refresh requests, and add jittered HTTP 429 `Retry-After` backoff for Vercel API requests. Project names stay the fixture directory basename so deployments keep using the existing e2e projects.
+  - Add shared `vitest.e2e.config.mts` (`maxWorkers: 4`, `maxConcurrency: 8`, overridable via `E2E_MAX_WORKERS` / `E2E_MAX_CONCURRENCY`) for I/O-bound remote deployment suites and convert `@vercel/build-utils` and `@vercel/remix-builder` deployment loops to `it.concurrent`.
+  - Split monolithic `internals/cli-core` `test/build-integration/index.test.ts` into 5 thematic test files (7 total) and split `test/dev/integration-{1..9}.test.ts` into 21 balanced files (23 total).
+  - Expand and stripe fixture groups in `@vercel/python`, `@vercel/static-build`, `@vercel/container`, `@vercel-internals/service-topology`, `@vercel/node`, `@vercel/go`, and `@vercel/rust`, and shard `test-e2e-artifacts` suites (`examples`, `@vercel/container`, `@vercel-internals/service-topology`, `@vercel/rust`) via Vitest `--shard` in `utils/chunk-tests.js`.
+  - Start `@vercel/next` builder shards first in the artifact matrix (capped at 75 parallel jobs), and pack Windows `test-build-integration` files into at most 4 jobs per Node version.
+
+- Updated dependencies [22e53a8]
+- Updated dependencies [75c70c6]
+  - @vercel/build-utils@15.14.0
+
+## 41.0.0
+
+### Minor Changes
+
+- c0404b1: Install `httptools` and `uvloop` into apps that use Starlette (including through FastAPI) and don't already have them, so uvicorn uses its faster event loop and HTTP parser. Set `VERCEL_PYTHON_DISABLE_ASGI_ACCELERATORS=1` to opt out.
+
+### Patch Changes
+
+- Updated dependencies [a5dd3aa]
+- Updated dependencies [dcc9399]
+  - @vercel/build-utils@15.13.0
+
+## 40.0.1
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+- Updated dependencies [9e9c9e6]
+  - @vercel/build-utils@15.12.1
+  - @vercel/python-analysis@0.16.1
+
+## 40.0.0
+
+### Minor Changes
+
+- 3aedcde: Support for Python 3.15.
+
+  Python 3.15 is selected only when no older installed version satisfies the project, so existing projects such as those with `requires-python = ">=3.14"` keep their current version. To use it, set `3.15` in `.python-version` or require it in `requires-python`.
+
+  The builder continues to force automatic Python downloads so exact patch pins keep working, even when downloads are disabled in the build image. It now warns if its `uv sync` switches to a different Python version.
+
+  In a future release, Vercel will use preinstalled Python by default. Use a major.minor version in `.python-version` and a `requires-python` range that accepts the installed patch.
+
+### Patch Changes
+
+- Updated dependencies [247d749]
+- Updated dependencies [ffcf491]
+  - @vercel/build-utils@15.12.0
+
+## 39.0.0
+
+### Patch Changes
+
+- Updated dependencies [683841a]
+  - @vercel/build-utils@15.11.0
+
+## 38.0.1
+
+### Patch Changes
+
+- e48bd12: Builder debug output for Django projects now logs only the settings module and Django version instead of the full settings.
+
+## 38.0.0
+
+### Patch Changes
+
+- 71d541b: Stop writing the same session key for every FastHTML deployment when `SESSKEY` is not set. A `.sesskey` in the project is kept, and otherwise each deployment gets a random key.
+- 878a06e: When a build uses the default Python version, warn that the default will change in the future and explain how to pin a version.
+- Updated dependencies [be58945]
+- Updated dependencies [bfbd4ee]
+- Updated dependencies [b0e7468]
+  - @vercel/build-utils@15.10.0
+
+## 37.0.0
+
+### Patch Changes
+
+- d4d8d04: Mark where installing dependencies and building start in the build log when the build container sets `VERCEL_BUILD_STEP_MARKERS=1`, so it can split the log into steps.
+- Updated dependencies [d4d8d04]
+  - @vercel/build-utils@15.9.0
+
+## 36.0.0
+
+### Patch Changes
+
+- c395a25: Local builds now extract the bundled uv binary from its checksum-verified release archive on every build instead of reusing a cached executable.
+- Updated dependencies [a2c81d5]
+- Updated dependencies [fe950dd]
+  - @vercel/build-utils@15.8.0
+
+## 35.0.1
+
+### Patch Changes
+
+- 4063add: Exclude `.vercel` directories nested under a Python function's root, such as another service's uv cache, from the function's files.
+- 02598c4: Fix vercel dev not running matcher for python proxy.
+
+## 35.0.0
+
+### Patch Changes
+
+- Updated dependencies [4f832e2]
+- Updated dependencies [04322ca]
+- Updated dependencies [ec96236]
+  - @vercel/build-utils@15.7.0
+  - @vercel/python-analysis@0.16.0
+
+## 34.0.0
+
+### Minor Changes
+
+- aa77105: Enable bytecode precompilation by default. Set `VERCEL_PYTHON_COMPILEALL` to `0` or `false` to disable it.
+
+### Patch Changes
+
+- 9db4e89: When a Python schedule module raises on import, the build error now names the exception, such as `importing module "schedules" raised ValueError: Unknown timezone "Mars/Olympus"`, and the full traceback is printed to the build log. The error no longer includes the introspection command and its script.
+- Updated dependencies [fcc7f83]
+- Updated dependencies [5bb1bbf]
+- Updated dependencies [f64d637]
+  - @vercel/python-analysis@0.15.4
+  - @vercel/build-utils@15.6.0
+
+## 33.0.0
+
+### Patch Changes
+
+- 88289f2: Name schedule functions after their settings with `getScheduleFunction` from `@vercel/build-utils`, which other builders can share. Python schedule functions keep their names.
+- Updated dependencies [200bff2]
+- Updated dependencies [a35a659]
+- Updated dependencies [88289f2]
+  - @vercel/build-utils@15.5.0
+
+## 32.1.0
+
+### Minor Changes
+
+- 5c8da47: Support serving ASGI applications on Trio, enabled with `async_library = "trio"` under `[tool.vercel]` in pyproject.toml.
+
+## 32.0.2
+
+### Patch Changes
+
+- Updated dependencies [f32d550]
+  - @vercel/build-utils@15.4.2
+
+## 32.0.1
+
+### Patch Changes
+
+- 160d952: Run Python schedules in-process from the `@schedule` handlers a module declares. A schedule whose `entrypoint` is a Python module path, such as `"jobs": { "root": "jobs", "entrypoint": "tasks" }`, builds as a service named after the schedule, in its `root` like a command schedule. The build imports the module and creates a schedule for each `@schedule`, named `<service>.<schedule name>`, with its cron, timezone, and jitter. A schedule can set the `max_duration` and `regions` of its function. Schedules with the same settings share a function, which runs the handler of the schedule that each firing names: `schedules` for schedules that set none, and a name from the settings for each other combination, such as `schedules-fra1-15m`. A module entrypoint rejects `schedule`, `timezone`, and `jitter`. Python schedules are experimental: the build requires the environment variable `VERCEL_EXPERIMENTAL_PYTHON_SCHEDULES=1`.
+
+  `@vercel/build-utils` builders can return `schedules` from `build`.
+
+- 9d50eb8: Check `@schedule` names with the schedule name check that `@vercel/backends` also uses.
+- Updated dependencies [5101269]
+- Updated dependencies [9d50eb8]
+- Updated dependencies [160d952]
+  - @vercel/build-utils@15.4.1
+
+## 32.0.0
+
+### Patch Changes
+
+- b026b97: The PyPI lockfile scanner now fails builds for blocked packages when `VERCEL_ENABLE_PYPI_BLOCKED_PACKAGE_ENFORCEMENT=1`, the flag the other PyPI checks use, instead of `VERCEL_ENABLE_BLOCKED_PACKAGE_ENFORCEMENT`.
+- 49b35c5: Bundle all Python dependencies and install none at cold start when `VERCEL_PYTHON_ON_HIVE=1`, the same as `VERCEL_PYTHON_DISABLE_RUNTIME_INSTALL=1`. Only the exact value `1` turns this on, matching how the platform routes Python functions to Hive. `VERCEL_SUPPORT_LARGE_FUNCTIONS` is unchanged: it still installs dependencies at cold start when the bundle fits the ephemeral-storage limit, and bundles everything for Hive when it cannot fit Lambda.
+- 78381bc: Restore public PyPI URLs in runtime-install lockfiles generated through the build proxy.
+- 2ecb4f4: Install a uv workspace member's own dependencies when building it as a service, both at build time and when its dependencies are installed at cold start, whether the workspace lockfile is committed or generated during the build, and whichever service locks the workspace first. Previously a service in a workspace whose root is a project of its own could be deployed without its dependencies, and a service in a virtual workspace root could be deployed with every member's dependencies. A service that imports a package only another workspace member depends on must now declare that dependency itself.
+- d92b1fb: Remove schedule entrypoints that run a `.py` or JavaScript file as a script per firing. A schedule with an `entrypoint` now requires `run`, and runs as a command schedule. `vercel dev` warns about command schedules and runs the rest of the project, instead of failing.
+
+  `@vercel/build-utils` no longer exports `getScheduleFunctionPath`, `ScheduleFunctionBuildConfig`, or `ScheduleFunctionEntrypoint`.
+
+- Updated dependencies [4a4ac86]
+- Updated dependencies [d92b1fb]
+- Updated dependencies [598ca10]
+  - @vercel/build-utils@15.4.0
+
+## 31.0.2
+
+### Patch Changes
+
+- cee4c9b: Request the plan's maximum function duration for Python workflows, allowing extended durations when enabled.
+
+## 31.0.1
+
+### Patch Changes
+
+- 13abf39: Only accept `http` or `https` as the suspense cache protocol; any other value falls back to `https`.
+
+## 31.0.0
+
+### Patch Changes
+
+- Updated dependencies [a995013]
+- Updated dependencies [e29c83e]
+- Updated dependencies [e9320e2]
+- Updated dependencies [ffeca14]
+- Updated dependencies [a7f771b]
+  - @vercel/build-utils@15.3.0
+
+## 30.1.0
+
+### Minor Changes
+
+- e9795f5: With `VERCEL_PYPI_LOCKFILE_SCANNER=1`, check Python dependencies against the PyPI rules of the malware manifest before they are installed: a committed `uv.lock` or `pylock.toml` before any install step, the `uv.lock` translated from other manifests before `uv sync`, and, best effort, the exact pins in `requirements.txt` before a custom install command. Like the npm lockfile scanner, packages from any index or archive URL are matched by name and version, so pull-through mirrors of PyPI are covered, while VCS, local, and project sources are skipped. A blocked package fails the build only when `VERCEL_ENABLE_BLOCKED_PACKAGE_ENFORCEMENT=1`, and each check is recorded as a span. Malformed package coordinates are reported as parse failures without failing the build. The manifest is read from `VERCEL_MALWARE_MANIFEST_PATH` when it is set, and otherwise from the `/vercel/malware-manifest-*/manifest.json` file build-container writes. `@vercel/python-analysis` now exports `parseRequirementsFile`.
+
+### Patch Changes
+
+- Updated dependencies [e9795f5]
+  - @vercel/python-analysis@0.15.3
+
+## 30.0.1
+
+### Patch Changes
+
+- Updated dependencies [8e49a01]
+  - @vercel/build-utils@15.2.1
+
+## 30.0.0
+
+### Patch Changes
+
+- Updated dependencies [cd2647b]
+  - @vercel/build-utils@15.2.0
+
+## 29.0.1
+
+### Patch Changes
+
+- Updated dependencies [11a7991]
+  - @vercel/build-utils@15.1.1
+
 ## 29.0.0
 
 ### Patch Changes

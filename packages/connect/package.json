@@ -1,6 +1,6 @@
 {
   "name": "@vercel/connect",
-  "version": "2.5.6",
+  "version": "3.0.1",
   "license": "Apache-2.0",
   "type": "module",
   "repository": {
@@ -12,6 +12,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./aws": {
+      "types": "./dist/aws/index.d.ts",
+      "default": "./dist/aws/index.js"
     },
     "./chat": {
       "types": "./dist/chat/index.d.ts",
@@ -47,8 +51,12 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
+  "engines": {
+    "node": ">= 22"
+  },
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
@@ -58,7 +66,8 @@
     "test-unit": "vitest run --config ../../vitest.config.mts"
   },
   "dependencies": {
-    "@vercel/oidc": "workspace:*"
+    "@vercel/oidc": "workspace:*",
+    "@vercel/oidc-verify": "workspace:*"
   },
   "peerDependencies": {
     "@ai-sdk/mcp": "^1 || ^2",
@@ -67,7 +76,7 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "ai": "^6 || ^7.0.0-beta.0",
     "better-auth": ">=1.5.0",
-    "eve": ">=0.39.1"
+    "eve": ">=0.39.1 || >=1.0.0-0"
   },
   "peerDependenciesMeta": {
     "@ai-sdk/mcp": {
@@ -97,6 +106,7 @@
     "@auth/core": "0.41.3",
     "@chat-adapter/slack": "4.31.0",
     "@modelcontextprotocol/sdk": "1.29.0",
+    "@smithy/types": "3.3.0",
     "@tanstack/ai-mcp": "0.3.10",
     "ai": "7.0.26",
     "better-auth": "1.5.5",

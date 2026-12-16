@@ -167,8 +167,15 @@ payload size limits, quotas, and HTTP response mapping.
   rejected.
 - **Jitter:** an optional integer from 1 to 15 minutes, no greater than the cron's
   minimum wall-clock cadence. Each occurrence gets one uniformly sampled delay
-  in whole seconds relative to nominal time, from zero through the jitter window
-  minus its last 10 seconds, like the hosted dispatcher.
+  in whole seconds relative to nominal time, from zero through the whole jitter
+  window. The hosted dispatcher leaves out the window's last 10 seconds so it
+  doesn't deliver late; that can't happen locally, so the broker uses the whole
+  window. A schedule without jitter is delayed by a default one-minute jitter,
+  0 to 60 seconds; its resource
+  still has no `jitter`. The hosted dispatcher sometimes delivers such schedules
+  inline without a delay, so this is the worst case rather than the rule. The
+  `defaultJitter` constructor option changes that default, capped at the cron's
+  minimum cadence, and `0` delivers such schedules at nominal time.
 
 Jitter validation matches the hosted service's
 [`getMinimumCronCadenceMinutes`](https://github.com/vercel/api/blob/cc0ea1cc3d24655a59cf1ad2ce0f73c839df372b/packages/schedules/src/cron-minimum-cadence-minutes.ts#L6-L51):
@@ -187,14 +194,33 @@ After sleep or a forward clock jump, already-pending occurrences and the previou
 armed next occurrence are delivered once, unless they have expired. The next cron
 occurrence is then calculated after the current time; the entire missed interval
 is not replayed. As in the hosted dispatcher, a cron occurrence expires once its
-jitter window (one minute when unset) plus the cron's minimum cadence, at least
+jitter window (the default jitter when unset) plus the cron's minimum cadence, at least
 10 minutes, has passed. Single-fire occurrences and crons with a fixed day of month
 or month never expire.
 Backward clock changes neither fire schedules early nor replay cron occurrences
 already materialized, including across state and configuration changes.
 
 Independent occurrences may overlap. Handler duration does not shift cron cadence.
-Disabled intervals are not backfilled when a schedule is enabled.
+Disabled intervals are not backfilled when a schedule is enabled, and a schedule
+created, enabled, or added statically first fires at its next nominal time.
+
+### State is checked when an occurrence falls due
+
+An occurrence is materialized at its nominal time only for a schedule that is
+active then. As in the hosted service, it belongs to that schedule ID, and the
+broker decides whether it fires, and with which definition, when its sampled
+delay ends. So during an occurrence's delay:
+
+- Disabling the schedule or `until` passing drops the occurrence. Enabling it
+  again before the delay ends restores it. Each occurrence fires at most once.
+- An update or reconciliation delivers the occurrence with the new target and
+  payload.
+- Deleting the schedule, or removing its static definition, drops the
+  occurrence, even if a schedule with the same name is created or added back
+  before the delay ends. That schedule has a new ID.
+- Unlike the hosted service, which doesn't check the expression again at
+  dispatch time, changing the expression to one that excludes the nominal time
+  drops the occurrence.
 
 ### Single-fire completion
 
@@ -210,10 +236,11 @@ sleep still fires once on wake.
 
 ## Shutdown and restart
 
-Deleting, disabling, replacing, or removing a static definition cancels its pending
-work and aborts active dispatches. `close()` does this for the entire broker and
-waits for dispatch promises to settle. Dispatchers must honor abort signals so
-shutdown can complete.
+Deleting, disabling, replacing, or removing a static definition aborts the
+schedule's active dispatches. Occurrences still waiting out their delay are
+checked when it ends, as described above. `close()` aborts every dispatch, drops
+every pending occurrence, and waits for dispatch promises to settle. Dispatchers
+must honor abort signals so shutdown can complete.
 
 Closing is terminal and repeatable. A new broker starts with an empty registry;
 the host must register static definitions again. Dynamic schedules are not

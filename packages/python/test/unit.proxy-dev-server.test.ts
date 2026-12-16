@@ -27,12 +27,28 @@ describe('startDevServer with a proxy', { retry: 0 }, () => {
   let workPath: string;
   const pids = new Set<number>();
 
-  function start(entrypoint: string, handlerFunction = 'proxy') {
+  function start(
+    entrypoint: string,
+    {
+      handlerFunction = 'proxy',
+      middlewareMatcher,
+      requestUrl,
+    }: {
+      handlerFunction?: string;
+      middlewareMatcher?: string | string[];
+      requestUrl?: string;
+    } = {}
+  ) {
     return startDevServer({
       entrypoint,
       workPath,
-      config: { zeroConfig: true, middleware: true, handlerFunction },
-      meta: { isDev: true },
+      config: {
+        zeroConfig: true,
+        middleware: true,
+        handlerFunction,
+        ...(middlewareMatcher ? { middlewareMatcher } : {}),
+      },
+      meta: { isDev: true, ...(requestUrl ? { requestUrl } : {}) },
       files: {},
       repoRootPath: workPath,
     });
@@ -87,6 +103,21 @@ describe('startDevServer with a proxy', { retry: 0 }, () => {
     const response = await fetch(`http://127.0.0.1:${results[0]?.port}/block`);
     expect(response.status).toBe(403);
     expect(await response.text()).toBe('blocked');
+  });
+
+  it('skips requests that do not match the configured matcher', async () => {
+    const skipped = await start('proxy.py', {
+      middlewareMatcher: '/api/:path*',
+      requestUrl: '/dashboard',
+    });
+    expect(skipped).toBeNull();
+
+    const matched = await start('proxy.py', {
+      middlewareMatcher: '/api/:path*',
+      requestUrl: '/api/users?a=b',
+    });
+    if (!matched) throw new Error('proxy dev server did not start');
+    pids.add(matched.pid);
   });
 
   it('rejects every request when the handler is missing', async () => {

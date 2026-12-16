@@ -1,3 +1,5 @@
+import type { ConnectRequestScope } from '../internal/request-scope.js';
+import type { GetAuthHeaders } from '../internal/auth-headers.js';
 import { startAuthorization } from '../authorization.js';
 import {
   UserAuthorizationRequiredError,
@@ -128,7 +130,7 @@ export interface ConnectOAuthClientProvider {
 export type ConnectConsentMode = 'transport' | 'eager';
 
 /** Options accepted by {@link connectAuthProvider}. */
-export interface ConnectAuthProviderOptions {
+export interface ConnectAuthProviderOptions extends ConnectRequestScope {
   /**
    * Override the Vercel OIDC token used to authenticate against the
    * Connect API. Defaults to the `@vercel/oidc` resolver used by the
@@ -141,6 +143,13 @@ export interface ConnectAuthProviderOptions {
    * call time.
    */
   readonly vercelToken?: string | (() => string | Promise<string>);
+
+  /**
+   * Builds the auth headers for each request to the Connect API, and
+   * takes the place of `vercelToken`. See
+   * {@link ConnectOptions.getAuthHeaders}.
+   */
+  readonly getAuthHeaders?: GetAuthHeaders;
 
   /**
    * Where to send the user after they finish granting access on
@@ -426,8 +435,14 @@ export function connectAuthProvider(
 ): ConnectOAuthClientProvider {
   const configuredRedirectUrl = options?.redirectUrl;
   const consentMode: ConnectConsentMode = options?.consent ?? 'transport';
+  const getAuthHeaders = options?.getAuthHeaders;
 
   async function resolveVercelToken(): Promise<string | undefined> {
+    // A header function takes the place of `vercelToken`, so a
+    // `vercelToken` callback is not called.
+    if (getAuthHeaders !== undefined) {
+      return undefined;
+    }
     const { vercelToken } = options ?? {};
     if (typeof vercelToken === 'function') {
       return vercelToken();
@@ -440,6 +455,9 @@ export function connectAuthProvider(
     const vercelToken = await resolveVercelToken();
     const response = await startAuthorization(connector, params, {
       ...(vercelToken !== undefined && { vercelToken }),
+      ...(getAuthHeaders !== undefined && { getAuthHeaders }),
+      ...(options?.teamId !== undefined && { teamId: options.teamId }),
+      ...(options?.orgId !== undefined && { orgId: options.orgId }),
       // Forward the post-consent return URL so the user lands back
       // in the app. Omitted => Connect uses the connector's
       // registered redirect.
@@ -464,7 +482,17 @@ export function connectAuthProvider(
         const response = await getTokenResponse(
           connector,
           params,
-          vercelToken !== undefined ? { vercelToken } : undefined
+          vercelToken !== undefined ||
+            getAuthHeaders !== undefined ||
+            options?.teamId !== undefined ||
+            options?.orgId !== undefined
+            ? {
+                vercelToken,
+                ...(getAuthHeaders !== undefined && { getAuthHeaders }),
+                teamId: options?.teamId,
+                orgId: options?.orgId,
+              }
+            : undefined
         );
         const expiresInSeconds = Math.max(
           1,

@@ -2,6 +2,11 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import type { DetectEntrypointFn } from '@vercel/build-utils';
+import {
+  type BackendAdapter,
+  readProjectPackageJson,
+  resolveAdapter,
+} from './adapters/index.js';
 
 /**
  * Entrypoint detection modeled on the framework wrapper builders
@@ -22,74 +27,13 @@ import type { DetectEntrypointFn } from '@vercel/build-utils';
  *    the wrappers additionally gate `main` on the import, but relaxing the
  *    gate only accepts more projects, never fewer).
  *
- * When no framework dependency is recognized, the framework-import gate is
- * skipped and the first existing well-known file (or `main`) wins.
+ * The filenames and the import gate come from the project's framework
+ * adapter (see `adapters/`). The default Node adapter, used when no
+ * framework dependency is recognized, has no import gate, so the first
+ * existing well-known file (or `main`) wins.
  */
 
 const entrypointExtensions = ['js', 'cjs', 'mjs', 'ts', 'cts', 'mts'];
-
-/**
- * Wrapper builders search app/index/server (+src). Historical backends also
- * searched main/src/main for every framework; keep them appended so
- * existing users don't lose their entrypoint.
- */
-const DEFAULT_FILENAMES = [
-  'app',
-  'index',
-  'server',
-  'src/app',
-  'src/index',
-  'src/server',
-  'main',
-  'src/main',
-];
-
-/** NestJS conventionally uses `src/main.ts`; its wrapper prefers `src/` first. */
-const NESTJS_FILENAMES = [
-  'src/main',
-  'src/app',
-  'src/index',
-  'src/server',
-  'main',
-  'app',
-  'index',
-  'server',
-];
-
-/** Used when no framework dependency is recognized (historical backends order). */
-const GENERIC_FILENAMES = [
-  'app',
-  'index',
-  'server',
-  'main',
-  'src/app',
-  'src/index',
-  'src/server',
-  'src/main',
-];
-
-type FrameworkSpec = {
-  /** npm package whose import gates entrypoint candidates. */
-  dependency: string;
-  /** Name used in error messages (the wrapper builders' `frameworkName`). */
-  name: string;
-  filenames: string[];
-};
-
-/**
- * `@nestjs/core` is listed first: Nest apps commonly also depend on `express`
- * (via `@nestjs/platform-express`), and their entrypoints import
- * `@nestjs/core`, not `express`.
- */
-const FRAMEWORKS: FrameworkSpec[] = [
-  { dependency: '@nestjs/core', name: 'nestjs', filenames: NESTJS_FILENAMES },
-  { dependency: 'express', name: 'express', filenames: DEFAULT_FILENAMES },
-  { dependency: 'hono', name: 'hono', filenames: DEFAULT_FILENAMES },
-  { dependency: 'elysia', name: 'elysia', filenames: DEFAULT_FILENAMES },
-  { dependency: 'fastify', name: 'fastify', filenames: DEFAULT_FILENAMES },
-  { dependency: 'koa', name: 'koa', filenames: DEFAULT_FILENAMES },
-  { dependency: 'h3', name: 'h3', filenames: DEFAULT_FILENAMES },
-];
 
 const toCandidates = (filenames: string[]) =>
   filenames.flatMap(filename =>
@@ -101,23 +45,17 @@ const entrypointsForMessage = (filenames: string[]) =>
     .map(filename => `- ${filename}.{${entrypointExtensions.join(',')}}`)
     .join('\n');
 
-const createFrameworkRegex = (dependency: string) =>
-  new RegExp(
-    `(?:from|require|import)\\s*(?:\\(\\s*)?["']${dependency}["']\\s*(?:\\))?`,
-    'g'
-  );
-
 const pluralize = (word: string, count: number) =>
   count === 1 ? word : `${word}s`;
 
 /** Returns true/false for readable files, null when unreadable/missing. */
-const matchesFramework = async (
+const matchesImportPattern = async (
   absolutePath: string,
-  spec: FrameworkSpec
+  importPattern: RegExp
 ): Promise<boolean | null> => {
   try {
     const content = await readFile(absolutePath, 'utf-8');
-    return content.match(createFrameworkRegex(spec.dependency)) !== null;
+    return content.match(importPattern) !== null;
   } catch {
     return null;
   }
@@ -125,10 +63,17 @@ const matchesFramework = async (
 
 type FindEntrypointOptions = {
   /**
-   * Project setting `outputDirectory`. When set, the search is exclusive to
-   * that directory, matching the wrapper builders.
+   * Project setting `outputDirectory`. When set, it is searched first, then
+   * the project directory.
    */
   outputDirectory?: string;
+  /**
+   * The adapter whose entrypoint rules apply. When omitted, it is resolved
+   * from `preset` and the `package.json` in the searched directory.
+   */
+  adapter?: BackendAdapter;
+  /** Framework preset, used to resolve the adapter when none is given. */
+  preset?: string;
 };
 
 type Resolution =
@@ -137,24 +82,27 @@ type Resolution =
 
 const searchDirectory = async (
   dir: string,
-  framework: FrameworkSpec | undefined,
-  filenames: string[]
+  adapter: BackendAdapter
 ): Promise<{
   entrypoint: string | undefined;
   entrypointsNotMatchingRegex: string[];
 }> => {
+  const { filenames, importPattern } = adapter.entrypoint;
   const existing = toCandidates(filenames).filter(candidate =>
     existsSync(join(dir, candidate))
   );
 
-  if (!framework) {
+  if (!importPattern) {
     return { entrypoint: existing[0], entrypointsNotMatchingRegex: [] };
   }
 
   const matching: string[] = [];
   const entrypointsNotMatchingRegex: string[] = [];
   for (const candidate of existing) {
-    const matches = await matchesFramework(join(dir, candidate), framework);
+    const matches = await matchesImportPattern(
+      join(dir, candidate),
+      importPattern
+    );
     if (matches === true) {
       matching.push(candidate);
     } else if (matches === false) {
@@ -202,30 +150,21 @@ const resolveEntrypoint = async (
   cwd: string,
   options?: FindEntrypointOptions
 ): Promise<Resolution> => {
-  let packageJsonObject: {
-    main?: string;
-    dependencies?: Record<string, string>;
-  } | null = null;
-  try {
-    const packageJson = await readFile(join(cwd, 'package.json'), 'utf-8');
-    packageJsonObject = JSON.parse(packageJson);
-  } catch (_) {
-    // ignore
-  }
-
-  const framework = packageJsonObject
-    ? FRAMEWORKS.find(
-        spec => packageJsonObject!.dependencies?.[spec.dependency]
-      )
-    : undefined;
-  const filenames = framework ? framework.filenames : GENERIC_FILENAMES;
+  const packageJsonObject = await readProjectPackageJson(cwd);
+  const adapter =
+    options?.adapter ??
+    resolveAdapter({
+      preset: options?.preset,
+      dependencies: packageJsonObject?.dependencies,
+    });
+  const { filenames, importPattern } = adapter.entrypoint;
   const searchedForMessage = entrypointsForMessage(filenames);
 
   // Match the wrapper builders' errors verbatim (including the trailing
   // space quirk in the output-directory variant).
   const noMatchingImportError = (candidates: string[]) =>
     new Error(
-      `No entrypoint found which imports ${framework!.name}. Found possible ${pluralize('entrypoint', candidates.length)}: ${candidates.join(', ')}`
+      `No entrypoint found which imports ${adapter.name}. Found possible ${pluralize('entrypoint', candidates.length)}: ${candidates.join(', ')}`
     );
 
   // Prefer the configured output directory (wrapper behavior), but fall
@@ -236,8 +175,7 @@ const resolveEntrypoint = async (
   if (dir) {
     const { entrypoint: outputDirEntrypoint } = await searchDirectory(
       join(cwd, dir),
-      framework,
-      filenames
+      adapter
     );
     if (outputDirEntrypoint) {
       return {
@@ -248,8 +186,7 @@ const resolveEntrypoint = async (
 
   const { entrypoint, entrypointsNotMatchingRegex } = await searchDirectory(
     cwd,
-    framework,
-    filenames
+    adapter
   );
   if (entrypoint) {
     return { entrypoint };
@@ -260,10 +197,10 @@ const resolveEntrypoint = async (
     return { entrypoint: mainEntrypoint };
   }
 
-  if (framework && entrypointsNotMatchingRegex.length > 0) {
+  if (importPattern && entrypointsNotMatchingRegex.length > 0) {
     return { error: noMatchingImportError(entrypointsNotMatchingRegex) };
   }
-  if (framework) {
+  if (importPattern) {
     return {
       error: new Error(
         `No entrypoint found. Searched for:\n${searchedForMessage}`

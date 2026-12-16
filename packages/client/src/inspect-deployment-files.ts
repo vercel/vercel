@@ -18,6 +18,7 @@ export interface DeploymentFileSummary {
   files: DeploymentFileItem[];
   ignored: string[];
   warning?: string;
+  referenceWarning?: string;
 }
 
 export async function inspectDeploymentFiles(
@@ -30,13 +31,20 @@ export async function inspectDeploymentFiles(
     | 'prebuilt'
     | 'projectName'
     | 'rootDirectory'
+    | 'servePageAtRoot'
     | 'vercelOutputDir'
   >
 ): Promise<DeploymentFileSummary> {
   const { path } = clientOptions;
   const debug = createDebug(clientOptions.debug);
-  const { filesMap, workPath, isDirectory, ignoreList, warning } =
-    await collectDeploymentFiles(path, { ...clientOptions }, debug);
+  const {
+    filesMap,
+    workPath,
+    isDirectory,
+    ignoreList,
+    warning,
+    referenceWarning,
+  } = await collectDeploymentFiles(path, { ...clientOptions }, debug);
 
   const files: DeploymentFileItem[] = [];
   let totalSize = 0;
@@ -71,5 +79,6 @@ export async function inspectDeploymentFiles(
     files,
     ignored: ignoreList.sort(),
     warning,
+    referenceWarning,
   };
 }

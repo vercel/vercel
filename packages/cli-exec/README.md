@@ -14,6 +14,10 @@ Returns a `Promise<VercelCliInvocation | null>`.
 - Falls back to the provided `PATH`
 - Returns `null` when no usable CLI installation is found
 
+Pass `localBin: false` to resolve only from `path`, ignoring project-local
+installations and the `path` entries a checkout could supply. See
+[`execVercelCli`](#execvercelcliargs-options) for which entries those are.
+
 ### `execVercelCli(args, options?)`
 
 Resolves and runs the Vercel CLI, returning:
@@ -24,6 +28,29 @@ Resolves and runs the Vercel CLI, returning:
 
 It preserves access to local `node_modules/.bin` entries and Node itself even
 when the caller passes a sanitized `PATH`.
+
+Pass `localBin: false` when the caller must not execute a CLI that ships with
+the current checkout. Project-local `node_modules/.bin` installations are then
+ignored, and these `PATH` entries are skipped when resolving and kept off the
+child process's `PATH`:
+
+- entries inside the project
+- any `node_modules/.bin` directory
+- relative entries
+
+The project is the nearest ancestor directory with a `.git` entry, or the
+working directory when there is none. This boundary is a guess in two cases:
+
+- Every `PATH` entry at or below the project is skipped, whoever put it there.
+  With a `.git` entry in the home directory and no nearer one, or when running
+  from the home directory, that includes a CLI installed under the home
+  directory, even next to the running Node executable. The lookup then fails
+  with `VERCEL_CLI_NOT_FOUND` and lists the skipped entries. A CLI installed
+  outside the home directory, or a `.git` entry in the project itself, avoids
+  this.
+- Without a `.git` entry, how far the project extends above the working
+  directory is unknown. An absolute `PATH` entry there, such as `<root>/bin`
+  when running from `<root>/apps/web`, is still searched.
 
 ### `clearVercelCliLookupCache()`
 

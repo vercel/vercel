@@ -89,6 +89,10 @@ class LifespanOn:
             self.error_occured = True
             if self.startup_failed or self.shutdown_failed:
                 return
+            # The application already finished shutting down, and the event
+            # loop's teardown cancelled the call before it returned.
+            if isinstance(exc, asyncio.CancelledError) and self.shutdown_event.is_set():
+                return
             if self.config.lifespan == "auto":
                 msg = "ASGI 'lifespan' protocol appears unsupported."
                 self.logger.info(msg)

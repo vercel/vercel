@@ -98,11 +98,18 @@ export function patchHydrogenServer(
   defaultExportSymbol.replaceWithText(newFunction);
 
   const defaultEnvVars = {
-    SESSION_SECRET: 'foobar',
     PUBLIC_STORE_DOMAIN: 'mock.shop',
   };
-  const envCode = `const env = { ${envProperties
-    .map(name => `${name}: process.env.${name}`)
+  const envVarNames = envProperties.includes('SESSION_SECRET')
+    ? envProperties
+    : [...envProperties, 'SESSION_SECRET'];
+  const envCode = `const env = { ${envVarNames
+    .map(name =>
+      // Treat an empty SESSION_SECRET as unset so session init fails.
+      name === 'SESSION_SECRET'
+        ? `${name}: process.env.${name} || undefined`
+        : `${name}: process.env.${name}`
+    )
     .join(', ')} };\n${Object.entries(defaultEnvVars)
     .map(
       ([k, v]) =>

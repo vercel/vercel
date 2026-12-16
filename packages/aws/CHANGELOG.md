@@ -1,5 +1,76 @@
 # @vercel/aws
 
+## 1.0.1
+
+### Patch Changes
+
+- @vercel/oidc-aws-credentials-provider@4.0.1
+
+## 1.0.0
+
+### Major Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+
+### Patch Changes
+
+- Updated dependencies [9e9c9e6]
+  - @vercel/oidc-aws-credentials-provider@4.0.0
+
+## 0.2.32
+
+### Patch Changes
+
+- @vercel/oidc-aws-credentials-provider@3.3.25
+
+## 0.2.31
+
+### Patch Changes
+
+- @vercel/oidc-aws-credentials-provider@3.3.24
+
+## 0.2.30
+
+### Patch Changes
+
+- @vercel/oidc-aws-credentials-provider@3.3.23
+
+## 0.2.29
+
+### Patch Changes
+
+- @vercel/oidc-aws-credentials-provider@3.3.22
+
+## 0.2.28
+
+### Patch Changes
+
+- @vercel/oidc-aws-credentials-provider@3.3.21
+
+## 0.2.27
+
+### Patch Changes
+
+- @vercel/oidc-aws-credentials-provider@3.3.20
+
+## 0.2.26
+
+### Patch Changes
+
+- @vercel/oidc-aws-credentials-provider@3.3.19
+
+## 0.2.25
+
+### Patch Changes
+
+- @vercel/oidc-aws-credentials-provider@3.3.18
+
+## 0.2.24
+
+### Patch Changes
+
+- @vercel/oidc-aws-credentials-provider@3.3.17
+
 ## 0.2.23
 
 ### Patch Changes

@@ -1,0 +1,19 @@
+{
+  "probes": [
+    {
+      "logMustContain": "Using Python 3.15 from pyproject.toml"
+    },
+    {
+      "path": "/api/version",
+      "mustContain": "\"major\":3"
+    },
+    {
+      "path": "/api/version",
+      "mustContain": "\"minor\":15"
+    },
+    {
+      "path": "/api/version",
+      "mustContain": "\"implementation\":\"CPython\""
+    }
+  ]
+}

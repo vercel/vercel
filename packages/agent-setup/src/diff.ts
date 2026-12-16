@@ -113,8 +113,8 @@ const SECRET_FIELDS: RegExp[] = [
     'g'
   ),
 ];
-// AI Gateway keys, wherever they appear.
-const GATEWAY_KEY = /\bvck_[\w-]{8,}/g;
+// AI Gateway keys and AI Gateway Local tokens, wherever they appear.
+const GATEWAY_KEY = /\b(?:vck|vgl)_[\w-]{8,}/g;
 
 function redactSecretFields(text: string): string {
   let masked = text;

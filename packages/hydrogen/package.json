@@ -1,6 +1,6 @@
 {
   "name": "@vercel/hydrogen",
-  "version": "24.0.0",
+  "version": "37.0.0",
   "license": "Apache-2.0",
   "main": "./dist/index.js",
   "homepage": "https://vercel.com/docs",
@@ -11,14 +11,15 @@
   },
   "scripts": {
     "build": "node ../../utils/build-builder.mjs",
-    "test-e2e": "vitest run --config ../../vitest.config.mts test/test.js",
+    "test-e2e": "vitest run --config ../../vitest.e2e.config.mts test/test.js",
     "test-e2e-builder": "pnpm run test-e2e",
     "test": "vitest run --config ../../vitest.config.mts",
     "type-check": "tsc --noEmit"
   },
   "files": [
     "dist",
-    "edge-entry.js"
+    "edge-entry.js",
+    "CHANGELOG.md"
   ],
   "dependencies": {
     "@vercel/static-config": "workspace:*",
@@ -29,7 +30,7 @@
   },
   "devDependencies": {
     "@vercel/build-utils": "workspace:*",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "execa": "3.2.0",
     "fs-extra": "11.1.0",
     "vitest": "4.1.10"

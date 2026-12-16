@@ -1,10 +1,21 @@
 # Vercel CI
 
-`vercel ci` enables Vercel CI for a repository, and inspects, searches, and reruns remote Vercel CI runs. It does not configure CI pipelines or replace the pull/build/prebuilt deployment workflow in [Deployment](deployment.md). Discover supported subcommands and flags from installed help.
+`vercel ci` enables Vercel CI for a repository, manages the environment variables its runs use, and inspects, searches, and reruns remote Vercel CI runs. It does not configure CI pipelines or replace the pull/build/prebuilt deployment workflow in [Deployment](deployment.md). Discover supported subcommands and flags from installed help.
 
 ## Enabling
 
 `ci enable` turns on Vercel CI for the repository of the current `origin` remote. The repository must already be connected to a project on the current team, and to no other team; use the team that owns the project rather than linking or connecting a new one just to enable CI. Enabling is a team-level change, so only run it when the user asks for Vercel CI to be turned on. It is safe to repeat: an already-enabled repository reports `outcome: "unchanged"`.
+
+## Environment Variables
+
+`ci env` manages the environment variables Vercel CI runs receive for a repository. They belong to the repository, not to a project, so `vercel env` does not read or change them. Like `ci enable`, `ci env` needs the repository connected to a project on the current team, and takes `--remote` when the checkout has more than one Git remote.
+
+- `ci env list` shows each variable's name and type. Values are never printed or returned, including with `--json`.
+- `ci env add <name>` stores a Secret unless `--type config` is passed. Config values stay readable through the API; Secret values are write-only. An existing name is a conflict, not an overwrite.
+- `ci env update <name>` replaces the value and keeps the type.
+- `ci env remove <name>` asks for confirmation on a terminal. Without one it stops with `confirmation_required` and names the command to run, which approves the removal with `--confirm-name <name>`. `--yes` does not approve it for an agent. A removed Secret's value cannot be recovered, so add `--confirm-name` only after the user approves the removal.
+
+Pass a value on stdin with `--value -` rather than in argv, where it lands in shell history and process lists. Without `--value`, a run on a terminal prompts, and any run without one (a script, CI, or an agent) fails with `missing_value`. A missing name fails the same way with `missing_name`, and is never prompted for when stdin carries the value. Names use letters, digits, and underscores, and Vercel CI reserves some, such as `CI` and the `VERCEL_CI_` prefix.
 
 ## Repository and Run Selection
 

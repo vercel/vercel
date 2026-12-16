@@ -1435,6 +1435,7 @@ export async function serverBuild({
         maxDuration: group.maxDuration,
         maxConcurrency: group.maxConcurrency,
         supportsCancellation: group.supportsCancellation,
+        perimeter: group.perimeter,
         isStreaming: group.isStreaming,
         nextVersion,
         experimentalAllowBundling,
@@ -1602,6 +1603,7 @@ export async function serverBuild({
     prerenderBypassToken: prerenderManifest.bypassToken || '',
     nextVersion,
     appPathRoutesManifest: appPathRoutesManifest || {},
+    pageExtensions: requiredServerFilesManifest.config.pageExtensions,
   });
 
   if (appPathRoutesManifest) {

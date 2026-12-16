@@ -52,9 +52,9 @@ export interface CacheOptions {
    * Optional custom hash function for generating keys.
    *
    * @param {string} key - The key to hash.
-   * @returns {string} The hashed key.
+   * @returns {string | Promise<string>} The hashed key.
    */
-  keyHashFunction?: (key: string) => string;
+  keyHashFunction?: (key: string) => string | Promise<string>;
 
   /**
    * Optional namespace to prefix cache keys.

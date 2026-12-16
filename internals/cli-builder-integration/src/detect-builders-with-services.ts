@@ -9,8 +9,9 @@ import type {
 } from '@vercel/build-utils';
 import {
   detectBuilders,
-  getProxyBuilder,
+  resolveProxy,
   validateProxy,
+  validateResolvedProxy,
   type DetectBuildersOptions,
 } from '@vercel/fs-detectors';
 import type { Rewrite, Route } from '@vercel/routing-utils';
@@ -52,35 +53,14 @@ export async function detectBuildersWithServices(
   } = options;
 
   if (services != null && experimentalServicesV2 != null) {
-    return {
-      builders: null,
-      errors: [
-        {
-          code: 'SERVICES_AND_EXPERIMENTAL_SERVICES_V2',
-          message:
-            'The `services` option cannot be used in conjunction with its deprecated alias `experimentalServicesV2`. Please use only `services`.',
-        },
-      ],
-      warnings: [],
-      defaultRoutes: null,
-      redirectRoutes: null,
-      rewriteRoutes: null,
-      errorRoutes: null,
-    };
+    return errorResult({
+      code: 'SERVICES_AND_EXPERIMENTAL_SERVICES_V2',
+      message:
+        'The `services` option cannot be used in conjunction with its deprecated alias `experimentalServicesV2`. Please use only `services`.',
+    });
   }
 
-  const proxyError = validateProxy(options, files, projectSettings.framework);
-  if (proxyError) {
-    return {
-      builders: null,
-      errors: [proxyError],
-      warnings: [],
-      defaultRoutes: null,
-      redirectRoutes: null,
-      rewriteRoutes: null,
-      errorRoutes: null,
-    };
-  }
+  const { framework } = projectSettings;
 
   const servicesConfig = services ?? experimentalServicesV2;
   const configuredServices = servicesConfig ?? experimentalServicesV1;
@@ -92,27 +72,59 @@ export async function detectBuildersWithServices(
   const hasServicesConfig =
     configuredServices != null && typeof configuredServices === 'object';
 
-  if (!hasServicesConfig && projectSettings.framework !== 'services') {
+  if (!hasServicesConfig && framework !== 'services') {
     return detectBuilders(files, pkg, options);
+  }
+
+  const proxyValidationOptions = {
+    field: 'proxy',
+    level: 'project',
+  } as const;
+  const proxyConfigError = validateProxy(
+    options,
+    files,
+    framework,
+    proxyValidationOptions
+  );
+  if (proxyConfigError) {
+    return errorResult(proxyConfigError);
+  }
+
+  const proxy = options.proxy ? resolveProxy(files, options) : null;
+  const proxyError =
+    proxy && validateResolvedProxy(proxy, framework, proxyValidationOptions);
+  if (proxyError) {
+    return errorResult(proxyError);
   }
 
   const result = await getServicesBuilders({
     workPath: options.workPath,
     configuredServices,
     configuredServicesType,
-    projectFramework: projectSettings.framework,
+    projectFramework: framework,
   });
 
   if (configuredServices != null) {
     result.warnings.push(...warnIgnoredDirectories(files, configuredServices));
   }
 
-  if (!result.errors && options.proxy) {
-    result.builders = [
-      getProxyBuilder(options.proxy, options.tag, options.functions),
-      ...(result.builders ?? []),
-    ];
+  if (!result.errors && proxy) {
+    result.builders = [proxy.builder, ...(result.builders ?? [])];
   }
 
   return result;
+}
+
+function errorResult(
+  error: NonNullable<DetectBuildersWithServicesResult['errors']>[number]
+): DetectBuildersWithServicesResult {
+  return {
+    builders: null,
+    errors: [error],
+    warnings: [],
+    defaultRoutes: null,
+    redirectRoutes: null,
+    rewriteRoutes: null,
+    errorRoutes: null,
+  };
 }

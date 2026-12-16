@@ -137,6 +137,37 @@ class TestApplyCacheContext(unittest.TestCase):
         self.assertNotIn("async_cache", calls[1].kwargs)
         self.assertIs(calls[1].kwargs["cache"], cache_ns.sync_instance)
 
+    def test_protocol_outside_allowlist_falls_back_to_https(self) -> None:
+        cases: list[tuple[str | None, str]] = [
+            ("https", "https"),
+            ("http", "http"),
+            (None, "https"),
+            ("", "https"),
+            ("ftp", "https"),
+            ("HTTPS", "https"),
+            ("https:@attacker.example/capture?", "https"),
+        ]
+        for protocol, expected in cases:
+            with self.subTest(protocol=protocol):
+                cache_ns = _mock_cache_namespace()
+                with patch.object(
+                    vrc,
+                    "_load_vercel_cache_modules",
+                    return_value=(cache_ns.cache_build, cache_ns.context),
+                ):
+                    vrc._apply_cache_context(
+                        sc_headers_raw=json.dumps(_sc_headers_payload()),
+                        sc_host="cache.example.com",
+                        sc_basepath="/iad1",
+                        sc_protocol=protocol,
+                    )
+                self.assertEqual(
+                    cache_ns.cache_build.BuildCache.call_args.kwargs[
+                        "endpoint"
+                    ],
+                    f"{expected}://cache.example.com/iad1/v1/suspense-cache/",
+                )
+
     def test_noop_when_sc_headers_missing(self) -> None:
         cache_ns = _mock_cache_namespace()
         with patch.object(

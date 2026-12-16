@@ -1,0 +1,9 @@
+{
+  "name": "with-services-shared-workspace-npm",
+  "version": "0.0.0",
+  "private": true,
+  "workspaces": [
+    "services/*",
+    "libs/shared"
+  ]
+}

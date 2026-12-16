@@ -1,0 +1,9 @@
+{
+  "build": {
+    "env": {
+      "VERCEL_MALWARE_MANIFEST_PATH": "./malware-manifest.json",
+      "VERCEL_PYPI_LOCKFILE_SCANNER": "1",
+      "VERCEL_ENABLE_PYPI_BLOCKED_PACKAGE_ENFORCEMENT": "1"
+    }
+  }
+}

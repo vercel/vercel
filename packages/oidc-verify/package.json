@@ -1,0 +1,50 @@
+{
+  "name": "@vercel/oidc-verify",
+  "description": "Verify Vercel OIDC tokens",
+  "homepage": "https://vercel.com",
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "require": "./dist/index.js"
+    }
+  },
+  "version": "1.0.0",
+  "repository": {
+    "directory": "packages/oidc-verify",
+    "type": "git",
+    "url": "git+https://github.com/vercel/vercel.git"
+  },
+  "bugs": {
+    "url": "https://github.com/vercel/vercel/issues"
+  },
+  "engines": {
+    "node": ">= 22"
+  },
+  "scripts": {
+    "build": "node ../../utils/build.mjs",
+    "test": "vitest run -c ../../vitest.config.mts",
+    "type-check": "tsc --noEmit",
+    "test-unit": "vitest run --config ../../vitest.config.mts",
+    "build:docs": "typedoc && prettier --write docs/**/*.md docs/*.md"
+  },
+  "dependencies": {
+    "jose": "^5.9.6"
+  },
+  "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.19",
+    "prettier": "3.8.3",
+    "typedoc": "0.28.19",
+    "typedoc-plugin-markdown": "4.11.0",
+    "typedoc-plugin-mdn-links": "5.1.1",
+    "vitest": "4.1.10"
+  }
+}

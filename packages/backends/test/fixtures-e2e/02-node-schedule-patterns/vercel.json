@@ -1,0 +1,10 @@
+{
+  "uploadNowJson": true,
+  "schedules": {
+    "jobs": {
+      "root": "jobs",
+      "runtime": "node",
+      "entrypoint": "tasks/**/*.ts"
+    }
+  }
+}

@@ -1,11 +1,11 @@
-import { verifyVercelOidcToken } from '@vercel/oidc';
+import { verifyVercelOidcToken } from '@vercel/oidc-verify';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   experimental_verifyMcpEvent as verifyMcpEvent,
   type Experimental_VerifyMcpEventOptions as VerifyMcpEventOptions,
 } from '../../src/mcp/index.js';
 
-vi.mock('@vercel/oidc', () => ({ verifyVercelOidcToken: vi.fn() }));
+vi.mock('@vercel/oidc-verify', () => ({ verifyVercelOidcToken: vi.fn() }));
 const destination = 'https://app.example/api/connect/events';
 const path = '/api/connect/events';
 const config: VerifyMcpEventOptions = {

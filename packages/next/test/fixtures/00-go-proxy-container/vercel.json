@@ -1,0 +1,8 @@
+{
+  "build": {
+    "env": {
+      "NEXT_ENABLE_ADAPTER": "1",
+      "VERCEL_CONTAINER_OCI_LAYOUT": "0"
+    }
+  }
+}

@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, vi, test, describe, expect } from 'vitest';
-import { getAuthConfigFilePath, getConfigFilePath } from '@vercel/cli-config';
+import {
+  getAuthConfigFilePath,
+  getConfigFilePath,
+  getDpopAuthConfigFilePath,
+} from '@vercel/cli-config';
 import {
   clearAllCredentials,
   clearAllCredentialsStrict,
+  clearDpopCredentialsStrict,
   getCredStorage,
   persistCliAuthConfig,
+  persistDpopCliAuthConfig,
   readCredentials,
+  readDpopCredentials,
   type Credentials,
   CredentialsStore,
   readGlobalConfig,
@@ -605,5 +612,159 @@ describe('CredentialsStore', () => {
       'keyring delete failed'
     );
     expect(existsSync(authPath)).toBe(false);
+  });
+});
+
+describe('DPoP login', () => {
+  const dpopLogin = {
+    token: 'dpop-token',
+    refreshToken: 'dpop-refresh-token',
+    expiresAt: 1234,
+    dpop: {
+      key: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y', d: 'd' },
+    },
+  } satisfies Credentials;
+
+  test('is saved apart from auth.json', () => {
+    const configDir = createConfigDir();
+    writeCredentials(
+      configDir,
+      { token: 'normal-token' },
+      { credStorage: 'file' }
+    );
+
+    persistDpopCliAuthConfig(configDir, dpopLogin, { credStorage: 'file' });
+
+    expect(existsSync(getDpopAuthConfigFilePath(configDir))).toBe(true);
+    expect(readDpopCredentials(configDir, { credStorage: 'file' })).toEqual(
+      dpopLogin
+    );
+    expect(readCredentials(configDir, { credStorage: 'file' })).toEqual({
+      token: 'normal-token',
+    });
+  });
+
+  test('reads as null when there is none', () => {
+    const configDir = createConfigDir();
+
+    expect(readDpopCredentials(configDir, { credStorage: 'file' })).toBeNull();
+    expect(readDpopCredentials(configDir, { credStorage: 'auto' })).toBeNull();
+    expect(
+      readDpopCredentials(configDir, { credStorage: 'keyring' })
+    ).toBeNull();
+  });
+
+  test('reads as null in file storage when the keyring is unavailable', () => {
+    keyringState.failConstruct = true;
+
+    expect(
+      readDpopCredentials(createConfigDir(), { credStorage: 'file' })
+    ).toBeNull();
+  });
+
+  test('is found after switching from keyring to file storage', () => {
+    const configDir = createConfigDir();
+    persistDpopCliAuthConfig(configDir, dpopLogin, { credStorage: 'keyring' });
+
+    expect(readDpopCredentials(configDir, { credStorage: 'file' })).toEqual(
+      dpopLogin
+    );
+  });
+
+  test('is found after switching from file to keyring storage', () => {
+    const configDir = createConfigDir();
+    persistDpopCliAuthConfig(configDir, dpopLogin, { credStorage: 'file' });
+
+    expect(readDpopCredentials(configDir, { credStorage: 'keyring' })).toEqual(
+      dpopLogin
+    );
+  });
+
+  test('is cleared from both stores after switching storage', () => {
+    const configDir = createConfigDir();
+    persistDpopCliAuthConfig(configDir, dpopLogin, { credStorage: 'keyring' });
+
+    const login = readDpopCredentials(configDir, { credStorage: 'file' });
+    persistDpopCliAuthConfig(
+      configDir,
+      { dpop: login?.dpop },
+      { credStorage: 'file' }
+    );
+
+    expect(existsSync(getDpopAuthConfigFilePath(configDir))).toBe(false);
+    expect(keyringState.values.size).toBe(0);
+    expect(
+      readDpopCredentials(configDir, { credStorage: 'keyring' })
+    ).toBeNull();
+  });
+
+  test('keyring storage uses its own keyring entry', () => {
+    const configDir = createConfigDir();
+    writeCredentials(
+      configDir,
+      { token: 'normal-token' },
+      { credStorage: 'keyring' }
+    );
+
+    persistDpopCliAuthConfig(configDir, dpopLogin, { credStorage: 'keyring' });
+
+    expect(keyringState.values.size).toBe(2);
+    expect(existsSync(getDpopAuthConfigFilePath(configDir))).toBe(false);
+    expect(readDpopCredentials(configDir, { credStorage: 'keyring' })).toEqual(
+      dpopLogin
+    );
+    expect(readCredentials(configDir, { credStorage: 'keyring' })).toEqual({
+      token: 'normal-token',
+    });
+  });
+
+  test('persisting without token data clears only the DPoP login', () => {
+    const configDir = createConfigDir();
+    writeCredentials(
+      configDir,
+      { token: 'normal-token' },
+      { credStorage: 'file' }
+    );
+    persistDpopCliAuthConfig(configDir, dpopLogin, { credStorage: 'file' });
+
+    persistDpopCliAuthConfig(
+      configDir,
+      { dpop: dpopLogin.dpop },
+      { credStorage: 'file' }
+    );
+
+    expect(existsSync(getDpopAuthConfigFilePath(configDir))).toBe(false);
+    expect(readCredentials(configDir, { credStorage: 'file' })).toEqual({
+      token: 'normal-token',
+    });
+  });
+
+  test('strict clear removes the file and keyring entry, not auth.json', () => {
+    const configDir = createConfigDir();
+    writeCredentials(
+      configDir,
+      { token: 'normal-token' },
+      { credStorage: 'file' }
+    );
+    persistDpopCliAuthConfig(configDir, dpopLogin, { credStorage: 'file' });
+    persistDpopCliAuthConfig(configDir, dpopLogin, { credStorage: 'keyring' });
+
+    clearDpopCredentialsStrict(configDir);
+
+    expect(existsSync(getDpopAuthConfigFilePath(configDir))).toBe(false);
+    expect(keyringState.values.size).toBe(0);
+    expect(existsSync(getAuthConfigFilePath(configDir))).toBe(true);
+  });
+
+  test('do not write when `skipWrite` is true', () => {
+    const configDir = createConfigDir();
+
+    persistDpopCliAuthConfig(
+      configDir,
+      { ...dpopLogin, skipWrite: true },
+      { credStorage: 'file' }
+    );
+
+    expect(existsSync(getDpopAuthConfigFilePath(configDir))).toBe(false);
   });
 });

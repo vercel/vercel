@@ -62,8 +62,9 @@ func Run(ctx context.Context, env Env) int {
 	for _, step := range []func(context.Context) error{
 		s.parseCommandLine,     // flags and arguments, parsed once
 		s.readLocalConfig,      // the local vercel.json, for its scope
-		s.printEarly,           // the version banner, --version, root help
 		s.detectMode,           // agent, CI and interactivity
+		s.printEarly,           // the version banner, --version, root help
+		s.reportMode,           // the mode, for --debug
 		s.selectCommand,        // the command, or the error for an unknown one
 		s.printCommandHelp,     // <command> --help and help <command>
 		s.validateInput,        // subcommand, flags, --format, --token

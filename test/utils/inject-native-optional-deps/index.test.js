@@ -3,13 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { injectNativeOptionalDeps } from '../../../utils/inject-native-optional-deps.mjs';
-import { platforms as allPlatforms } from '../../../packages/vc-native/scripts/platforms.mjs';
-import { cliSupportName } from '../../../utils/publish-cli-support.mjs';
-
-// Windows runs only the Node CLI, so its native packages are not pinned.
-const windowsPlatforms = allPlatforms.filter(p => p.os.includes('win32'));
-const platforms = allPlatforms.filter(p => !p.os.includes('win32'));
-const injected = [...platforms, { name: cliSupportName }];
+import { platforms } from '../../../packages/vc-native/scripts/platforms.mjs';
 
 const tempDirs = [];
 
@@ -107,42 +101,19 @@ describe('injectNativeOptionalDeps', () => {
     for (const { name } of platforms) {
       expect(pkg.optionalDependencies[name]).toBe('59.11.7');
     }
-    // A release pins @vercel/cli-support only after it is on npm.
-    expect(pkg.optionalDependencies).not.toHaveProperty(cliSupportName);
-    expect(windowsPlatforms.map(({ name }) => name)).toEqual([
-      '@vercel/vc-native-win32-arm64',
-      '@vercel/vc-native-win32-x64',
-    ]);
-    for (const { name } of windowsPlatforms) {
-      expect(pkg.optionalDependencies).not.toHaveProperty(name);
-    }
-  });
-
-  it('also pins @vercel/cli-support when includeCliSupport is set', async () => {
-    const { cliPackageJsonPath } = await createCliPackage({
-      version: '59.11.7',
+    // @vercel/cli-support is in vercel's source manifest, never injected.
+    expect(pkg.optionalDependencies).not.toHaveProperty('@vercel/cli-support');
+    expect(pkg.optionalDependencies).toMatchObject({
+      '@vercel/vc-native-win32-arm64': '59.11.7',
+      '@vercel/vc-native-win32-x64': '59.11.7',
     });
-    const result = await injectNativeOptionalDeps({
-      cliPackageJsonPath,
-      includeCliSupport: true,
-      isPublished: async () => false,
-    });
-
-    expect(result.packages).toEqual(
-      injected.map(({ name }) => `${name}@59.11.7`)
-    );
-    const pkg = JSON.parse(await readFile(cliPackageJsonPath, 'utf8'));
-    expect(Object.keys(pkg.optionalDependencies)).toEqual(
-      injected.map(({ name }) => name).sort()
-    );
-    expect(pkg.optionalDependencies[cliSupportName]).toBe('59.11.7');
   });
 
   it('preserves existing optionalDependencies while pinning native versions', async () => {
     const { cliPackageJsonPath } = await createCliPackage({
       version: '59.11.7',
       optionalDependencies: {
-        fsevents: '^2.3.2',
+        '@vercel/cli-support': 'workspace:*',
         [platforms[0].name]: '0.0.0',
       },
     });
@@ -153,7 +124,7 @@ describe('injectNativeOptionalDeps', () => {
     });
 
     const pkg = JSON.parse(await readFile(cliPackageJsonPath, 'utf8'));
-    expect(pkg.optionalDependencies.fsevents).toBe('^2.3.2');
+    expect(pkg.optionalDependencies['@vercel/cli-support']).toBe('workspace:*');
     expect(pkg.optionalDependencies[platforms[0].name]).toBe('59.11.7');
   });
 });

@@ -23,7 +23,9 @@ func TestDetect(t *testing.T) {
 		{map[string]string{"CODEX_THREAD_ID": "t"}, "codex"},
 		{map[string]string{"CLAUDECODE": "1"}, "claude"},
 		{map[string]string{"CLAUDE_CODE": "1", "CLAUDE_CODE_IS_COWORK": "1"}, "cowork"},
-		{map[string]string{"COPILOT_MODEL": "x"}, "github-copilot"},
+		{map[string]string{"COPILOT_CLI": "1"}, "github-copilot"},
+		{map[string]string{"COPILOT_AGENT_SESSION_ID": "x"}, "github-copilot"},
+		{map[string]string{"COPILOT_MODEL": "x", "COPILOT_ALLOW_ALL": "true", "COPILOT_GITHUB_TOKEN": "x"}, ""},
 	}
 	for _, c := range cases {
 		if got := detectAgent(func(k string) string { return c.env[k] }); got != c.want {
@@ -51,6 +53,42 @@ func TestNonInteractive(t *testing.T) {
 	for _, c := range cases {
 		if got := nonInteractive(c.argv, c.agent, c.stdinTTY); got != c.want {
 			t.Errorf("%v agent=%v tty=%v: %v, want %v", c.argv, c.agent, c.stdinTTY, got, c.want)
+		}
+	}
+}
+
+func TestPrintsBanner(t *testing.T) {
+	cases := []struct {
+		command        string
+		args           []string
+		nonInteractive bool
+		versionOnly    bool
+		want           bool
+	}{
+		// The mode decides.
+		{"whoami", []string{"whoami"}, false, false, true},
+		{"whoami", []string{"whoami"}, true, false, false},
+		// --help follows the mode, also with a machine format.
+		{"", []string{"--help"}, false, false, true},
+		{"", []string{"--help"}, true, false, false},
+		{"whoami", []string{"whoami", "-h"}, false, false, true},
+		{"whoami", []string{"whoami", "-h"}, true, false, false},
+		{"api", []string{"api", "--help"}, false, false, true},
+		{"api", []string{"api", "--help"}, true, false, false},
+		{"whoami", []string{"whoami", "--json", "--help"}, false, false, true},
+		// `vercel --version` always prints it.
+		{"", []string{"--version"}, false, true, true},
+		{"", []string{"--version"}, true, true, true},
+		// Machine output never has it.
+		{"whoami", []string{"whoami", "--json"}, false, false, false},
+		{"whoami", []string{"whoami", "--format", "JSON"}, false, false, false},
+		{"whoami", []string{"whoami", "--format=json"}, true, false, false},
+		{"api", []string{"api", "/v2/user"}, false, false, false},
+		{"", []string{"--version", "--json"}, true, true, false},
+	}
+	for _, c := range cases {
+		if got := printsBanner(c.command, c.args, c.nonInteractive, c.versionOnly); got != c.want {
+			t.Errorf("%q %v nonInteractive=%v versionOnly=%v: %v, want %v", c.command, c.args, c.nonInteractive, c.versionOnly, got, c.want)
 		}
 	}
 }

@@ -1,5 +1,14 @@
-import { getVercelOidcToken } from '@vercel/oidc';
+import {
+  withRequestScope,
+  type ConnectRequestScope,
+} from './internal/request-scope.js';
 import type { ConnectAuthorizationDetail } from './authorization-details.js';
+import {
+  credentialKey,
+  explicitAuthHeaders,
+  fetchWithVercelAuth,
+  type GetAuthHeaders,
+} from './internal/auth-headers.js';
 import { resolveBaseUrl } from './internal/base-url.js';
 import {
   normalizeTokenParams,
@@ -142,8 +151,27 @@ export class ConnectorInstallationRequiredError extends ConnectError {
   }
 }
 
-export interface ConnectOptions {
+export interface ConnectOptions extends ConnectRequestScope {
   vercelToken?: string;
+
+  /**
+   * Builds the auth headers for each request to Vercel Connect, and takes the
+   * place of `vercelToken`. Use it for a Vercel credential that is not one
+   * fixed Bearer token: a token that is renewed, such as the Vercel App token
+   * of `createVercelAppAuthHeaders` from `@vercel/oidc`, or a token that needs
+   * a DPoP proof (RFC 9449) for each request.
+   *
+   * The function is called for each request, and before each lookup in the
+   * token cache: the cache keeps the tokens of each credential apart by the
+   * headers that the function returns, without the `dpop` proof. So a cached
+   * token is served only while the function returns the same credential.
+   *
+   * One operation can call the function more than once (the provisioning of
+   * an Eve connector, a resend with a new DPoP proof), and each call must
+   * return the credential of the same caller: the result is cached for the
+   * credential of the first call.
+   */
+  getAuthHeaders?: GetAuthHeaders;
 
   /**
    * Bypass the in-process token cache and re-fetch from Vercel Connect.
@@ -155,6 +183,11 @@ export interface ConnectOptions {
    * needs Connect to re-validate the grant on this call — a revoked grant
    * then surfaces as `no_token` / `user_authorization_required` instead of
    * a stale bearer.
+   *
+   * It also removes a cached error (see {@link getTokenResponse}) and the
+   * wait after an HTTP 429 response, for every caller with the same
+   * arguments. Thus a caller that sets it on every call sends a request on
+   * every call.
    */
   forceRefresh?: boolean;
 
@@ -175,6 +208,22 @@ export async function getToken(
   return token;
 }
 
+/**
+ * Get a token for `connector` from Vercel Connect, or from the in-process
+ * cache.
+ *
+ * Errors are cached under the same key as tokens, so they never affect a
+ * different subject or different scopes:
+ *
+ * - An error that a retry cannot fix (HTTP 400, 401, 403, or 404) is thrown
+ *   again for 10 seconds without a request.
+ * - After an HTTP 429 response, the error is thrown again without a request
+ *   until the `Retry-After` time, 10 seconds at most (10 seconds when the
+ *   header is missing).
+ * - HTTP 5xx errors and network errors are not cached.
+ *
+ * Like tokens, errors are not cached for a request without a subject.
+ */
 export async function getTokenResponse(
   connector: string,
   params: ConnectTokenParams,
@@ -182,11 +231,25 @@ export async function getTokenResponse(
 ): Promise<ConnectTokenResponse> {
   const requestParams = normalizeTokenParams(params);
   const bufferMs = requestParams.validityBufferMs ?? DEFAULT_VALIDITY_BUFFER_MS;
-  const cacheKey = tokenCacheKey(connector, requestParams);
+  const baseUrl = resolveBaseUrl(options);
+  const endpoint = `${baseUrl}/v1/connect/token/${encodeURIComponent(connector)}`;
+  const url = withRequestScope(endpoint, options);
+  // A header function is called before the cache lookup, because the cache
+  // key holds the credential that it returns. A cache miss sends these headers.
+  const authHeaders = await explicitAuthHeaders(options, 'POST', url);
+  const cacheKey = tokenCacheKey(
+    connector,
+    requestParams,
+    options,
+    authHeaders
+  );
+  // Without a subject, Connect resolves it from the caller's credential, which the
+  // cache key doesn't include, so another caller could be served this token.
+  const cacheable = requestParams.subject !== undefined;
 
-  if (options?.forceRefresh) {
+  if (cacheable && options?.forceRefresh) {
     cache.delete(cacheKey);
-  } else {
+  } else if (cacheable) {
     const cached = cache.get(cacheKey);
     if (cached) {
       const now = Date.now();
@@ -198,31 +261,47 @@ export async function getTokenResponse(
     }
   }
 
-  const vercelToken = options?.vercelToken ?? (await getVercelOidcToken());
+  const cachedError = cacheable
+    ? getCachedError(cacheKey, options?.forceRefresh)
+    : undefined;
+  if (cachedError) {
+    // Yield to the event loop first, so that a caller that retries in a
+    // loop with no delay cannot block the process.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    throw cachedError;
+  }
 
-  const baseUrl = resolveBaseUrl(options);
-  const endpoint = `${baseUrl}/v1/connect/token/${encodeURIComponent(connector)}`;
-
-  const response = await fetch(endpoint, {
+  const response = await fetchWithVercelAuth(options, url, {
     method: 'POST',
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${vercelToken}`,
     },
     body: JSON.stringify(requestParams),
+    authHeaders,
   });
 
   if (!response.ok) {
-    throw await createConnectErrorFromResponse(response, 'Failed to get token');
+    const error = await createConnectErrorFromResponse(
+      response,
+      'Failed to get token'
+    );
+    if (cacheable) {
+      cacheError(cacheKey, response, error);
+    }
+    throw error;
   }
 
-  const data: ConnectTokenResponse = await response.json();
+  const data = await readTokenResponse(response);
 
-  if (cache.size >= MAX_CACHE_SIZE) {
-    evictLru();
+  if (cacheable) {
+    // A success also ends a wait that a concurrent HTTP 429 started.
+    errorCache.delete(cacheKey);
+    if (cache.size >= MAX_CACHE_SIZE) {
+      evictLru();
+    }
+    cache.set(cacheKey, { response: data, lastUsed: Date.now() });
   }
-  cache.set(cacheKey, { response: data, lastUsed: Date.now() });
 
   return data;
 }
@@ -235,16 +314,15 @@ export async function revokeToken(
   },
   options?: ConnectOptions
 ): Promise<void> {
-  const vercelToken = options?.vercelToken ?? (await getVercelOidcToken());
   const baseUrl = resolveBaseUrl(options);
   const endpoint = `${baseUrl}/v1/connect/connectors/${encodeURIComponent(connector)}/tokens`;
 
-  const response = await fetch(endpoint, {
+  const url = withRequestScope(endpoint, options);
+  const response = await fetchWithVercelAuth(options, url, {
     method: 'DELETE',
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${vercelToken}`,
     },
     body: JSON.stringify({
       ...params,
@@ -275,34 +353,162 @@ export async function revokeToken(
  * round trip on every call the way {@link ConnectOptions.forceRefresh}
  * does.
  *
- * The cache key is derived from `connector` plus every field of `params`,
- * so pass the same `params` used for the original {@link getTokenResponse}
- * call. No-op when no matching entry exists.
+ * The cache key includes `connector`, every field of `params`, the
+ * team/org scope, and the explicit {@link ConnectOptions.vercelToken} when
+ * one was passed. Pass the same `params` and scope options used for the
+ * original {@link getTokenResponse} call. Pass `options.vercelToken` to drop
+ * only the entry fetched with that credential; omit it to drop the matching
+ * entry for every credential. With {@link ConnectOptions.getAuthHeaders},
+ * the matching entry is also dropped for every credential: this function is
+ * synchronous, so it cannot call the header function. No-op when no matching
+ * entry exists.
+ *
+ * It also drops a cached error for these arguments, but not the wait after
+ * an HTTP 429 response.
  */
 export function deleteTokenCacheEntry(
   connector: string,
-  params: ConnectTokenParams
+  params: ConnectTokenParams,
+  options?: TokenCacheKeyOptions
 ): void {
-  cache.delete(tokenCacheKey(connector, normalizeTokenParams(params)));
+  const requestParams = normalizeTokenParams(params);
+  deleteCachedError(connector, requestParams, options);
+  if (
+    options?.vercelToken !== undefined &&
+    options.getAuthHeaders === undefined
+  ) {
+    cache.delete(tokenCacheKey(connector, requestParams, options));
+    return;
+  }
+  const prefix = tokenRequestKey(connector, requestParams, options);
+  for (const key of cache.keys()) {
+    if (key.startsWith(prefix)) {
+      cache.delete(key);
+    }
+  }
+}
+
+/**
+ * Drop a cached error for `(connector, params)`, but not the wait after an
+ * HTTP 429 response. `startAuthorization` calls it: the user can now give
+ * consent, so the next {@link getTokenResponse} must ask Vercel Connect
+ * again.
+ *
+ * `options` selects the entries the same way as for
+ * {@link deleteTokenCacheEntry}.
+ */
+export function deleteCachedTokenError(
+  connector: string,
+  params: ConnectTokenParams,
+  options?: TokenCacheKeyOptions
+): void {
+  deleteCachedError(connector, normalizeTokenParams(params), options);
 }
 
 const DEFAULT_VALIDITY_BUFFER_MS = 30_000;
 const MAX_CACHE_SIZE = 100;
+
+/**
+ * How long a cached HTTP 400, 401, 403, or 404 error is thrown again.
+ * Short, so that a new consent or a configuration fix shows quickly; long
+ * enough that a loop with no delay sends one request in this time.
+ */
+const ERROR_CACHE_TTL_MS = 10_000;
+/**
+ * Longest wait after HTTP 429, and the wait when `Retry-After` is missing or
+ * cannot be read. Connect's rate limits refill all the time, and its
+ * `Retry-After` is the time to refill the whole limit, so Connect accepts a
+ * new request long before that time.
+ */
+const MAX_RETRY_AFTER_MS = ERROR_CACHE_TTL_MS;
+/** Statuses of errors that a retry with the same arguments cannot fix. */
+const CACHED_ERROR_STATUSES = new Set([400, 401, 403, 404]);
 
 interface CacheEntry {
   response: ConnectTokenResponse;
   lastUsed: number;
 }
 
+interface ErrorCacheEntry {
+  error: ConnectError;
+  expiresAt: number;
+  /**
+   * HTTP 429. `deleteTokenCacheEntry` and `startAuthorization` do not end
+   * this wait.
+   */
+  rateLimited: boolean;
+}
+
 const cache = new Map<string, CacheEntry>();
+const errorCache = new Map<string, ErrorCacheEntry>();
+
+type TokenCacheKeyOptions = ConnectRequestScope &
+  Pick<ConnectOptions, 'vercelToken' | 'getAuthHeaders'>;
 
 /**
- * Cache key for a `(connector, params)` pair. Stable across calls with
- * equal arguments so {@link getTokenResponse} and
+ * Cache key for a `(connector, params, scope, credential)` tuple. Stable
+ * across calls with equal arguments so {@link getTokenResponse} and
  * {@link deleteTokenCacheEntry} address the same entry.
+ *
+ * An explicit `vercelToken` is part of the key: one process can call
+ * Connect for several teams or projects, and a connector UID such as
+ * `oauth/linear` with the same subject resolves to a different grant for
+ * each of them, even within one team scope. For a header function, the
+ * headers that it returned (`authHeaders`) take the place of the token (see
+ * {@link credentialKey}). Calls that use the ambient OIDC token share one
+ * partition, since a deployment's OIDC identity does not change between
+ * calls.
  */
-function tokenCacheKey(connector: string, params: ConnectTokenParams): string {
-  return JSON.stringify({ connector, ...params });
+function tokenCacheKey(
+  connector: string,
+  params: ConnectTokenParams,
+  options?: TokenCacheKeyOptions,
+  authHeaders?: Record<string, string>
+): string {
+  return (
+    tokenRequestKey(connector, params, options) +
+    credentialKey(options?.vercelToken, authHeaders)
+  );
+}
+
+/** The part of {@link tokenCacheKey} derived from the request and scope. */
+function tokenRequestKey(
+  connector: string,
+  params: ConnectTokenParams,
+  options?: ConnectRequestScope
+): string {
+  return `${JSON.stringify({
+    connector,
+    params,
+    teamId: options?.teamId,
+    orgId: options?.orgId,
+  })}\n`;
+}
+
+async function readTokenResponse(
+  response: Response
+): Promise<ConnectTokenResponse> {
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    throw new ConnectError(
+      `Failed to get token: ${response.status} response is not valid JSON`,
+      { status: response.status, statusText: response.statusText }
+    );
+  }
+  if (
+    !isRecord(data) ||
+    typeof data.token !== 'string' ||
+    typeof data.expiresAt !== 'number' ||
+    !Number.isFinite(data.expiresAt)
+  ) {
+    throw new ConnectError(
+      `Failed to get token: ${response.status} response is missing token or expiresAt`,
+      { status: response.status, statusText: response.statusText }
+    );
+  }
+  return data as unknown as ConnectTokenResponse;
 }
 
 function evictLru(): void {
@@ -317,6 +523,97 @@ function evictLru(): void {
   if (oldestKey !== undefined) {
     cache.delete(oldestKey);
   }
+}
+
+/**
+ * Returns the cached error for `key`, if it is still valid. `forceRefresh`
+ * drops a cached error, also the wait after an HTTP 429 response.
+ */
+function getCachedError(
+  key: string,
+  forceRefresh: boolean | undefined
+): ConnectError | undefined {
+  const entry = errorCache.get(key);
+  if (!entry) {
+    return undefined;
+  }
+  if (forceRefresh || entry.expiresAt <= Date.now()) {
+    errorCache.delete(key);
+    return undefined;
+  }
+  return entry.error;
+}
+
+function cacheError(
+  key: string,
+  response: Response,
+  error: ConnectError
+): void {
+  const rateLimited = response.status === 429;
+  const ttlMs = rateLimited
+    ? retryAfterMs(response.headers.get('Retry-After'))
+    : CACHED_ERROR_STATUSES.has(response.status)
+      ? ERROR_CACHE_TTL_MS
+      : 0;
+  if (ttlMs <= 0) {
+    return;
+  }
+  errorCache.delete(key);
+  if (errorCache.size >= MAX_CACHE_SIZE) {
+    // A `Map` keeps insertion order, so the first key is the oldest entry.
+    const oldestKey = errorCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      errorCache.delete(oldestKey);
+    }
+  }
+  errorCache.set(key, { error, expiresAt: Date.now() + ttlMs, rateLimited });
+}
+
+/**
+ * Drop the cached error for these arguments, but not the wait after an
+ * HTTP 429 response. Like {@link deleteTokenCacheEntry}, it drops only the
+ * entry for `options.vercelToken` when one is passed without
+ * `options.getAuthHeaders`, and the entry for every credential otherwise.
+ */
+function deleteCachedError(
+  connector: string,
+  params: ConnectTokenParams,
+  options?: TokenCacheKeyOptions
+): void {
+  if (
+    options?.vercelToken !== undefined &&
+    options.getAuthHeaders === undefined
+  ) {
+    const key = tokenCacheKey(connector, params, options);
+    if (!errorCache.get(key)?.rateLimited) {
+      errorCache.delete(key);
+    }
+    return;
+  }
+  const prefix = tokenRequestKey(connector, params, options);
+  for (const [key, entry] of errorCache) {
+    if (key.startsWith(prefix) && !entry.rateLimited) {
+      errorCache.delete(key);
+    }
+  }
+}
+
+/**
+ * Milliseconds to wait for a `Retry-After` header value: delay seconds or
+ * an HTTP date.
+ */
+function retryAfterMs(value: string | null): number {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return MAX_RETRY_AFTER_MS;
+  }
+  const ms = /^\d+$/.test(trimmed)
+    ? Number(trimmed) * 1000
+    : Date.parse(trimmed) - Date.now();
+  if (Number.isNaN(ms)) {
+    return MAX_RETRY_AFTER_MS;
+  }
+  return Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS);
 }
 
 interface ParsedConnectErrorResponse {

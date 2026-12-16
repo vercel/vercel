@@ -22,16 +22,44 @@ import {
   readString,
   toTag,
 } from '../util';
+import {
+  BUILDAH_SQUASH_EXPORT_FLAG,
+  BuildahSquashExporter,
+} from './buildah-squash-export';
 import type {
-  BuildPushParams,
+  BuildParams,
   ContainerEngine,
+  PublishImageParams,
+  PushImageParams,
   RegistryCredentials,
 } from './types';
-import { DIGEST_RE, TARGET_PLATFORM, buildArgFlags } from './types';
+import {
+  DIGEST_RE,
+  TARGET_PLATFORM,
+  buildArgFlags,
+  buildTargetFlags,
+} from './types';
+
+/**
+ * `--force-compression` re-compresses already-compressed (e.g. gzip)
+ * base-image layers too, so every layer is zstd (equivalent to BuildKit's
+ * `force-compression=true`).
+ */
+const ZSTD_OCI_ARGS = [
+  '--compression-format',
+  'zstd',
+  '--compression-level',
+  '3',
+  '--force-compression',
+  '--format',
+  'oci',
+];
 
 // The store cache carries images between deployments, and removed tags still
 // accumulate in an image's name history, so builds share one local tag.
-function localImageRef(params: BuildPushParams): string {
+function localImageRef(
+  params: Pick<BuildParams, 'imageRef' | 'useBuildahStoreCache'>
+): string {
   const { imageRef } = params;
   if (!params.useBuildahStoreCache) {
     return imageRef;
@@ -39,11 +67,13 @@ function localImageRef(params: BuildPushParams): string {
   return `${imageRef.slice(0, imageRef.lastIndexOf(':'))}:vercel-buildah-store`;
 }
 
-function pullFlags(params: BuildPushParams): string[] {
+function pullFlags(params: BuildParams): string[] {
   if (params.baseImageIsLocal) {
     return ['--pull=never'];
   }
-  return params.useBuildahStoreCache ? ['--pull=always'] : [];
+  // Re-pulls a base image whose registry digest changed, but skips re-copying
+  // one that another service already pulled into the shared store.
+  return params.useBuildahStoreCache ? ['--pull=newer'] : [];
 }
 
 /**
@@ -145,7 +175,23 @@ export function createBuildahEngine(client: BuildahClient): ContainerEngine {
       return fn();
     },
 
-    async build(params: BuildPushParams): Promise<string> {
+    async pull(imageRef: string): Promise<string> {
+      const usage = await BuildahImageUsage.begin();
+      const { stdout } = await client.run([
+        'pull',
+        '--platform',
+        TARGET_PLATFORM,
+        '--policy=always',
+        '--',
+        imageRef,
+      ]);
+      const id = stdout.trim().split('\n').at(-1)?.trim();
+      const pinnedId = id && /^[a-f0-9]{12,64}$/.test(id) ? id : undefined;
+      await usage?.record(() => (pinnedId ? [pinnedId] : []));
+      return pinnedId ?? imageRef;
+    },
+
+    async build(params: BuildParams): Promise<string> {
       // Report whether the Buildah store already holds images from earlier builds.
       try {
         const { stdout } = await client.run(['images', '--quiet'], {
@@ -191,6 +237,7 @@ export function createBuildahEngine(client: BuildahClient): ContainerEngine {
         '--network',
         'host',
         ...buildArgFlags(params),
+        ...buildTargetFlags(params),
         '-t',
         localImageRef(params),
         '-f',
@@ -201,6 +248,24 @@ export function createBuildahEngine(client: BuildahClient): ContainerEngine {
         imageIdsFromBuildOutput(`${stdout}\n${stderr}`)
       );
       return localImageRef(params);
+    },
+
+    async onBuildTriggers(imageRef: string): Promise<string[]> {
+      const { stdout } = await client.run(
+        ['inspect', '--type', 'image', '--', imageRef],
+        { quiet: true }
+      );
+      const inspected = JSON.parse(stdout) as {
+        Docker?: {
+          config?: { OnBuild?: string[] | null };
+          Config?: { OnBuild?: string[] | null };
+        };
+      };
+      return (
+        inspected.Docker?.config?.OnBuild ??
+        inspected.Docker?.Config?.OnBuild ??
+        []
+      );
     },
 
     async login(params: RegistryCredentials): Promise<void> {
@@ -266,27 +331,13 @@ export function createBuildahEngine(client: BuildahClient): ContainerEngine {
       }
     },
 
-    async push(params: BuildPushParams): Promise<string> {
+    async push(params: PushImageParams): Promise<string> {
       const digestDir = mkdtempSync(join(tmpdir(), 'vercel-container-digest-'));
       const digestFile = join(digestDir, 'digest');
-      // Push with zstd compression and OCI media types. VCR supports zstd and it
-      // makes the server-side VHS conversion faster, especially for larger
-      // images. `--force-compression` re-compresses already-compressed (e.g.
-      // gzip) base-image layers to zstd too, so every layer is zstd (equivalent
-      // to BuildKit's `force-compression=true`). Opt out with
-      // VERCEL_VCR_DISABLE_ZSTD=1.
+      // VCR supports zstd and it makes the server-side VHS conversion faster,
+      // especially for larger images. Opt out with VERCEL_VCR_DISABLE_ZSTD=1.
       const zstdEnabled = !readString(process.env.VERCEL_VCR_DISABLE_ZSTD);
-      const zstdArgs = zstdEnabled
-        ? [
-            '--compression-format',
-            'zstd',
-            '--compression-level',
-            '3',
-            '--force-compression',
-            '--format',
-            'oci',
-          ]
-        : [];
+      const zstdArgs = zstdEnabled ? ZSTD_OCI_ARGS : [];
       info(
         `pushing ${params.imageRef} ` +
           (zstdEnabled
@@ -339,6 +390,32 @@ export function createBuildahEngine(client: BuildahClient): ContainerEngine {
         `--digestfile did not contain a digest (${JSON.stringify(digest)}) — resolving registry manifest`
       );
       return resolvePushedImageDigest(params);
+    },
+
+    async exportLayout(
+      params: PublishImageParams,
+      directory: string
+    ): Promise<void> {
+      const imageRef = localImageRef(params);
+      const squash =
+        process.env[BUILDAH_SQUASH_EXPORT_FLAG] === '1' &&
+        // `buildah from` would run the image's ONBUILD triggers.
+        (await this.onBuildTriggers?.(imageRef))?.length === 0;
+      params.span?.setAttributes({
+        'container.export_layout.squashed': toTag(squash),
+      });
+      if (squash) {
+        await new BuildahSquashExporter(client).export(imageRef, directory);
+        return;
+      }
+      // Buildah writes gzip layers to an `oci:` destination even with
+      // `--disable-compression`, and zstd costs far less CPU than gzip.
+      await client.run([
+        'push',
+        ...ZSTD_OCI_ARGS,
+        imageRef,
+        `oci:${directory}`,
+      ]);
     },
   };
 }

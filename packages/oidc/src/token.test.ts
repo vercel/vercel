@@ -42,6 +42,7 @@ describe('refreshToken', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getLikelyEffectiveCredStorage).mockReturnValue('file');
+    vi.stubEnv('__VERCEL_FF_DPOP', undefined);
 
     process.env.VERCEL_OIDC_TOKEN = undefined;
     const random = `test-${randomUUID()}`;
@@ -119,12 +120,10 @@ describe('refreshToken', () => {
 
     await refreshToken();
 
-    expect(execVercelCli).toHaveBeenCalledWith([
-      'project',
-      'token',
-      projectId,
-      '--format=json',
-    ]);
+    expect(execVercelCli).toHaveBeenCalledWith(
+      ['project', 'token', projectId, '--format=json'],
+      { localBin: false }
+    );
     expect(tokenUtil.getVercelToken).not.toHaveBeenCalled();
     expect(tokenUtil.getVercelOidcToken).not.toHaveBeenCalled();
     expect(process.env.VERCEL_OIDC_TOKEN).toBe('cli-token');
@@ -137,14 +136,75 @@ describe('refreshToken', () => {
 
     await refreshToken({ team: customTeamId, project: projectId });
 
-    expect(execVercelCli).toHaveBeenCalledWith([
-      'project',
-      'token',
-      projectId,
-      '--format=json',
-      '--scope',
-      customTeamId,
-    ]);
+    expect(execVercelCli).toHaveBeenCalledWith(
+      ['project', 'token', projectId, '--format=json', '--scope', customTeamId],
+      { localBin: false }
+    );
+  });
+
+  test('should use cli-exec with a DPoP login', async () => {
+    vi.stubEnv('__VERCEL_FF_DPOP', '1');
+
+    await refreshToken();
+
+    expect(execVercelCli).toHaveBeenCalledWith(
+      ['project', 'token', projectId, '--format=json'],
+      { localBin: false }
+    );
+    expect(tokenUtil.getVercelToken).not.toHaveBeenCalled();
+    expect(tokenUtil.getVercelOidcToken).not.toHaveBeenCalled();
+    expect(process.env.VERCEL_OIDC_TOKEN).toBe('cli-token');
+  });
+
+  test('should read auth.json directly unless __VERCEL_FF_DPOP is exactly 1', async () => {
+    vi.stubEnv('__VERCEL_FF_DPOP', '0');
+
+    await refreshToken();
+
+    expect(execVercelCli).not.toHaveBeenCalled();
+    expect(tokenUtil.getVercelToken).toHaveBeenCalled();
+    expect(process.env.VERCEL_OIDC_TOKEN).toBe('test-token');
+  });
+
+  test.each<[string, () => void]>([
+    [
+      'keyring storage',
+      () => {
+        vi.mocked(getLikelyEffectiveCredStorage).mockReturnValue('keyring');
+      },
+    ],
+    [
+      'a DPoP login',
+      () => {
+        vi.stubEnv('__VERCEL_FF_DPOP', '1');
+      },
+    ],
+  ])('with %s, should not pass an option-shaped project.json value to the cli', async (_, setup) => {
+    setup();
+    for (const prj of [
+      { projectId: '--api=https://example.com' },
+      { projectId, orgId: '--api=https://example.com' },
+      { projectId, orgId: '-A' },
+    ]) {
+      fs.writeFileSync(
+        path.join(rootDir, '.vercel', 'project.json'),
+        JSON.stringify(prj)
+      );
+
+      await expect(refreshToken()).rejects.toThrow('is not a valid');
+    }
+    expect(execVercelCli).not.toHaveBeenCalled();
+  });
+
+  test('should pass a project slug to the cli', async () => {
+    vi.stubEnv('__VERCEL_FF_DPOP', '1');
+
+    await refreshToken({ project: 'my-app.v2', team: 'my_team' });
+
+    expect(execVercelCli).toHaveBeenCalledWith(
+      ['project', 'token', 'my-app.v2', '--format=json', '--scope', 'my_team'],
+      { localBin: false }
+    );
   });
 
   test('should fail with a cli-specific error for malformed cli json output', async () => {

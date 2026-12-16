@@ -224,8 +224,8 @@ function hashFile(filePath: string): Promise<{ hash: string; size: number }> {
     const h = createHash('sha256');
     let size = 0;
     const stream = createReadStream(filePath);
-    stream.on('data', (chunk: Uint8Array) => {
-      size += chunk.length;
+    stream.on('data', chunk => {
+      size += Buffer.byteLength(chunk);
       h.update(chunk);
     });
     stream.on('error', reject);

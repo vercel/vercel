@@ -26,6 +26,14 @@ export interface PrerenderInitialMetadata {
 
 export type PrerenderOnMiss = 'sync' | 'dynamic';
 
+export type PrerenderExperimentalBypassFor = Array<
+  | HasField[number]
+  | {
+      type: 'method';
+      value: NonNullable<HasField[number]['value']>;
+    }
+>;
+
 interface PrerenderOptions {
   expiration: number | false;
   staleExpiration?: number;
@@ -39,7 +47,7 @@ interface PrerenderOptions {
   initialStatus?: number;
   passQuery?: boolean;
   sourcePath?: string;
-  experimentalBypassFor?: HasField;
+  experimentalBypassFor?: PrerenderExperimentalBypassFor;
   experimentalStreamingLambdaPath?: string;
   chain?: Chain;
   exposeErrBody?: boolean;
@@ -71,7 +79,7 @@ export class Prerender {
   public initialStatus?: number;
   public passQuery?: boolean;
   public sourcePath?: string;
-  public experimentalBypassFor?: HasField;
+  public experimentalBypassFor?: PrerenderExperimentalBypassFor;
   public experimentalStreamingLambdaPath?: string;
   public chain?: Chain;
   public exposeErrBody?: boolean;
@@ -164,8 +172,11 @@ export class Prerender {
           field =>
             typeof field !== 'object' ||
             typeof field.type !== 'string' ||
-            (field.type === 'host' && 'key' in field) ||
-            (field.type !== 'host' && typeof field.key !== 'string') ||
+            ((field.type === 'host' || field.type === 'method') &&
+              'key' in field) ||
+            (field.type !== 'host' &&
+              field.type !== 'method' &&
+              typeof field.key !== 'string') ||
             (field.value !== undefined &&
               typeof field.value !== 'string' &&
               (typeof field.value !== 'object' ||
@@ -175,6 +186,16 @@ export class Prerender {
       ) {
         throw new Error(
           'The `experimentalBypassFor` argument for `Prerender` must be Array of objects with fields `type`, `key` and optionally `value`.'
+        );
+      }
+
+      if (
+        experimentalBypassFor.some(
+          field => field.type === 'method' && field.value === undefined
+        )
+      ) {
+        throw new Error(
+          'The `value` field is required for `experimentalBypassFor` rules with type `method`.'
         );
       }
 

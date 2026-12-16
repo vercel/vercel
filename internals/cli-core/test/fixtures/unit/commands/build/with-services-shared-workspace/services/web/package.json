@@ -1,0 +1,11 @@
+{
+  "name": "web",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node ../../barrier.js web api"
+  },
+  "dependencies": {
+    "shared": "workspace:*"
+  }
+}

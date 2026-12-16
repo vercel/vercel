@@ -16,6 +16,14 @@ export const GATEWAY_DEFAULT_MODEL = 'anthropic/claude-fable-5';
 
 export const KEY_PLACEHOLDER = '__AI_GATEWAY_API_KEY__';
 
+export const CODING_AGENT_DOCS_URL =
+  'https://vercel.com/docs/ai-gateway/coding-agents';
+
+/** An agent's page in the AI Gateway docs, by its docs slug. */
+export function codingAgentDocsUrl(slug: string): string {
+  return `${CODING_AGENT_DOCS_URL}/${slug}`;
+}
+
 export function resolveGatewayBaseUrl(
   override: string | undefined,
   agentDefault: string

@@ -1,0 +1,15 @@
+diff --git a/python/vercel-runtime/src/vercel_runtime/_vendor/uvicorn/lifespan/on.py b/python/vercel-runtime/src/vercel_runtime/_vendor/uvicorn/lifespan/on.py
+index 1789b618c7..ee000e1d2f 100644
+--- a/python/vercel-runtime/src/vercel_runtime/_vendor/uvicorn/lifespan/on.py
++++ b/python/vercel-runtime/src/vercel_runtime/_vendor/uvicorn/lifespan/on.py
+@@ -89,6 +89,10 @@ class LifespanOn:
+             self.error_occured = True
+             if self.startup_failed or self.shutdown_failed:
+                 return
++            # The application already finished shutting down, and the event
++            # loop's teardown cancelled the call before it returned.
++            if isinstance(exc, asyncio.CancelledError) and self.shutdown_event.is_set():
++                return
+             if self.config.lifespan == "auto":
+                 msg = "ASGI 'lifespan' protocol appears unsupported."
+                 self.logger.info(msg)

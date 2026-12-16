@@ -3579,7 +3579,7 @@ export const frameworks = [
     description:
       'A progressive Node.js framework for building efficient, reliable and scalable server-side applications.',
     website: 'https://nestjs.com/',
-    supersedes: ['node'],
+    supersedes: ['node', 'express', 'fastify'],
     useRuntime: { src: 'index.js', use: '@vercel/nestjs' },
     defaultRoutes: [
       {

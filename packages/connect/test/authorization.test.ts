@@ -144,6 +144,38 @@ describe('startAuthorization', () => {
     });
   });
 
+  it('sends the headers of a header function', async () => {
+    // The mock counts the calls of earlier tests in this file.
+    vi.mocked(getVercelOidcToken).mockClear();
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        request: 'req_123',
+        verifier: 'verifier_123',
+        url: 'https://connect.vercel.com/authorize/req_123',
+      })
+    );
+    const getAuthHeaders = vi.fn(async () => ({
+      authorization: 'DPoP vca_bound',
+      dpop: 'proof_1',
+    }));
+
+    await startAuthorization(CONNECTOR, PARAMS, {
+      getAuthHeaders,
+      teamId: 'team_123',
+    });
+
+    expect(getVercelOidcToken).not.toHaveBeenCalled();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    // The function gets the method and the final URL, for a DPoP proof.
+    expect(getAuthHeaders).toHaveBeenCalledWith('POST', url);
+    expect(url).toContain('teamId=team_123');
+    expect(init.headers).toMatchObject({
+      authorization: 'DPoP vca_bound',
+      dpop: 'proof_1',
+    });
+    expect(init.headers).not.toHaveProperty('Authorization');
+  });
+
   it('forwards the OAuth prompt on authorization requests', async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({

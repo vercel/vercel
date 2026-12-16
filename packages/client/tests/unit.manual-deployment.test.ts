@@ -458,5 +458,73 @@ describe('manual deployment', () => {
       expect(fileNames).toContain('.vercel/source.tgz.part1');
       expect(fileNames).toContain('.vercel/output/provision.json');
     });
+
+    it('forwards noRetry to deployment status polling so 429 fails immediately', async () => {
+      const testPath = '/test/path';
+      const outputDir = join(testPath, '.vercel', 'output');
+      const indexPath = join(outputDir, 'index.html');
+
+      mockPathExists.mockResolvedValueOnce(true);
+      mockBuildFileTree.mockResolvedValueOnce({ fileList: [indexPath] });
+      mockHashes.mockResolvedValueOnce(
+        new Map([
+          [
+            'sha1',
+            {
+              names: [indexPath],
+              data: Buffer.from('ok'),
+              mode: 0o644,
+            },
+          ],
+        ])
+      );
+
+      // First call: POST /deployments/:id/continue returns BUILDING deployment
+      mockFetch.mockResolvedValueOnce(
+        mockResponse(200, {
+          ...mockDeploymentResponse(),
+          readyState: 'BUILDING',
+          aliasAssigned: false,
+        })
+      );
+      // Second call: GET deployment status returns 429 with Retry-After
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        headers: {
+          get: (name: string) =>
+            name.toLowerCase() === 'retry-after' ? '60' : null,
+          entries: () => [][Symbol.iterator](),
+        },
+        json: vi.fn().mockResolvedValue({
+          error: { code: 'rate_limited', message: 'Too many requests' },
+        }),
+      });
+
+      const onRetryAfterWait = vi.fn();
+      const { continueDeployment } = await import('../src/continue');
+
+      const events: any[] = [];
+      for await (const event of continueDeployment({
+        deploymentId: 'dpl_123',
+        path: testPath,
+        token: 'test-token',
+        noRetry: true,
+        onRetryAfterWait,
+      })) {
+        events.push(event);
+      }
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(onRetryAfterWait).not.toHaveBeenCalled();
+      expect(events.at(-1)).toEqual({
+        type: 'error',
+        payload: expect.objectContaining({
+          code: 'deployment_status_unavailable',
+          message:
+            "Could not confirm the status of deployment dpl_123 because the Vercel API rate-limited the request. The deployment may still complete. Run 'vercel inspect dpl_123' to check its status.",
+        }),
+      });
+    });
   });
 });

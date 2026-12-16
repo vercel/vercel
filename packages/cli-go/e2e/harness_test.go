@@ -41,7 +41,7 @@ import (
 var (
 	reference = flag.String("reference", "", "path to the TypeScript CLI's scripts/start.js")
 	binary    = flag.String("binary", "../bin/vercel", "path to this CLI's binary")
-	node      = flag.String("node", "node", "Node.js used to run the reference (the CLI supports Node 20 and later)")
+	node      = flag.String("node", "node", "Node.js used to run the reference CLI")
 	// goReference compares with another build of this CLI, skipping Differs
 	// and TelemetryLookups.
 	goReference = flag.Bool("go-reference", false, "the reference is a build of this CLI")
@@ -203,9 +203,26 @@ func Replaced(reason, old, new string) Difference {
 	}
 }
 
-// banner is the version line both CLIs print first, at the reference
-// version.
+// banner is the version line both CLIs print first in an interactive run,
+// at the reference version.
 const banner = "Vercel CLI 61.1.0\n"
+
+// NoBanner: a non-interactive run (--non-interactive, or an agent without a
+// terminal on stdin) prints no version line. The TypeScript CLI does the
+// same in versions after the reference.
+var NoBanner = Difference{
+	Reason: "a non-interactive run prints no version line",
+	apply: func(_ Case, ts *Outcome) bool {
+		i := 0
+		if !strings.HasPrefix(ts.Stderr, banner) {
+			if i = strings.Index(ts.Stderr, "\n"+banner) + 1; i == 0 {
+				return false
+			}
+		}
+		ts.Stderr = ts.Stderr[:i] + ts.Stderr[i+len(banner):]
+		return true
+	},
+}
 
 // HelpAdds: help ends with Notes and Related. golden names the help file
 // in internal/cmd/root/testdata, e.g. "vercel_teams_list".

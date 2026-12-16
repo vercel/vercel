@@ -9,7 +9,7 @@ const outputPath = join(__dirname, '..', 'output');
 rmSync(outputPath, { recursive: true, force: true });
 mkdirSync(outputPath);
 
-const inputFile = 'packages/cli/src/index.ts';
+const inputFile = 'internals/cli-core/src/index.ts';
 
 const traceOutput = trace(join(rootDirectory, inputFile));
 const traceOutputPath = join(outputPath, 'trace.json');

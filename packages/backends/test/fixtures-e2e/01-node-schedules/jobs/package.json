@@ -1,0 +1,13 @@
+{
+  "name": "node-schedules-e2e-jobs",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vercel/functions": "^3.12.1",
+    "@vercel/schedules": "^0.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.3"
+  }
+}

@@ -2,7 +2,6 @@ import { fork, spawn, type ChildProcess } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import {
   cloneEnv,
   getNodeExecPath,
@@ -14,7 +13,6 @@ import getPort from 'get-port';
 const require_ = createRequire(import.meta.url);
 const srvxCliPath = require_.resolve('srvx/cli');
 const srvxBinPath = resolve(dirname(srvxCliPath), '../bin/srvx.mjs');
-const tsxPath = pathToFileURL(require_.resolve('tsx')).href;
 
 const STARTUP_TIMEOUT = 5 * 60_000;
 const SHUTDOWN_TIMEOUT = 5_000;
@@ -22,6 +20,11 @@ const SHUTDOWN_TIMEOUT = 5_000;
 interface SpawnSrvxOptions {
   workPath: string;
   entrypoint: string;
+  /**
+   * Module passed to `node --import` for Node entrypoints, from the adapter.
+   * Unused for Bun, which runs TypeScript itself.
+   */
+  importLoader?: string;
   env?: NodeJS.ProcessEnv;
   publicDir: string;
   signal?: AbortSignal;
@@ -187,7 +190,7 @@ export async function spawnSrvx(
           cwd: opts.workPath,
           env,
           execPath: getNodeExecPath(),
-          execArgv: ['--import', tsxPath],
+          execArgv: opts.importLoader ? ['--import', opts.importLoader] : [],
           stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         });
 

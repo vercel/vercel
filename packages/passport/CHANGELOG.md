@@ -1,5 +1,21 @@
 # @vercel/passport
 
+## 2.0.0
+
+### Major Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+
+### Minor Changes
+
+- 5cc1929: Security fix: read header records that contain other headers (such as `req.headers`) as headers even when they include a `token` header, verify tokens passed as `{ token }` by default on Vercel, and ignore `VERCEL_PASSPORT_TOKEN` on Vercel. Local development (no Vercel environment, or `VERCEL_ENV=development`) is unchanged. Deployed code that passes an unverifiable `{ token }` now needs `{ verify: false }`.
+
+## 1.2.1
+
+### Patch Changes
+
+- 0cbbee6: Never synthesize the Passport test identity when `NODE_ENV=production`, even with `development: true` or `VERCEL_PASSPORT_DEV=1`.
+
 ## 1.2.0
 
 ### Minor Changes

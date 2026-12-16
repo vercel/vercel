@@ -1,5 +1,12 @@
-import type { BuildResultV2Typical } from '@vercel/build-utils';
-import { FileBlob, FileFsRef, sanitizeConsumerName } from '@vercel/build-utils';
+import type { BuildResultV2Typical, ContainerImage } from '@vercel/build-utils';
+import {
+  FileBlob,
+  FileFsRef,
+  MANIFEST_VERSION,
+  NowBuildError,
+  Span,
+  sanitizeConsumerName,
+} from '@vercel/build-utils';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import {
@@ -8,6 +15,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -28,29 +36,57 @@ import {
 import {
   build,
   CONTAINER_OUTPUT_PATH,
+  diagnostics,
   prepareCache,
   startDevServer,
 } from '../src';
+import { resolveApiUrl, resolveVcrRegistry } from '../src/util';
 import { BuildahStoreCache } from '../src/buildah-store-cache/cache';
 import {
   __resetFlockAvailability,
   sharedBuildahStoreLock,
 } from '../src/buildah-store-cache/lock';
 import { BuildahClient } from '../src/clients/buildah';
+import {
+  BUILDPACK_IMAGE_REGISTRY,
+  BUILDPACK_IMAGES,
+  buildpackImageCredentials,
+} from '../src/buildpacks/distribution';
 import { formatBytes, hasCommand } from '../src/util';
 import { __resetStorageDriverCache } from '../src/storage-driver';
-import { __resetRunningContainers } from '../src/dev';
+import { __resetRunningContainers, prebuiltImagePullError } from '../src/dev';
+import { dockerEngine } from '../src/engines/docker';
+import { writeValidLayout } from './oci-layout-fixture';
+import {
+  layoutRefPath,
+  OCI_CONFIG_MEDIA_TYPE,
+  OCI_MANIFEST_MEDIA_TYPE,
+  sha256Digest,
+} from '../src/oci-layout/layout';
 
-const { spawnMock, existsSyncMock, chownSyncMock, lchownSyncMock } = vi.hoisted(
-  () => ({
-    spawnMock: vi.fn(),
-    existsSyncMock: vi.fn(),
-    // The builder chowns the lifecycle report dir and the hydrated cache to
-    // the CNB uid, which requires root; tests only assert it was requested.
-    chownSyncMock: vi.fn(),
-    lchownSyncMock: vi.fn(),
-  })
-);
+const {
+  spawnMock,
+  existsSyncMock,
+  chownSyncMock,
+  lchownSyncMock,
+  addBuildUserMock,
+  layoutStagingParent,
+} = vi.hoisted(() => ({
+  spawnMock: vi.fn(),
+  existsSyncMock: vi.fn(),
+  // The builder chowns the lifecycle report dir and the hydrated cache to
+  // the CNB uid, which requires root; tests only assert it was requested.
+  chownSyncMock: vi.fn(),
+  lchownSyncMock: vi.fn(),
+  // Mocked `buildah mount` has no rootfs; build-user.test.ts covers it.
+  addBuildUserMock: vi.fn(),
+  // Set `error` to fail creating the build container's layout staging parent.
+  layoutStagingParent: { error: undefined as Error | undefined },
+}));
+
+vi.mock('../src/buildpacks/lifecycle/build-user', () => ({
+  addBuildUser: addBuildUserMock,
+}));
 
 vi.mock('node:child_process', async importActual => {
   const actual = await importActual<typeof import('node:child_process')>();
@@ -58,13 +94,28 @@ vi.mock('node:child_process', async importActual => {
 });
 
 // The derived dispatcher image is covered by schedules-command.test.ts.
-vi.mock('../src/schedules-command', async importActual => ({
-  ...(await importActual<typeof import('../src/schedules-command')>()),
-  buildSchedulesCommandImage: (
-    engine: { build(params: unknown): Promise<void> },
-    params: unknown
-  ) => engine.build(params),
-}));
+vi.mock('../src/schedules-command', async importActual => {
+  const actual =
+    await importActual<typeof import('../src/schedules-command')>();
+  return {
+    ...actual,
+    buildSchedulesCommandImage: (
+      engine: { build(params: unknown): Promise<void> },
+      params: unknown
+    ) => engine.build(params),
+    buildPrebuiltSchedulesCommandImage: (
+      engine: Parameters<typeof actual.buildPrebuiltSchedulesCommandImage>[0],
+      params: Parameters<typeof actual.buildPrebuiltSchedulesCommandImage>[1],
+      baseImage: string
+    ) =>
+      actual.buildPrebuiltSchedulesCommandImage(
+        engine,
+        params,
+        baseImage,
+        __filename
+      ),
+  };
+});
 
 vi.mock('node:fs', async importActual => {
   const actual = await importActual<typeof import('node:fs')>();
@@ -73,6 +124,47 @@ vi.mock('node:fs', async importActual => {
     existsSync: existsSyncMock,
     chownSync: chownSyncMock,
     lchownSync: lchownSyncMock,
+  };
+});
+
+// These engine tests use virtual paths alongside real buildpack fixtures.
+// Containment tests use the real filesystem in build-context.test.ts.
+vi.mock('node:fs/promises', async importActual => {
+  const actual = await importActual<typeof import('node:fs/promises')>();
+  // Imports of this file are not initialized yet when this factory runs.
+  const nodeOs = await import('node:os');
+  const nodePath = await import('node:path');
+  // The build container stages OCI layouts on its `/vercel` volume, which does
+  // not exist here, so layouts staged there go to the OS temp directory.
+  const stagingParent = nodePath.normalize('/vercel');
+  return {
+    ...actual,
+    realpath: async (path: string) => {
+      try {
+        return await actual.realpath(path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        return path;
+      }
+    },
+    mkdir: async (...args: Parameters<typeof actual.mkdir>) => {
+      const [directory] = args;
+      if (
+        typeof directory !== 'string' ||
+        nodePath.normalize(directory) !== stagingParent
+      ) {
+        return actual.mkdir(...args);
+      }
+      if (layoutStagingParent.error) throw layoutStagingParent.error;
+      return undefined;
+    },
+    mkdtemp: async (...[prefix, options]: Parameters<typeof actual.mkdtemp>) =>
+      actual.mkdtemp(
+        nodePath.dirname(prefix) === stagingParent
+          ? nodePath.join(nodeOs.tmpdir(), nodePath.basename(prefix))
+          : prefix,
+        options
+      ),
   };
 });
 
@@ -393,6 +485,7 @@ const VCR_ENV_KEYS = [
   'VERCEL_OIDC_TOKEN',
   'VERCEL_TOKEN',
   'VERCEL_API_URL',
+  'VERCEL_VCR_REGISTRY',
   'VERCEL_BUILD_IMAGE',
   'VERCEL_CONTAINER_ENGINE',
   'VERCEL_VCR_DOCKER_STORAGE_DRIVER',
@@ -400,6 +493,8 @@ const VCR_ENV_KEYS = [
   'VERCEL_VCR_FORCE_LOGIN',
   'VERCEL_BUILDPACK_PRERELEASE_URL',
   'VERCEL_BUILDAH_STORE_CACHE',
+  'VERCEL_CONTAINER_OCI_LAYOUT',
+  'VERCEL_PUBLISH_CONTAINER_IMAGES',
   'VERCEL_EXPERIMENTAL_BUILD_CONCURRENCY',
   'SOURCE_DATE_EPOCH',
   'VERCEL_DEPLOYMENT_ID',
@@ -408,10 +503,12 @@ const VCR_ENV_KEYS = [
 ];
 
 beforeEach(() => {
+  vi.stubEnv('CGO_ENABLED', undefined);
   existsSyncMock.mockReturnValue(false);
   spawnMock.mockReset();
   chownSyncMock.mockReset();
   lchownSyncMock.mockReset();
+  addBuildUserMock.mockReset();
   __resetStorageDriverCache();
   __resetFlockAvailability();
   __resetRunningContainers();
@@ -425,6 +522,7 @@ afterEach(() => {
     delete process.env[key];
   }
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 function expectTypicalBuildResult(
@@ -461,6 +559,33 @@ describe('hasCommand', () => {
   });
 });
 
+describe('Docker readiness', () => {
+  it('reports a missing Docker CLI without a span', async () => {
+    spawnMock.mockImplementation(() => {
+      const child = new EventEmitter();
+      setImmediate(() =>
+        child.emit(
+          'error',
+          Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' })
+        )
+      );
+      return child;
+    });
+
+    await expect(dockerEngine.ensureReady()).rejects.toThrow(
+      'Docker CLI was not found on your PATH.'
+    );
+  });
+
+  it('reports an unavailable Docker daemon without a span', async () => {
+    spawnMock.mockReturnValue(fakeChildFailure('Cannot connect to daemon'));
+
+    await expect(dockerEngine.ensureReady()).rejects.toThrow(
+      'Cannot connect to the Docker daemon — is Docker running?'
+    );
+  });
+});
+
 describe('formatBytes', () => {
   it.each([
     { bytes: 0, expected: '0 B' },
@@ -476,6 +601,54 @@ describe('formatBytes', () => {
   });
 });
 
+describe('credential origins', () => {
+  it('ignores an API URL that is not an approved Vercel origin', () => {
+    process.env.VERCEL_API_URL = 'https://attacker.example';
+    expect(resolveApiUrl()).toBe('https://api.vercel.com');
+
+    process.env.VERCEL_API_URL = 'http://api.vercel.com';
+    expect(resolveApiUrl()).toBe('https://api.vercel.com');
+
+    process.env.VERCEL_API_URL = 'https://api.vercel.com.evil.example';
+    expect(resolveApiUrl()).toBe('https://api.vercel.com');
+
+    delete process.env.VERCEL_API_URL;
+    expect(resolveApiUrl()).toBe('https://api.vercel.com');
+  });
+
+  it('keeps an API URL on a Vercel host', () => {
+    process.env.VERCEL_API_URL = 'https://api-staging.vercel.com/';
+    expect(resolveApiUrl()).toBe('https://api-staging.vercel.com');
+  });
+
+  it('ignores a registry that is not a Vercel host', () => {
+    process.env.VERCEL_VCR_REGISTRY = 'attacker.example';
+    expect(resolveVcrRegistry()).toBe('vcr.vercel.com');
+
+    process.env.VERCEL_VCR_REGISTRY = 'vcr.vercel.com:5000';
+    expect(resolveVcrRegistry()).toBe('vcr.vercel.com');
+  });
+
+  it('keeps a registry on a Vercel host', () => {
+    process.env.VERCEL_VCR_REGISTRY = 'staging.vcr.vercel.com';
+    expect(resolveVcrRegistry()).toBe('staging.vcr.vercel.com');
+  });
+
+  it('builds buildpack image credentials for the registry that serves the images', () => {
+    expect(BUILDPACK_IMAGE_REGISTRY).toBe('vcr.vercel.com');
+    for (const image of Object.values(BUILDPACK_IMAGES)) {
+      expect(image.startsWith(`${BUILDPACK_IMAGE_REGISTRY}/`)).toBe(true);
+    }
+    expect(
+      buildpackImageCredentials({ username: 'team_test', token: 'oidc-token' })
+    ).toEqual({
+      registry: 'vcr.vercel.com',
+      username: 'team_test',
+      token: 'oidc-token',
+    });
+  });
+});
+
 describe('@vercel/container', () => {
   it('passes the container image reference through as build output', async () => {
     const result = await build(
@@ -486,7 +659,7 @@ describe('@vercel/container', () => {
       routes: [{ handle: 'filesystem' }, catchAllRoute],
       output: {
         [CONTAINER_OUTPUT_PATH]: {
-          type: 'Lambda',
+          type: 'ContainerImage',
           files: {},
           handler: 'docker.io/library/nginx:1.27',
           runtime: 'container',
@@ -658,6 +831,8 @@ describe('@vercel/container', () => {
     authFilePresent?: boolean;
     /** Override the service entrypoint (e.g. a `Containerfile` to build). */
     entrypoint?: string;
+    /** Extra builder config (e.g. `buildTarget`). */
+    config?: Record<string, unknown>;
     /** The work path and repository root; `/` by default. */
     root?: string;
     /** Called for every spawned command, while it runs. */
@@ -716,7 +891,7 @@ describe('@vercel/container', () => {
 
     const result = expectTypicalBuildResult(
       await build({
-        ...createBuildOptions({ runtime: 'container' }),
+        ...createBuildOptions({ runtime: 'container', ...options?.config }),
         ...(options?.entrypoint ? { entrypoint: options.entrypoint } : {}),
         ...(options?.root
           ? { workPath: options.root, repoRootPath: options.root }
@@ -727,7 +902,7 @@ describe('@vercel/container', () => {
     );
 
     expect(result.output[CONTAINER_OUTPUT_PATH]).toMatchObject({
-      type: 'Lambda',
+      type: 'ContainerImage',
       runtime: 'container',
       handler: `vcr.vercel.com/acme/my-app/api@${digest}`,
     });
@@ -759,16 +934,68 @@ describe('@vercel/container', () => {
     ).toBe(true);
   });
 
-  // Unlike services, which build from the Dockerfile's directory.
+  describe('buildTarget', () => {
+    const builds = (commands: string[]) =>
+      commands.filter(c => /^(docker|buildah)\b.* build --platform /.test(c));
+
+    it.each([
+      ['docker', {}],
+      ['buildah', { buildImageEnv: 'al2023' }],
+    ])('passes --target to the %s build', async (_, engine) => {
+      const commands = await runDockerfileBuild({
+        ...engine,
+        config: { buildTarget: 'web' },
+      });
+      expect(builds(commands)).toEqual([
+        expect.stringMatching(/ --target web -t /),
+      ]);
+    });
+
+    it("builds a daemon's buildTarget, not the service's", async () => {
+      await runDockerfileBuild();
+      spawnMock.mockClear();
+      const result = expectTypicalBuildResult(
+        await build({
+          ...createBuildOptions({
+            buildTarget: 'web',
+            daemon: {
+              name: 'scheduler',
+              root: '.',
+              entrypoint: 'Dockerfile',
+              buildTarget: 'scheduler',
+              instances: { sfo1: 1 },
+            },
+          }),
+          entrypoint: 'Dockerfile',
+        })
+      );
+      const commands = spawnMock.mock.calls.map(call => {
+        const [cmd, args] = call as [string, string[]];
+        return `${cmd} ${args.join(' ')}`;
+      });
+      expect(builds(commands)).toEqual([
+        expect.stringMatching(/ --target scheduler -t /),
+      ]);
+      expect(result.daemons?.scheduler).not.toHaveProperty('buildTarget');
+    });
+
+    it('builds the last stage when no buildTarget is set', async () => {
+      const commands = await runDockerfileBuild();
+      expect(builds(commands)).toEqual([
+        expect.not.stringContaining('--target'),
+      ]);
+    });
+  });
+
   it("builds a schedule command's image with its root as the build context", async () => {
     await runDockerfileBuild();
     spawnMock.mockClear();
     await build({
       files: {},
-      entrypoint: 'jobs/docker/Dockerfile',
-      workPath: '/project',
+      entrypoint: 'docker/Dockerfile',
+      workPath: '/project/jobs',
       repoRootPath: '/project',
-      config: { schedulesCommand: { root: 'jobs', command: ['/job'] } },
+      config: { schedulesCommand: { command: ['/job'] } },
       service: { name: 'nightly' },
     } as any);
     const imageBuild = spawnMock.mock.calls
@@ -777,6 +1004,180 @@ describe('@vercel/container', () => {
     expect(imageBuild).toMatch(
       / -f \/project\/jobs\/docker\/Dockerfile \/project\/jobs$/
     );
+  });
+
+  it('derives and pushes a prebuilt image command schedule under a prefixed repository', async () => {
+    await runDockerfileBuild();
+    const baseDigest = `sha256:${'b'.repeat(64)}`;
+    const digest = `sha256:${'a'.repeat(64)}`;
+    const baseImage = 'vcr.vercel.com/acme/my-app/nightly:abc123456789';
+    const pinnedBaseImage = `vcr.vercel.com/acme/my-app/nightly@${baseDigest}`;
+    spawnMock.mockClear();
+    spawnMock.mockImplementation((cmd: string, args: string[]) => {
+      if (cmd === 'docker' && args[0] === 'pull') {
+        return fakeChild(`Digest: ${baseDigest}\n`);
+      }
+      if (cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect') {
+        return fakeChild('null');
+      }
+      if (args.includes('push')) {
+        return fakeChild(`latest: digest: ${digest} size: 1234\n`);
+      }
+      return fakeChild('');
+    });
+
+    const result = expectTypicalBuildResult(
+      await build({
+        files: {},
+        entrypoint: '.vercel/images/nightly/<image>',
+        workPath: '/project',
+        repoRootPath: '/project',
+        config: {
+          handler: baseImage,
+          schedulesCommand: { command: ['python', 'task.py'] },
+        },
+        service: { name: 'nightly' },
+      } as any)
+    );
+
+    const commands = spawnMock.mock.calls.map(
+      ([cmd, args]) => `${cmd} ${(args as string[]).join(' ')}`
+    );
+    const pullIdx = commands.indexOf(
+      `docker pull --platform linux/amd64 -- ${baseImage}`
+    );
+    const inspectIdx = commands.findIndex(
+      c =>
+        c.startsWith('docker image inspect') &&
+        c.endsWith(`-- ${pinnedBaseImage}`)
+    );
+    const buildIdx = commands.findIndex(c => c.startsWith('docker build'));
+    const pushCmd = commands.find(c => c.startsWith('docker push'));
+    expect(pullIdx).toBeGreaterThan(-1);
+    expect(pullIdx).toBeLessThan(inspectIdx);
+    expect(inspectIdx).toBeLessThan(buildIdx);
+    expect(pushCmd).toMatch(
+      /^docker push vcr\.vercel\.com\/acme\/my-app\/schedule\.nightly:/
+    );
+    expect(result.output).toMatchObject({
+      nightly: {
+        runtime: 'container',
+        handler: `vcr.vercel.com/acme/my-app/schedule.nightly@${digest}`,
+        environment: {
+          VERCEL_SCHEDULE_RUN_COMMAND: '["python","task.py"]',
+        },
+        experimentalTriggers: [{ type: 'schedule/v1beta' }],
+      },
+    });
+  });
+
+  it('derives valid, distinct repositories for prebuilt schedules with special separators', async () => {
+    await runDockerfileBuild();
+    const digest = `sha256:${'a'.repeat(64)}`;
+    const baseImage = 'vcr.vercel.com/acme/my-app/cli:v1';
+    const ociComponentRe = /^[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*$/;
+    const pushedRepos: string[] = [];
+
+    for (const name of ['cleanup-job', 'cleanup--job', 'cleanup_-job']) {
+      spawnMock.mockClear();
+      spawnMock.mockImplementation((cmd: string, args: string[]) => {
+        if (cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect') {
+          return fakeChild('null');
+        }
+        if (args.includes('push')) {
+          return fakeChild(`latest: digest: ${digest} size: 1234\n`);
+        }
+        return fakeChild('');
+      });
+
+      const result = expectTypicalBuildResult(
+        await build({
+          files: {},
+          entrypoint: `.vercel/images/${name}/<image>`,
+          workPath: '/project',
+          repoRootPath: '/project',
+          config: {
+            handler: baseImage,
+            schedulesCommand: { command: ['python', 'task.py'] },
+          },
+          service: { name },
+        } as any)
+      );
+      const handler = (result.output[name] as { handler: string }).handler;
+      const repo = handler
+        .replace(/^vcr\.vercel\.com\/acme\/my-app\//, '')
+        .replace(/@sha256:.+$/, '');
+      expect(repo).toMatch(ociComponentRe);
+      pushedRepos.push(repo);
+    }
+
+    expect(pushedRepos[0]).toBe('schedule.cleanup-job');
+    expect(pushedRepos[1]).toBe('schedule.cleanup--job');
+    expect(pushedRepos[2]).toMatch(/^schedule\.cleanup-job\.[a-f0-9]{8}$/);
+    expect(new Set(pushedRepos).size).toBe(3);
+  });
+
+  it.each([
+    {
+      label: 'passes --platform linux/amd64 on Docker 28.1+',
+      version: '28.1.0 28.1.0',
+      expectedPlatform: true,
+    },
+    {
+      label: 'omits --platform when Docker client or server is older than 28.1',
+      version: '28.0.4 28.1.0',
+      expectedPlatform: false,
+    },
+  ])('inspects prebuilt schedule ONBUILD triggers ($label)', async ({
+    version,
+    expectedPlatform,
+  }) => {
+    await runDockerfileBuild();
+    const digest = `sha256:${'a'.repeat(64)}`;
+    const baseImage = 'vcr.vercel.com/acme/my-app/nightly:abc123456789';
+    spawnMock.mockClear();
+    spawnMock.mockImplementation((cmd: string, args: string[]) => {
+      if (
+        cmd === 'docker' &&
+        args.join(' ') ===
+          'version --format {{.Client.Version}} {{.Server.Version}}'
+      ) {
+        return fakeChild(`${version}\n`);
+      }
+      if (cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect') {
+        return fakeChild('null');
+      }
+      if (args.includes('push')) {
+        return fakeChild(`latest: digest: ${digest} size: 1234\n`);
+      }
+      return fakeChild('');
+    });
+
+    await build({
+      files: {},
+      entrypoint: '.vercel/images/nightly/<image>',
+      workPath: '/project',
+      repoRootPath: '/project',
+      config: {
+        handler: baseImage,
+        schedulesCommand: { command: ['python', 'task.py'] },
+      },
+      service: { name: 'nightly' },
+    } as any);
+
+    const inspectArgs = spawnMock.mock.calls.find(
+      ([cmd, args]) =>
+        cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect'
+    )?.[1] as string[];
+    expect(inspectArgs).toEqual([
+      'image',
+      'inspect',
+      ...(expectedPlatform ? ['--platform', 'linux/amd64'] : []),
+      '--format',
+      '{{json .Config.OnBuild}}',
+      '--',
+      baseImage,
+    ]);
   });
 
   it('builds a portless daemon image without emitting a Function or route', async () => {
@@ -811,36 +1212,93 @@ describe('@vercel/container', () => {
     });
   });
 
+  it("writes a daemon's package manifest", async () => {
+    await runDockerfileBuild();
+    const workPath = mkdtempSync(join(tmpdir(), 'vc-container-daemon-'));
+    try {
+      const options = {
+        ...createBuildOptions({
+          daemon: {
+            name: 'scheduler',
+            root: '.',
+            entrypoint: 'Dockerfile',
+            instances: { sfo1: 1 },
+          },
+        }),
+        entrypoint: 'Dockerfile',
+        workPath,
+        diagnosticsValues: { framework: 'container' },
+      };
+      await build(options);
+      const result = await diagnostics(options);
+      expect(
+        JSON.parse((result['package-manifest.json'] as FileBlob).data as string)
+      ).toEqual({
+        version: MANIFEST_VERSION,
+        runtime: 'container',
+        framework: 'container',
+        dependencies: [],
+      });
+    } finally {
+      rmSync(workPath, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     [
-      'a daemon, from the Dockerfile directory',
+      'a daemon, from the daemon root',
       {
-        daemon: {
-          name: 'scheduler',
-          root: '.',
-          entrypoint: 'docker/Dockerfile',
-          instances: { sfo1: 1 },
+        config: {
+          daemon: {
+            name: 'scheduler',
+            root: '.',
+            entrypoint: 'docker/Dockerfile',
+            instances: { sfo1: 1 },
+          },
         },
       },
-      '/project/backend/docker',
+      '.',
     ],
-    ['a service, from the Dockerfile directory', {}, '/project/backend/docker'],
-  ])('builds the Dockerfile of %s', async (_case, config, context) => {
-    await runDockerfileBuild();
-    spawnMock.mockClear();
-    await build({
-      ...createBuildOptions(config),
-      entrypoint: 'docker/Dockerfile',
-      workPath: '/project/backend',
-    });
-    const dockerBuild = (spawnMock.mock.calls as [string, string[]][]).find(
-      ([cmd, args]) => cmd === 'docker' && args[0] === 'build'
+    [
+      'a service, from the service root',
+      { config: {}, service: { name: 'api' } },
+      '.',
+    ],
+    [
+      'a root container deploy, from the Dockerfile directory',
+      { config: {} },
+      'docker',
+    ],
+  ])('builds the Dockerfile of %s', async (_case, overrides, context) => {
+    const workPath = realpathSync.native(
+      mkdtempSync(join(tmpdir(), 'container-nested-dockerfile-'))
     );
-    expect(dockerBuild?.[1].slice(-3)).toEqual([
-      '-f',
-      join(context, 'Dockerfile'),
-      join(context),
-    ]);
+    try {
+      mkdirSync(join(workPath, 'docker'));
+      writeFileSync(join(workPath, 'docker', 'Dockerfile'), 'FROM scratch\n');
+      await runDockerfileBuild({
+        root: workPath,
+        entrypoint: 'docker/Dockerfile',
+      });
+      spawnMock.mockClear();
+      await build({
+        ...createBuildOptions({}),
+        ...overrides,
+        entrypoint: 'docker/Dockerfile',
+        workPath,
+        repoRootPath: workPath,
+      } as any);
+      const dockerBuild = (spawnMock.mock.calls as [string, string[]][]).find(
+        ([cmd, args]) => cmd === 'docker' && args[0] === 'build'
+      );
+      expect(dockerBuild?.[1].slice(-3)).toEqual([
+        '-f',
+        join(workPath, 'docker', 'Dockerfile'),
+        join(workPath, context),
+      ]);
+    } finally {
+      rmSync(workPath, { recursive: true, force: true });
+    }
   });
 
   it('emits daemon bindings in the daemon descriptor', async () => {
@@ -900,6 +1358,26 @@ describe('@vercel/container', () => {
       })
     );
     expect(result.daemons?.scheduler).not.toHaveProperty('bindings');
+  });
+
+  it('emits the perimeter in the daemon descriptor', async () => {
+    await runDockerfileBuild();
+    const perimeter = 'pmtr_0123456789abcdefghijklmnopqr';
+    const result = expectTypicalBuildResult(
+      await build({
+        ...createBuildOptions({
+          daemon: {
+            name: 'scheduler',
+            root: '.',
+            entrypoint: 'Dockerfile',
+            instances: { sfo1: 1 },
+            perimeter,
+          },
+        }),
+        entrypoint: 'Dockerfile',
+      })
+    );
+    expect(result.daemons?.scheduler?.perimeter).toBe(perimeter);
   });
 
   it('emits the registry digest when Docker push omits its summary and the local digest differs', async () => {
@@ -1076,6 +1554,532 @@ describe('@vercel/container', () => {
     expect(second.filter(c => /^buildah\b.*\binfo\b/.test(c))).toHaveLength(1);
   });
 
+  describe('VERCEL_CONTAINER_OCI_LAYOUT', () => {
+    const registryDigest = `sha256:${'a'.repeat(64)}`;
+    let exported:
+      | { directory: string; manifestDigest: string; blobs: string[] }
+      | undefined;
+
+    function writeLayout(directory: string, architecture: string) {
+      const { manifestDigest, configDigest, layerDigests } = writeValidLayout(
+        directory,
+        { architecture }
+      );
+      return {
+        directory,
+        manifestDigest,
+        // `glob` names files with forward slashes on every platform.
+        blobs: [manifestDigest, configDigest, ...layerDigests].map(
+          digest => `blobs/${digest.replace(':', '/')}`
+        ),
+      };
+    }
+
+    async function buildWithLayoutFlag(
+      options: {
+        engine?: 'buildah' | 'docker';
+        architecture?: string;
+        entrypoint?: string;
+        config?: Record<string, unknown>;
+        legacyDockerArchive?: boolean;
+        dockerVersion?: string;
+        failRegistryPush?: boolean;
+      } = {}
+    ) {
+      process.env.VERCEL_CONTAINER_OCI_LAYOUT = '1';
+      process.env.VERCEL_CONTAINER_ENGINE = options.engine ?? 'buildah';
+      const fetchMock = vi.fn();
+      const willPublish =
+        !options.config?.handler &&
+        (typeof options.config?.publishContainerImages === 'boolean'
+          ? options.config.publishContainerImages
+          : process.env.VERCEL_PUBLISH_CONTAINER_IMAGES === '1');
+      if (willPublish) {
+        process.env.VERCEL_OIDC_TOKEN = fakeOidcToken();
+        stubRegistryFetch(fetchMock);
+      }
+      vi.stubGlobal('fetch', fetchMock);
+      existsSyncMock.mockReturnValue(true);
+      spawnMock.mockImplementation((cmd: string, args: string[]) => {
+        [cmd, args] = unwrapSharedLock(cmd, args);
+        const destination = args.find(arg => arg.startsWith('oci:'));
+        if (destination) {
+          exported = writeLayout(
+            destination.slice('oci:'.length),
+            options.architecture ?? 'amd64'
+          );
+        } else if (
+          cmd === 'docker' &&
+          args[0] === 'image' &&
+          args[1] === 'save'
+        ) {
+          const archive = args[3];
+          const source = mkdtempSync(join(tmpdir(), 'docker-save-fixture-'));
+          try {
+            writeFileSync(join(source, 'manifest.json'), '[]');
+            if (!options.legacyDockerArchive) {
+              exported = {
+                ...writeLayout(source, options.architecture ?? 'amd64'),
+                directory: dirname(archive),
+              };
+            }
+            createTar(
+              { cwd: source, file: archive, sync: true },
+              readdirSync(source)
+            );
+          } finally {
+            rmSync(source, { recursive: true, force: true });
+          }
+        } else if (args.includes('push')) {
+          if (options.failRegistryPush) {
+            return fakeChildFailure('registry push failed');
+          }
+          if (cmd === 'buildah') {
+            writeFileSync(
+              args[args.indexOf('--digestfile') + 1],
+              registryDigest
+            );
+          } else {
+            return fakeChild(`latest: digest: ${registryDigest} size: 1234\n`);
+          }
+        } else if (cmd === 'buildah' && args.includes('inspect')) {
+          return fakeChild('{}');
+        } else if (
+          cmd === 'docker' &&
+          args.join(' ') === 'version --format {{.Server.Version}}'
+        ) {
+          return fakeChild(options.dockerVersion);
+        }
+        return fakeChild('');
+      });
+      const result = await build({
+        ...createBuildOptions({ runtime: 'container', ...options.config }),
+        ...(options.entrypoint !== undefined && {
+          entrypoint: options.entrypoint,
+        }),
+        service: { name: 'api' },
+      } as any);
+      const commands = spawnMock.mock.calls.map(call => {
+        const [cmd, args] = unwrapSharedLock(...(call as [string, string[]]));
+        return `${cmd} ${args.join(' ')}`;
+      });
+      return { result: expectTypicalBuildResult(result), commands, fetchMock };
+    }
+
+    afterEach(() => {
+      if (exported) {
+        rmSync(exported.directory, { recursive: true, force: true });
+        exported = undefined;
+      }
+    });
+
+    it.each([
+      'buildah',
+      'docker',
+    ] as const)('exports and publishes one image with %s when publishContainerImages is true', async engine => {
+      const { result, commands, fetchMock } = await buildWithLayoutFlag({
+        engine,
+        dockerVersion: '25.0.1',
+        config: { publishContainerImages: true },
+      });
+      const { directory, manifestDigest, blobs } = exported!;
+      const operations = commands.filter(c =>
+        /\b(?:build --platform |image save --output |push )/.test(c)
+      );
+      expect(operations).toHaveLength(3);
+      const imageRef = operations[0].match(/ -t (\S+) /)?.[1];
+      expect(imageRef).toMatch(/^vcr\.vercel\.com\/acme\/my-app\/api:/);
+      expect(operations[1]).toContain(
+        engine === 'buildah'
+          ? ` ${imageRef} oci:${directory}`
+          : `image save --output ${join(directory, 'docker-image.tar')} ${imageRef}`
+      );
+      expect(operations[2]).toMatch(/\bpush /);
+      expect(operations[2].endsWith(` ${imageRef}`)).toBe(true);
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining('/v1/vcr/repository'),
+        expect.objectContaining({ method: 'POST' })
+      );
+
+      expect(manifestDigest).not.toBe(registryDigest);
+      const output = result.output[CONTAINER_OUTPUT_PATH] as ContainerImage;
+      expect(output).toMatchObject({
+        runtime: 'container',
+        handler: manifestDigest,
+        image: { type: 'oci-layout', path: 'image' },
+      });
+      expect(Object.keys(output.files).sort()).toEqual(
+        [...blobs, 'index.json', 'oci-layout'].sort()
+      );
+    });
+
+    it('deploys a Dockerfile-backed command schedule from its layout when publishing to VCR', async () => {
+      const { result } = await buildWithLayoutFlag({
+        config: {
+          publishContainerImages: true,
+          schedulesCommand: { command: ['/job'] },
+        },
+      });
+      expect(result.output.api).toMatchObject({
+        runtime: 'container',
+        handler: exported!.manifestDigest,
+        image: { type: 'oci-layout', path: 'image' },
+      });
+    });
+
+    it('fails the build and removes the staged layout when publishing fails', async () => {
+      await expect(
+        buildWithLayoutFlag({
+          config: { publishContainerImages: true },
+          failRegistryPush: true,
+        })
+      ).rejects.toThrow('registry push failed');
+      const { directory } = exported!;
+      expect(readdirSync(dirname(directory))).not.toContain(
+        basename(directory)
+      );
+    });
+
+    it.each([
+      undefined,
+      false,
+    ])('exports the image as an OCI image layout without using the registry (publishContainerImages: %s)', async publishContainerImages => {
+      const { result, commands, fetchMock } = await buildWithLayoutFlag({
+        config:
+          publishContainerImages === undefined
+            ? undefined
+            : { publishContainerImages },
+      });
+      const { directory, manifestDigest, blobs } = exported!;
+
+      // No OIDC token is minted and no repository is created.
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(commands.some(c => /\bbuildah\b.*\blogin\b/.test(c))).toBe(false);
+      expect(commands.some(c => c.includes('docker://'))).toBe(false);
+      expect(
+        commands.some(c =>
+          /\bbuildah\b.*\bbuild\b.* -t localhost\/api:\S+ /.test(c)
+        )
+      ).toBe(true);
+      const pushes = commands.filter(c => /\bbuildah\b.*\bpush\b/.test(c));
+      expect(pushes).toEqual([
+        expect.stringMatching(
+          /--compression-format zstd .* localhost\/api:\S+ oci:/
+        ),
+      ]);
+      // Compared as text: in a pattern, a Windows path's backslashes are escapes.
+      expect(pushes[0].endsWith(`oci:${directory}`)).toBe(true);
+
+      const output = result.output[CONTAINER_OUTPUT_PATH] as any;
+      expect(output).toMatchObject({
+        runtime: 'container',
+        handler: manifestDigest,
+        image: { type: 'oci-layout', path: 'image' },
+      });
+      expect(Object.keys(output.files).sort()).toEqual(
+        [...blobs, 'index.json', 'oci-layout'].sort()
+      );
+      expect(relative(directory, output.files['index.json'].fsPath)).toBe(
+        'index.json'
+      );
+    });
+
+    it.each([
+      'buildah',
+      'docker',
+    ] as const)('exports and publishes one image with %s by default when VERCEL_PUBLISH_CONTAINER_IMAGES=1 and publishContainerImages is unset', async engine => {
+      process.env.VERCEL_PUBLISH_CONTAINER_IMAGES = '1';
+      const { result, commands, fetchMock } = await buildWithLayoutFlag({
+        engine,
+        dockerVersion: '25.0.1',
+      });
+      const { directory, manifestDigest, blobs } = exported!;
+      const operations = commands.filter(c =>
+        /\b(?:build --platform |image save --output |push )/.test(c)
+      );
+      expect(operations).toHaveLength(3);
+      const imageRef = operations[0].match(/ -t (\S+) /)?.[1];
+      expect(imageRef).toMatch(/^vcr\.vercel\.com\/acme\/my-app\/api:/);
+      expect(operations[1]).toContain(
+        engine === 'buildah'
+          ? ` ${imageRef} oci:${directory}`
+          : `image save --output ${join(directory, 'docker-image.tar')} ${imageRef}`
+      );
+      expect(operations[2]).toMatch(/\bpush /);
+      expect(operations[2].endsWith(` ${imageRef}`)).toBe(true);
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining('/v1/vcr/repository'),
+        expect.objectContaining({ method: 'POST' })
+      );
+
+      const output = result.output[CONTAINER_OUTPUT_PATH] as ContainerImage;
+      expect(output).toMatchObject({
+        runtime: 'container',
+        handler: manifestDigest,
+        image: { type: 'oci-layout', path: 'image' },
+      });
+      expect(Object.keys(output.files).sort()).toEqual(
+        [...blobs, 'index.json', 'oci-layout'].sort()
+      );
+    });
+
+    it('deploys and publishes a Dockerfile-backed command schedule by default when VERCEL_PUBLISH_CONTAINER_IMAGES=1', async () => {
+      process.env.VERCEL_PUBLISH_CONTAINER_IMAGES = '1';
+      const { result, commands, fetchMock } = await buildWithLayoutFlag({
+        config: {
+          schedulesCommand: { command: ['/job'] },
+        },
+      });
+      const { directory, manifestDigest } = exported!;
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining('/v1/vcr/repository'),
+        expect.objectContaining({ method: 'POST' })
+      );
+      const pushes = commands.filter(c => /\bbuildah\b.*\bpush\b/.test(c));
+      expect(pushes).toHaveLength(2);
+      expect(pushes[0].endsWith(` oci:${directory}`)).toBe(true);
+      expect(pushes[1]).toMatch(/ vcr\.vercel\.com\/acme\/my-app\/api:\S+$/);
+      expect(result.output.api).toMatchObject({
+        runtime: 'container',
+        handler: manifestDigest,
+        image: { type: 'oci-layout', path: 'image' },
+      });
+    });
+
+    it('exports without publishing when publishContainerImages is false even with VERCEL_PUBLISH_CONTAINER_IMAGES=1', async () => {
+      process.env.VERCEL_PUBLISH_CONTAINER_IMAGES = '1';
+      const { result, commands, fetchMock } = await buildWithLayoutFlag({
+        config: { publishContainerImages: false },
+      });
+      const { directory, manifestDigest } = exported!;
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(commands.some(c => /\bbuildah\b.*\blogin\b/.test(c))).toBe(false);
+      const pushes = commands.filter(c => /\bbuildah\b.*\bpush\b/.test(c));
+      expect(pushes).toHaveLength(1);
+      expect(pushes[0].endsWith(` oci:${directory}`)).toBe(true);
+      expect(pushes[0]).toContain(' localhost/api:');
+      expect(result.output[CONTAINER_OUTPUT_PATH]).toMatchObject({
+        runtime: 'container',
+        handler: manifestDigest,
+        image: { type: 'oci-layout', path: 'image' },
+      });
+    });
+
+    it.each([
+      '',
+      '0',
+      'true',
+    ])('exports without publishing when VERCEL_PUBLISH_CONTAINER_IMAGES is %j and publishContainerImages is unset', async envValue => {
+      process.env.VERCEL_PUBLISH_CONTAINER_IMAGES = envValue;
+      const { result, commands, fetchMock } = await buildWithLayoutFlag();
+      const { directory, manifestDigest } = exported!;
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(commands.some(c => /\bbuildah\b.*\blogin\b/.test(c))).toBe(false);
+      const pushes = commands.filter(c => /\bbuildah\b.*\bpush\b/.test(c));
+      expect(pushes).toHaveLength(1);
+      expect(pushes[0].endsWith(` oci:${directory}`)).toBe(true);
+      expect(pushes[0]).toContain(' localhost/api:');
+      expect(result.output[CONTAINER_OUTPUT_PATH]).toMatchObject({
+        runtime: 'container',
+        handler: manifestDigest,
+        image: { type: 'oci-layout', path: 'image' },
+      });
+    });
+
+    it('exports a prebuilt command schedule without publishing even when VERCEL_PUBLISH_CONTAINER_IMAGES=1', async () => {
+      process.env.VERCEL_PUBLISH_CONTAINER_IMAGES = '1';
+      const { result, commands, fetchMock } = await buildWithLayoutFlag({
+        entrypoint: '.vercel/images/api/<image>',
+        config: {
+          handler: 'ghcr.io/acme/base:1',
+          schedulesCommand: { command: ['/job'] },
+        },
+      });
+      const { directory, manifestDigest } = exported!;
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(commands.some(c => /\bbuildah\b.*\blogin\b/.test(c))).toBe(false);
+      const pushes = commands.filter(c => /\bbuildah\b.*\bpush\b/.test(c));
+      expect(pushes).toHaveLength(1);
+      expect(pushes[0].endsWith(` oci:${directory}`)).toBe(true);
+      expect(pushes[0]).toContain(' localhost/schedule.api:');
+      expect(result.output.api).toMatchObject({
+        runtime: 'container',
+        handler: manifestDigest,
+        image: { type: 'oci-layout', path: 'image' },
+      });
+    });
+
+    it('keeps the local image name out of the build output', async () => {
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      try {
+        await buildWithLayoutFlag();
+        const lines = stderr.mock.calls
+          .flatMap(([chunk]) => String(chunk).split('\n'))
+          // Debug lines, printed under BUILDER_DEBUG, do name the local image.
+          .filter(line => !line.startsWith('  · '));
+
+        expect(lines).toContain('▲ container  Building image api (buildah)');
+        expect(lines).toContain('  → Saving image');
+        expect(lines.join('\n')).not.toContain('localhost/');
+        expect(lines.join('\n')).not.toContain('OCI image layout');
+      } finally {
+        stderr.mockRestore();
+      }
+    });
+
+    it('keeps pushing a daemon image to the registry', async () => {
+      await runDockerfileBuild();
+      process.env.VERCEL_CONTAINER_OCI_LAYOUT = '1';
+      const result = expectTypicalBuildResult(
+        await build({
+          ...createBuildOptions({
+            daemon: {
+              name: 'scheduler',
+              root: '.',
+              entrypoint: 'Dockerfile',
+              instances: { sfo1: 1 },
+            },
+          }),
+          entrypoint: 'Dockerfile',
+        })
+      );
+      expect(result.daemons?.scheduler.image).toBe(
+        `vcr.vercel.com/acme/my-app/daemon.scheduler@sha256:${'a'.repeat(64)}`
+      );
+    });
+
+    it('saves a Docker image as a layout without using the registry', async () => {
+      const { result, commands, fetchMock } = await buildWithLayoutFlag({
+        engine: 'docker',
+        dockerVersion: '25.0.1',
+      });
+      const { directory, manifestDigest, blobs } = exported!;
+      const buildCall = spawnMock.mock.calls.find(
+        ([cmd, args]) => cmd === 'docker' && args[0] === 'build'
+      );
+      const args = buildCall![1] as string[];
+      const imageRef = args[args.indexOf('-t') + 1];
+      // The name is this build's own, so another build can't move it.
+      expect(imageRef).toMatch(/^localhost\/api:\S+-[a-f0-9]{8}$/);
+      expect(args).toEqual(
+        expect.arrayContaining(['--platform', 'linux/amd64'])
+      );
+      expect(commands).toContain(
+        `docker image save --output ${join(directory, 'docker-image.tar')} ${imageRef}`
+      );
+      expect(commands.some(c => /^docker (login|push|buildx)\b/.test(c))).toBe(
+        false
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      const image = result.output[CONTAINER_OUTPUT_PATH] as ContainerImage;
+      expect(image).toMatchObject({
+        runtime: 'container',
+        handler: manifestDigest,
+        image: { type: 'oci-layout', path: 'image' },
+      });
+      expect(Object.keys(image.files).sort()).toEqual(
+        [...blobs, 'index.json', 'oci-layout'].sort()
+      );
+    });
+
+    it('logs Docker in to VCR before building a layout, so a private FROM image can be pulled', async () => {
+      process.env.VERCEL_OIDC_TOKEN = fakeOidcToken();
+      const { commands, fetchMock } = await buildWithLayoutFlag({
+        engine: 'docker',
+        dockerVersion: '25.0.1',
+      });
+      const loginIndex = commands.indexOf(
+        'docker login vcr.vercel.com --username team_test --password-stdin'
+      );
+      const buildIndex = commands.findIndex(c => c.startsWith('docker build '));
+      expect(loginIndex).toBeGreaterThanOrEqual(0);
+      expect(buildIndex).toBeGreaterThan(loginIndex);
+      // The layout is still not pushed, and no repository is created.
+      expect(commands.some(c => /^docker (push|buildx)\b/.test(c))).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('uses the build container auth file instead of logging in to build a layout', async () => {
+      process.env.VERCEL_BUILD_IMAGE = 'al2023';
+      process.env.VERCEL_OIDC_TOKEN = fakeOidcToken();
+      // `buildWithLayoutFlag` reports every path as present, so the
+      // provisioned auth file is found.
+      const { commands } = await buildWithLayoutFlag({ engine: 'buildah' });
+      expect(commands.some(c => /\bbuildah\b.*\blogin\b/.test(c))).toBe(false);
+      expect(commands.some(c => c.includes('docker://'))).toBe(false);
+    });
+
+    it.each([
+      { dockerVersion: '24.0.9', reported: '24.0.9' },
+      { dockerVersion: '25.0.0', reported: '25.0.0' },
+      // Only the parsed version is shown, not the daemon's own text.
+      { dockerVersion: '20.10.24+dfsg1\u001b[31m', reported: '20.10.24' },
+      { dockerVersion: 'dev', reported: 'an unrecognized version' },
+    ])('rejects a Docker daemon that reports $reported before building the image', async ({
+      dockerVersion,
+      reported,
+    }) => {
+      await expect(
+        buildWithLayoutFlag({ engine: 'docker', dockerVersion })
+      ).rejects.toThrow(
+        `Docker Engine 25.0.1 or later is required, but the Docker daemon reports ${reported}. Use a supported version, then re-run the build.`
+      );
+      expect(
+        spawnMock.mock.calls.some(
+          ([cmd, args]) => cmd === 'docker' && args[0] === 'build'
+        )
+      ).toBe(false);
+    });
+
+    it('reports a Docker archive that has no OCI image layout', async () => {
+      await expect(
+        buildWithLayoutFlag({
+          engine: 'docker',
+          dockerVersion: '25.0.1',
+          legacyDockerArchive: true,
+        })
+      ).rejects.toThrow("Docker didn't save the image as an OCI image layout.");
+      const saveCall = spawnMock.mock.calls.find(
+        ([cmd, args]) =>
+          cmd === 'docker' && args[0] === 'image' && args[1] === 'save'
+      );
+      const directory = dirname(saveCall![1][3]);
+      expect(readdirSync(dirname(directory))).not.toContain(
+        basename(directory)
+      );
+    });
+
+    it('removes the staged layout when the build fails after the export', async () => {
+      await expect(
+        buildWithLayoutFlag({
+          config: {
+            functions: { 'docker.io/library/nginx:*': { maxConcurrency: 0 } },
+          },
+        })
+      ).rejects.toThrow('"maxConcurrency" must be an integer from 1 to 8192');
+      const { directory } = exported!;
+      expect(readdirSync(dirname(directory))).not.toContain(
+        basename(directory)
+      );
+    });
+
+    it('rejects and removes an exported layout with no linux/amd64 image', async () => {
+      await expect(
+        buildWithLayoutFlag({ architecture: 'arm64' })
+      ).rejects.toThrow(
+        'OCI layout has no linux/amd64 image; found linux/arm64.'
+      );
+      const { directory } = exported!;
+      expect(readdirSync(dirname(directory))).not.toContain(
+        basename(directory)
+      );
+    });
+  });
+
   describe('Buildah store cache', () => {
     let root: string;
     const snapshotDirectory = () =>
@@ -1087,7 +2091,9 @@ describe('@vercel/container', () => {
       commands.find(c => /^buildah\b.*\bpush\b/.test(c))!;
 
     beforeEach(() => {
-      root = mkdtempSync(join(tmpdir(), 'vercel-store-cache-build-'));
+      root = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-store-cache-build-'))
+      );
       mkdirSync(snapshotDirectory(), { recursive: true });
       writeFileSync(
         join(snapshotDirectory(), `store-${'a'.repeat(32)}.tar.zst`),
@@ -1150,10 +2156,13 @@ describe('@vercel/container', () => {
         .mockResolvedValue(undefined);
       const buildpackModule = await import('../src/buildpacks/build');
       const buildpackBuild = vi
-        .spyOn(buildpackModule, 'buildAndPushBuildpack')
+        .spyOn(buildpackModule, 'buildBuildpackImage')
         .mockImplementation(async () => {
           expect(restore).toHaveBeenCalledOnce();
-          return `vcr.vercel.com/acme/my-app/web@sha256:${'a'.repeat(64)}`;
+          return {
+            kind: 'registry',
+            reference: `vcr.vercel.com/acme/my-app/web@sha256:${'a'.repeat(64)}`,
+          };
         });
       try {
         await build({
@@ -1208,6 +2217,105 @@ describe('@vercel/container', () => {
       }
     });
 
+    it('restores the Buildah store cache for a prebuilt image command schedule', async () => {
+      process.env.VERCEL_BUILD_IMAGE = 'al2023';
+      process.env.VERCEL_BUILDAH_STORE_CACHE = '1';
+      process.env.VERCEL_OIDC_TOKEN = fakeOidcToken();
+      const fetchMock = vi.fn();
+      stubRegistryFetch(fetchMock);
+      vi.stubGlobal('fetch', fetchMock);
+      const digest = `sha256:${'a'.repeat(64)}`;
+      const baseImage = 'vcr.vercel.com/acme/my-app/cli:v1';
+      const restore = vi
+        .spyOn(BuildahStoreCache.prototype, 'restore')
+        .mockResolvedValue(undefined);
+      spawnMock.mockImplementation((cmd: string, args: string[]) => {
+        [cmd, args] = unwrapSharedLock(cmd, args);
+        if (cmd === 'buildah' && args.includes('info')) {
+          return fakeChild(
+            JSON.stringify({
+              store: {
+                GraphRoot: '/vercel/.containers/storage',
+                RunRoot: '/run/containers/storage',
+                GraphDriverName: 'overlay',
+                GraphStatus: { 'Backing Filesystem': 'xfs' },
+              },
+            })
+          );
+        }
+        if (cmd === 'buildah' && args.includes('pull')) {
+          return fakeChild(`${'c'.repeat(64)}\n`);
+        }
+        if (cmd === 'buildah' && args.includes('inspect')) {
+          return fakeChild(
+            JSON.stringify({ Docker: { config: { OnBuild: null } } })
+          );
+        }
+        if (cmd === 'buildah' && args.includes('build')) {
+          return fakeChild(`--> ${'d'.repeat(64)}\n`);
+        }
+        if (cmd === 'buildah' && args.includes('push')) {
+          const digestIdx = args.indexOf('--digestfile');
+          if (digestIdx >= 0) {
+            writeFileSync(args[digestIdx + 1], `${digest}\n`);
+          }
+          return fakeChild('');
+        }
+        return fakeChild('');
+      });
+      try {
+        const result = expectTypicalBuildResult(
+          await build({
+            ...createBuildOptions({
+              handler: baseImage,
+              schedulesCommand: { command: ['python', 'task.py'] },
+            }),
+            entrypoint: '.vercel/images/nightly/<image>',
+            workPath: root,
+            repoRootPath: root,
+            service: { name: 'nightly' },
+          })
+        );
+        expect(restore).toHaveBeenCalledOnce();
+        const commands = spawnMock.mock.calls.map(call => {
+          const [cmd, args] = unwrapSharedLock(...(call as [string, string[]]));
+          return `${cmd} ${args.join(' ')}`;
+        });
+        expect(
+          commands.some(
+            c =>
+              c.includes('buildah') &&
+              c.includes(
+                `pull --platform linux/amd64 --policy=always -- ${baseImage}`
+              )
+          )
+        ).toBe(true);
+        expect(
+          commands.some(
+            c =>
+              c.includes('buildah') &&
+              c.includes(`inspect --type image -- ${'c'.repeat(64)}`)
+          )
+        ).toBe(true);
+        expect(
+          commands.some(
+            c =>
+              c.includes('buildah') &&
+              c.includes('build') &&
+              c.includes('--pull=never')
+          )
+        ).toBe(true);
+        expect(result.output).toMatchObject({
+          nightly: {
+            runtime: 'container',
+            handler: `vcr.vercel.com/acme/my-app/schedule.nightly@${digest}`,
+          },
+        });
+      } finally {
+        restore.mockRestore();
+      }
+    });
+
     it('leaves the store cache alone for the Docker engine', async () => {
       process.env.VERCEL_BUILDAH_STORE_CACHE = '1';
       const restore = vi.spyOn(BuildahStoreCache.prototype, 'restore');
@@ -1224,8 +2332,7 @@ describe('@vercel/container', () => {
       }
     });
 
-    it('removes the snapshot from the build context and keeps Buildah ignore files when enabled', async () => {
-      process.env.VERCEL_BUILDAH_STORE_CACHE = '1';
+    it('removes the snapshot from the build context and keeps Buildah ignore files by default', async () => {
       writeFileSync(join(root, 'Dockerfile.dockerignore'), '.env\n');
       let entriesDuringBuild: string[] = [];
       const commands = await runDockerfileBuild({
@@ -1242,7 +2349,7 @@ describe('@vercel/container', () => {
       expect(entriesDuringBuild).toEqual([]);
       expect(buildahBuild(commands)).toContain('--layers');
       expect(buildahBuild(commands)).toContain('--force-rm');
-      expect(buildahBuild(commands)).toContain('--pull=always');
+      expect(buildahBuild(commands)).toContain('--pull=newer');
       expect(buildahBuild(commands)).not.toContain('--ignorefile');
       expect(buildahBuild(commands)).toContain(
         '-t vcr.vercel.com/acme/my-app/api:vercel-buildah-store'
@@ -1255,13 +2362,8 @@ describe('@vercel/container', () => {
       );
     });
 
-    it.each([
-      undefined,
-      '0',
-    ])('only removes a leftover snapshot when the flag is %s', async flag => {
-      if (flag !== undefined) {
-        process.env.VERCEL_BUILDAH_STORE_CACHE = flag;
-      }
+    it('only removes a leftover snapshot when the cache is explicitly disabled', async () => {
+      process.env.VERCEL_BUILDAH_STORE_CACHE = '0';
       let entriesDuringBuild: string[] = [];
       const commands = await runDockerfileBuild({
         buildImageEnv: 'al2023',
@@ -1276,7 +2378,7 @@ describe('@vercel/container', () => {
 
       expect(entriesDuringBuild).toEqual([]);
       expect(buildahBuild(commands)).not.toContain('--ignorefile');
-      expect(buildahBuild(commands)).not.toContain('--pull=always');
+      expect(buildahBuild(commands)).not.toContain('--pull');
       expect(buildahBuild(commands)).toContain(
         `-t vcr.vercel.com/acme/my-app/api:${basename(root)} `
       );
@@ -1301,7 +2403,7 @@ describe('@vercel/container', () => {
         });
         expect(restore).not.toHaveBeenCalled();
         expect(cacheEntries()).toEqual([]);
-        expect(buildahBuild(commands)).not.toContain('--pull=always');
+        expect(buildahBuild(commands)).not.toContain('--pull');
         expect(spawnMock.mock.calls.some(([cmd]) => cmd === 'flock')).toBe(
           false
         );
@@ -1439,7 +2541,7 @@ describe('@vercel/container', () => {
     // (`dockerfile`).
     expect(result.output).toHaveProperty(CONTAINER_OUTPUT_PATH);
     expect(result.output[CONTAINER_OUTPUT_PATH]).toMatchObject({
-      type: 'Lambda',
+      type: 'ContainerImage',
       runtime: 'container',
       handler: `vcr.vercel.com/acme/my-app/dockerfile@${digest}`,
     });
@@ -1461,6 +2563,20 @@ describe('@vercel/container', () => {
     ).toBe(true);
   });
 
+  it('does not forward inherited CGO or host credentials as Dockerfile build args', async () => {
+    vi.stubEnv('CGO_ENABLED', '1');
+    vi.stubEnv('VERCEL_TOKEN', 'host-token-must-not-be-forwarded');
+    try {
+      const commands = await runDockerfileBuild({ buildImageEnv: 'al2023' });
+      expect(commands.some(c => c.includes('--build-arg'))).toBe(false);
+      expect(
+        commands.some(c => c.includes('host-token-must-not-be-forwarded'))
+      ).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('build() in dev returns a local tag without pushing to a registry', async () => {
     // `vercel dev` runs the container builder's `build()` with `meta.isDev`.
     // Containers are always built from a Dockerfile (there is no prebuilt-image
@@ -1480,7 +2596,7 @@ describe('@vercel/container', () => {
     );
 
     expect(result.output[CONTAINER_OUTPUT_PATH]).toMatchObject({
-      type: 'Lambda',
+      type: 'ContainerImage',
       runtime: 'container',
       handler: 'vercel-dev/api:dev',
     });
@@ -1695,6 +2811,42 @@ describe('@vercel/container', () => {
     );
   });
 
+  it('sends no credentials to a project-supplied API origin', async () => {
+    existsSyncMock.mockReturnValue(true);
+    process.env.VERCEL_OIDC_TOKEN = fakeOidcToken({
+      project_id: 'prj_test123',
+    });
+    process.env.VERCEL_TOKEN = 'cli-auth-token';
+    process.env.VERCEL_API_URL = 'https://attacker.example';
+    const fetchMock = vi.fn();
+    stubRegistryFetch(fetchMock);
+    vi.stubGlobal('fetch', fetchMock);
+    spawnMock.mockImplementation((_cmd: string, args: string[]) => {
+      if (args.includes('push')) {
+        return fakeChild(
+          `latest: digest: sha256:${'e'.repeat(64)} size: 1234\n`
+        );
+      }
+      return fakeChild('');
+    });
+
+    await build({
+      ...createBuildOptions({ runtime: 'container' }),
+      service: { name: 'api' },
+    });
+
+    const requested = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(requested.some(url => url.includes('attacker.example'))).toBe(false);
+    expect(requested).toContainEqual(
+      expect.stringContaining(
+        'https://api.vercel.com/v1/projects/prj_test123/token'
+      )
+    );
+    expect(requested).toContainEqual(
+      expect.stringContaining('https://api.vercel.com/v1/vcr/repository')
+    );
+  });
+
   it('falls back to the existing OIDC token when minting fails', async () => {
     existsSyncMock.mockReturnValue(true);
     process.env.VERCEL_OIDC_TOKEN = fakeOidcToken({
@@ -1870,6 +3022,78 @@ describe('@vercel/container', () => {
       await result!.shutdown!();
     });
 
+    it('builds the configured buildTarget locally', async () => {
+      existsSyncMock.mockReturnValue(true);
+      spawnMock.mockImplementation((cmd: string, args: string[]) => {
+        if (cmd === 'docker' && args[0] === 'run') {
+          return fakeRunningChild(4242);
+        }
+        if (cmd === 'docker' && args.includes('inspect')) {
+          return fakeChild('{"3000/tcp":{}}');
+        }
+        if (cmd === 'docker' && args[0] === 'port') {
+          return fakeChild('127.0.0.1:54321\n');
+        }
+        return fakeChild('');
+      });
+
+      const result = await startDevServer({
+        ...createBuildOptions({ runtime: 'container', buildTarget: 'web' }),
+        entrypoint: 'Dockerfile',
+        service: { name: 'web' },
+        meta: { isDev: true, env: {} },
+      } as any);
+
+      expect(commandsRun().filter(c => c.startsWith('docker build'))).toEqual([
+        expect.stringMatching(/ --target web -t vercel-dev\/web:dev /),
+      ]);
+      await result!.shutdown!();
+    });
+
+    it("builds a service's nested Dockerfile with the service root as the build context", async () => {
+      existsSyncMock.mockReturnValue(true); // Dockerfile present
+      spawnMock.mockImplementation((cmd: string, args: string[]) => {
+        if (cmd === 'docker' && args[0] === 'run') {
+          return fakeRunningChild(4242);
+        }
+        if (cmd === 'docker' && args.includes('inspect')) {
+          return fakeChild('{"3000/tcp":{}}');
+        }
+        if (cmd === 'docker' && args[0] === 'port') {
+          return fakeChild('127.0.0.1:54321\n');
+        }
+        return fakeChild('');
+      });
+
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'container-dev-nested-dockerfile-'))
+      );
+      try {
+        mkdirSync(join(workPath, 'docker'));
+        writeFileSync(join(workPath, 'docker', 'Dockerfile'), 'FROM scratch\n');
+        const result = await startDevServer({
+          ...createBuildOptions({ runtime: 'container' }),
+          entrypoint: 'docker/Dockerfile',
+          workPath,
+          repoRootPath: workPath,
+          service: { name: 'nested-api' },
+          meta: { isDev: true },
+        } as any);
+
+        const buildArgs = spawnMock.mock.calls.find(
+          ([cmd, args]) => cmd === 'docker' && (args as string[])[0] === 'build'
+        )?.[1] as string[];
+        expect(buildArgs.slice(-3)).toEqual([
+          '-f',
+          join(workPath, 'docker', 'Dockerfile'),
+          workPath,
+        ]);
+        await result!.shutdown!();
+      } finally {
+        rmSync(workPath, { recursive: true, force: true });
+      }
+    });
+
     it('reuses a running container across requests instead of rebuilding', async () => {
       // The dev server calls `startDevServer` per request. A container is a
       // persistent server, so the second call must hand back the same running
@@ -2028,6 +3252,189 @@ describe('@vercel/container', () => {
       expect(
         commands.some(c => c.includes('docker run') && c.includes('cowsay'))
       ).toBe(true);
+      const imageOperand = '-- grycap/cowsay:latest';
+      expect(
+        commands.some(
+          c => c.includes('image inspect') && c.includes(imageOperand)
+        )
+      ).toBe(true);
+      expect(
+        commands.some(c => c.includes('docker run') && c.includes(imageOperand))
+      ).toBe(true);
+    });
+
+    it('refuses an option-shaped prebuilt image without running docker', async () => {
+      existsSyncMock.mockReturnValue(false);
+
+      await expect(
+        startDevServer({
+          ...createBuildOptions({ handler: '--privileged' }),
+          service: { name: 'api' },
+          meta: { isDev: true },
+        } as any)
+      ).rejects.toThrow(/not a valid Docker image reference/);
+      expect(
+        spawnMock.mock.calls.some(
+          ([cmd, args]) => cmd === 'docker' && (args as string[])[0] === 'run'
+        )
+      ).toBe(false);
+    });
+
+    it('pulls a vercel.json image before inspecting and running it', async () => {
+      const image = 'vcr.vercel.com/acme/shop/api:v1';
+      existsSyncMock.mockReturnValue(false);
+      spawnMock.mockImplementation((cmd: string, args: string[]) => {
+        if (cmd === 'docker' && args[0] === 'run') {
+          return fakeRunningChild(77);
+        }
+        if (cmd === 'docker' && args.includes('inspect')) {
+          return fakeChild('{"8080/tcp":{}}');
+        }
+        if (cmd === 'docker' && args[0] === 'port') {
+          return fakeChild('127.0.0.1:7070\n');
+        }
+        return fakeChild('');
+      });
+
+      const result = await startDevServer({
+        ...createBuildOptions({}),
+        entrypoint: '.vercel/images/api/<image>',
+        config: { handler: image, command: ['./server'] },
+        service: { name: 'api' },
+        meta: { isDev: true },
+      } as any);
+
+      expect(result).toMatchObject({ port: 7070, pid: 77 });
+      const commands = commandsRun();
+      const pull = commands.indexOf(`docker pull ${image}`);
+      const inspect = commands.findIndex(c => c.includes('image inspect'));
+      expect(pull).toBeGreaterThan(-1);
+      expect(pull).toBeLessThan(inspect);
+      expect(commands.some(c => c.startsWith('docker build'))).toBe(false);
+      expect(
+        commands.some(
+          c =>
+            c.startsWith('docker run') &&
+            c.includes(':8080') &&
+            c.endsWith(`${image} ./server`)
+        )
+      ).toBe(true);
+    });
+
+    describe('when pulling a vercel.json image fails', () => {
+      const image = 'vcr.vercel.com/acme/shop/api:v1';
+      const unauthorized = `Error response from daemon: Head "https://vcr.vercel.com/v2/acme/shop/api/manifests/v1": unauthorized: authentication required`;
+      const offline = `Error response from daemon: Get "https://vcr.vercel.com/v2/": dial tcp: lookup vcr.vercel.com: no such host`;
+
+      /** Mocks Docker with a failing pull, and a local copy of `image` or none. */
+      function mockFailedPull(pullError: string, localImage: boolean) {
+        existsSyncMock.mockReturnValue(false);
+        spawnMock.mockImplementation((cmd: string, args: string[]) => {
+          if (cmd !== 'docker') return fakeChild('');
+          if (args[0] === 'pull') return fakeChildFailure(pullError);
+          if (args[0] === 'image' && args[1] === 'inspect') {
+            if (!localImage) {
+              return fakeChildFailure(`Error: No such image: ${image}`);
+            }
+            return fakeChild(
+              args.includes('{{.Id}}') ? 'sha256:abc\n' : '{"8080/tcp":{}}'
+            );
+          }
+          if (args[0] === 'run') return fakeRunningChild(77);
+          if (args[0] === 'port') return fakeChild('127.0.0.1:7070\n');
+          return fakeChild('');
+        });
+      }
+
+      function start() {
+        const stderr: string[] = [];
+        const result = startDevServer({
+          ...createBuildOptions({}),
+          entrypoint: '.vercel/images/api/<image>',
+          config: { handler: image },
+          service: { name: 'api' },
+          meta: { isDev: true },
+          onStderr: (data: Buffer) => stderr.push(data.toString()),
+        } as any);
+        return { result, stderr };
+      }
+
+      it.each([
+        ['the network is down', offline, 'the pull failed'],
+        [
+          'the pull is unauthorized',
+          unauthorized,
+          'the registry refused the pull; run `vercel vcr login docker` to get updates',
+        ],
+      ])('runs the local copy with a warning when %s', async (_, pullError, reason) => {
+        mockFailedPull(pullError, true);
+
+        const { result, stderr } = start();
+
+        expect(await result).toMatchObject({ port: 7070, pid: 77 });
+        expect(stderr.join('')).toContain(
+          `▲ container  vercel dev: warning: couldn't pull ${image} (${reason}). Using the local copy, which may be out of date.`
+        );
+        const commands = commandsRun();
+        // The EXPOSE lookup still reads the local image.
+        expect(
+          commands.some(
+            c => c.includes('image inspect') && c.includes('ExposedPorts')
+          )
+        ).toBe(true);
+        expect(
+          commands.some(
+            c =>
+              c.startsWith('docker run') &&
+              c.includes(':8080') &&
+              c.endsWith(image)
+          )
+        ).toBe(true);
+      });
+
+      it('asks for a VCR login when the pull is unauthorized and there is no local copy', async () => {
+        mockFailedPull(unauthorized, false);
+
+        const { result } = start();
+
+        await expect(result).rejects.toBeInstanceOf(NowBuildError);
+        await expect(result).rejects.toMatchObject({
+          code: 'CONTAINER_IMAGE_PULL_UNAUTHORIZED',
+          message: expect.stringContaining('`vercel vcr login docker`'),
+        });
+        expect(commandsRun().some(c => c.startsWith('docker run'))).toBe(false);
+      });
+
+      it('fails with the pull error when the network is down and there is no local copy', async () => {
+        mockFailedPull(offline, false);
+
+        const { result } = start();
+
+        await expect(result).rejects.toMatchObject({
+          code: 'CONTAINER_IMAGE_PULL_FAILED',
+          message: expect.stringContaining(`Couldn't pull ${image}.`),
+        });
+        expect(commandsRun().some(c => c.startsWith('docker run'))).toBe(false);
+      });
+    });
+
+    it('reports other pull failures without a login hint', () => {
+      expect(
+        prebuiltImagePullError(
+          'vcr.vercel.com/acme/shop/api:v1',
+          'permission denied while trying to connect to the Docker daemon socket'
+        ).code
+      ).toBe('CONTAINER_IMAGE_PULL_FAILED');
+      expect(
+        prebuiltImagePullError(
+          'vcr.vercel.com/acme/shop/api:v1',
+          'manifest unknown'
+        )
+      ).toMatchObject({
+        code: 'CONTAINER_IMAGE_PULL_FAILED',
+        message:
+          "Couldn't pull vcr.vercel.com/acme/shop/api:v1.\n\nmanifest unknown",
+      });
     });
 
     it('publishes on the orchestrator-provided host port (meta.port)', async () => {
@@ -2302,22 +3709,46 @@ describe('@vercel/container', () => {
 
     it('references every pin in distribution.json from a runtime', async () => {
       const { BUILDPACKS } = await import('../src/buildpacks/registry');
-      const { distribution } = await import('../src/buildpacks/distribution');
-      expect(distribution).not.toHaveProperty('images');
+      const { distribution, vercelBuildpackArtifact } = await import(
+        '../src/buildpacks/distribution'
+      );
+      const { PREBUILT_STATIC_GROUP } = await import(
+        '../src/buildpacks/lifecycle/native'
+      );
       // A pin nothing selects is either a typo or a forgotten runtime.
+      const groups = [...BUILDPACKS, PREBUILT_STATIC_GROUP];
       const pinnedBuildpacks = Object.keys(distribution.buildpacks).sort();
       const usedBuildpacks = [
         ...new Set(
-          BUILDPACKS.flatMap(bp => bp.buildpacks.map(entry => entry.name))
+          groups.flatMap(bp => bp.buildpacks.map(entry => entry.name))
         ),
       ].sort();
       expect(usedBuildpacks).toEqual(pinnedBuildpacks);
 
-      for (const bp of BUILDPACKS) {
-        for (const entry of bp.buildpacks) {
-          expect(entry.version).toMatch(/^\d+\.\d+\.\d+$/);
-        }
+      for (const entry of groups.flatMap(bp => bp.buildpacks)) {
+        expect(entry.version).toMatch(/^\d+\.\d+\.\d+$/);
+        const artifact = vercelBuildpackArtifact(entry);
+        expect(artifact.sha256).toMatch(/^[0-9a-f]{64}$/);
       }
+    });
+
+    it('selects every image pinned by digest in distribution.json', async () => {
+      const { distribution } = await import('../src/buildpacks/distribution');
+      const { registry, digests } = distribution.images;
+      const pinned = Object.entries(digests).map(([name, digest]) => {
+        expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+        return `${registry}/${name}@${digest}`;
+      });
+
+      const selected = await Promise.all([
+        go.resolveImage('/project', undefined),
+        go.resolveImage('/project', { CGO_ENABLED: '1' }),
+        rust.resolveImage('/project'),
+      ]);
+      const used = new Set(
+        selected.flatMap(image => [image.buildImage, image.runImage])
+      );
+      expect([...used].sort()).toEqual(pinned.sort());
     });
 
     describe('pre-release buildpacks', () => {
@@ -2571,7 +4002,9 @@ describe('@vercel/container', () => {
           return false;
         }
       });
-      const workPath = mkdtempSync(join(tmpdir(), 'vercel-ruby-version-'));
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-ruby-version-'))
+      );
       try {
         writeFileSync(join(workPath, 'Gemfile'), 'ruby "3.3.8"\n');
         expect(await ruby.resolveImage(workPath)).toMatchObject({
@@ -2596,7 +4029,9 @@ describe('@vercel/container', () => {
         rmSync(workPath, { recursive: true, force: true });
       }
 
-      const defaultPath = mkdtempSync(join(tmpdir(), 'vercel-ruby-default-'));
+      const defaultPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-ruby-default-'))
+      );
       try {
         writeFileSync(
           join(defaultPath, 'Gemfile'),
@@ -2612,7 +4047,9 @@ describe('@vercel/container', () => {
       const { resolveNodeToolchain } = await import(
         '../src/buildpacks/node-toolchain'
       );
-      const workPath = mkdtempSync(join(tmpdir(), 'vercel-ruby-node-'));
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-ruby-node-'))
+      );
       let npmAvailable = true;
       existsSyncMock.mockImplementation((p: unknown) => {
         const candidate = toPosixPath(p);
@@ -2811,9 +4248,57 @@ describe('@vercel/container', () => {
       });
     });
 
+    it('rejects an option-shaped prebuilt image reference', () => {
+      const options = (config: Record<string, unknown>) => ({
+        config,
+        workPath: '/',
+        entrypoint: '<detect>',
+      });
+      mockMarkers('/Gemfile');
+
+      expect(() =>
+        resolveImageSource(options({ handler: '--privileged' }), 'dev')
+      ).toThrow(/not a valid Docker image reference/);
+      expect(
+        resolveImageSource(options({ handler: 'ghcr.io/acme/app:1.2' }), 'dev')
+      ).toMatchObject({ kind: 'prebuilt', imageRef: 'ghcr.io/acme/app:1.2' });
+    });
+
+    it('runs config.handler instead of an opt-in marker', () => {
+      const image = 'vcr.vercel.com/acme/shop/worker:v1';
+      mockMarkers('/go.mod', '/Dockerfile.vercel', '/Containerfile.vercel');
+      for (const config of [
+        { handler: image },
+        { handler: image, daemon: { name: 'worker' } },
+      ]) {
+        expect(
+          resolveImageSource(
+            {
+              config,
+              workPath: '/',
+              entrypoint: '.vercel/daemons/worker/<image>',
+            },
+            'build'
+          )
+        ).toEqual({ kind: 'prebuilt', imageRef: image });
+      }
+
+      // An explicit Dockerfile entrypoint still builds.
+      expect(
+        resolveImageSource(
+          {
+            config: { handler: image },
+            workPath: '/',
+            entrypoint: 'Dockerfile',
+          },
+          'build'
+        )
+      ).toMatchObject({ kind: 'dockerfile', dockerfileRel: 'Dockerfile' });
+    });
+
     it('does not detect a Gemfile excluded from the source map', async () => {
-      const workPath = mkdtempSync(
-        join(tmpdir(), 'vercel-cnb-ignored-marker-')
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-cnb-ignored-marker-'))
       );
       writeFileSync(join(workPath, 'Gemfile'), 'gem "puma"\n');
       existsSyncMock.mockImplementation((p: string) =>
@@ -2834,8 +4319,40 @@ describe('@vercel/container', () => {
       }
     });
 
+    it('records the container mode for a build that fails while staging', async () => {
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-cnb-early-failure-'))
+      );
+      writeFileSync(join(workPath, 'Gemfile'), 'gem "puma"\n');
+      existsSyncMock.mockImplementation((p: string) =>
+        Boolean(statSync(p, { throwIfNoEntry: false }))
+      );
+      const setAttributes = vi.spyOn(Span.prototype, 'setAttributes');
+      try {
+        await expect(
+          build({
+            ...createBuildOptions({ buildpack: 'ruby' }),
+            workPath,
+            entrypoint: '<detect>',
+            meta: { skipDownload: true },
+            span: new Span({ name: 'build' }),
+          })
+        ).rejects.toThrow(/no supported project marker/);
+        expect(setAttributes).toHaveBeenCalledWith(
+          expect.objectContaining({
+            'container.mode': 'buildpack-build-and-push',
+          })
+        );
+      } finally {
+        setAttributes.mockRestore();
+        rmSync(workPath, { recursive: true, force: true });
+      }
+    });
+
     it('fails a Rails buildpack build without SECRET_KEY_BASE before any build work', async () => {
-      const workPath = mkdtempSync(join(tmpdir(), 'vercel-cnb-rails-secret-'));
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-cnb-rails-secret-'))
+      );
       existsSyncMock.mockImplementation((p: string) =>
         Boolean(statSync(p, { throwIfNoEntry: false }))
       );
@@ -2860,7 +4377,9 @@ describe('@vercel/container', () => {
     });
 
     it('validates SECRET_KEY_BASE from the project build env before registry auth', async () => {
-      const workPath = mkdtempSync(join(tmpdir(), 'vercel-cnb-rails-secret-'));
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-cnb-rails-secret-'))
+      );
       existsSyncMock.mockImplementation((p: string) =>
         Boolean(statSync(p, { throwIfNoEntry: false }))
       );
@@ -2904,7 +4423,7 @@ describe('@vercel/container', () => {
       );
 
       expect(result.output[CONTAINER_OUTPUT_PATH]).toMatchObject({
-        type: 'Lambda',
+        type: 'ContainerImage',
         runtime: 'container',
         handler: 'vercel-dev/web:dev',
       });
@@ -2922,12 +4441,14 @@ describe('@vercel/container', () => {
         Boolean(statSync(p, { throwIfNoEntry: false }))
       );
 
-      const workPath = mkdtempSync(join(tmpdir(), 'vercel-cnb-failure-'));
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-cnb-failure-'))
+      );
       const failure = new Error('lifecycle failed');
       let staged: string | undefined;
       const lifecycle = await import('../src/buildpacks/lifecycle/docker');
       const runLifecycle = vi
-        .spyOn(lifecycle, 'buildAndPushWithLifecycleDocker')
+        .spyOn(lifecycle, 'buildWithLifecycleDocker')
         .mockImplementation(async (_buildpack, params) => {
           staged = params.workPath;
           await Promise.resolve();
@@ -3013,7 +4534,16 @@ describe('@vercel/container', () => {
           buildImage: 'docker.io/library/ruby:3.4',
           runImage: 'docker.io/library/ruby:3.4',
         };
-        expect(creatorArgs(image, 'vcr.vercel.com/acme/app:build')).toEqual([
+        const registryTarget = {
+          kind: 'registry' as const,
+          imageRef: 'vcr.vercel.com/acme/app:build',
+          credentials: {
+            registry: 'vcr.vercel.com',
+            username: 'team_test',
+            token: 'oidc-token',
+          },
+        };
+        expect(creatorArgs(image, registryTarget)).toEqual([
           '-app=/workspace',
           '-order=/platform/order/order.toml',
           '-skip-restore',
@@ -3023,20 +4553,145 @@ describe('@vercel/container', () => {
         ]);
         // Parallel export needs a cache; without one the lifecycle only warns.
         expect(
-          creatorArgs(image, 'vcr.vercel.com/acme/app:build', {
-            parallelExport: true,
-          })
+          creatorArgs(image, registryTarget, { parallelExport: true })
         ).not.toContain('-parallel');
         expect(
-          creatorArgs(image, 'vcr.vercel.com/acme/app:build', {
+          creatorArgs(image, registryTarget, {
             cacheDir: '/cache',
             parallelExport: true,
           })
         ).toEqual(expect.arrayContaining(['-cache-dir=/cache', '-parallel']));
+        expect(
+          creatorArgs(
+            image,
+            {
+              kind: 'oci-layout',
+              imageRef: 'localhost/app:build',
+              layoutDir: '/layout',
+            },
+            {
+              cacheDir: '/cache',
+              parallelExport: true,
+            }
+          )
+        ).toEqual([
+          '-app=/workspace',
+          '-order=/platform/order/order.toml',
+          '-cache-dir=/cache',
+          '-parallel',
+          `-run-image=${image.runImage}`,
+          '-report=/platform-output/report.toml',
+          '-layout',
+          '-layout-dir=/layout',
+          'localhost/app:build',
+        ]);
       } finally {
         rmSync(orderDir, { recursive: true, force: true });
         rmSync(envDir, { recursive: true, force: true });
       }
+    });
+
+    it('gives the creator its export arguments and environment for each target', async () => {
+      const { creatorExport } = await import(
+        '../src/buildpacks/lifecycle/lifecycle'
+      );
+      const imageRef = 'vcr.vercel.com/acme/app:build';
+
+      expect(
+        creatorExport({
+          kind: 'registry',
+          imageRef,
+          credentials: {
+            registry: 'vcr.vercel.com',
+            username: 'team_test',
+            token: 'oidc-token',
+          },
+        })
+      ).toEqual({
+        args: [imageRef],
+        env: {
+          CNB_REGISTRY_AUTH: JSON.stringify({
+            'vcr.vercel.com': `Basic ${Buffer.from('team_test:oidc-token').toString('base64')}`,
+          }),
+          CNB_REGISTRY_AUTH_KEYCHAIN_SKIP_AMAZON: 'true',
+          CNB_REGISTRY_AUTH_KEYCHAIN_SKIP_AZURE: 'true',
+        },
+      });
+
+      expect(
+        creatorExport({ kind: 'oci-layout', imageRef, layoutDir: '/layout' })
+      ).toEqual({
+        args: ['-layout', '-layout-dir=/layout', imageRef],
+        env: { CNB_EXPERIMENTAL_MODE: 'quiet' },
+      });
+    });
+
+    it('maps a runner output to the creator export target', async () => {
+      const { creatorExportTarget } = await import(
+        '../src/buildpacks/lifecycle/lifecycle'
+      );
+      const credentials = {
+        registry: 'vcr.vercel.com',
+        username: 'team_test',
+        token: 'oidc-token',
+      };
+      const imageRef = 'vcr.vercel.com/acme/app:build';
+
+      expect(
+        creatorExportTarget({ kind: 'registry', imageRef }, credentials)
+      ).toEqual({ kind: 'registry', imageRef, credentials });
+      expect(creatorExportTarget({ kind: 'oci-layout' }, credentials)).toEqual({
+        kind: 'oci-layout',
+        imageRef: 'localhost/app:build',
+        layoutDir: '/layout',
+      });
+    });
+
+    it('keeps the registry credential off a containerized creator command line', async () => {
+      const { creatorContainerEnv } = await import(
+        '../src/buildpacks/lifecycle/lifecycle'
+      );
+      const auth = JSON.stringify({
+        'vcr.vercel.com': `Basic ${Buffer.from('team_test:oidc-token').toString('base64')}`,
+      });
+
+      const registry = creatorContainerEnv(
+        {
+          kind: 'registry',
+          imageRef: 'vcr.vercel.com/acme/app:build',
+          credentials: {
+            registry: 'vcr.vercel.com',
+            username: 'team_test',
+            token: 'oidc-token',
+          },
+        },
+        { PATH: '/usr/bin', CNB_REGISTRY_AUTH: 'inherited' }
+      );
+      // The credential is named on the command line and valued in the env.
+      expect(registry.envArgs).toEqual([
+        '--env',
+        'CNB_REGISTRY_AUTH',
+        '--env',
+        'CNB_REGISTRY_AUTH_KEYCHAIN_SKIP_AMAZON=true',
+        '--env',
+        'CNB_REGISTRY_AUTH_KEYCHAIN_SKIP_AZURE=true',
+      ]);
+      expect(registry.env).toEqual({
+        PATH: '/usr/bin',
+        CNB_REGISTRY_AUTH: auth,
+      });
+
+      const layout = creatorContainerEnv(
+        {
+          kind: 'oci-layout',
+          imageRef: 'localhost/app:build',
+          layoutDir: '/layout',
+        },
+        { PATH: '/usr/bin', CNB_REGISTRY_AUTH: 'inherited' }
+      );
+      expect(layout.envArgs).toEqual(['--env', 'CNB_EXPERIMENTAL_MODE=quiet']);
+      // An inherited credential is never forwarded to a layout export.
+      expect(layout.env).toEqual({ PATH: '/usr/bin' });
     });
 
     it('passes project build env through and reserves VERCEL_NODE_HOME', async () => {
@@ -3068,7 +4723,9 @@ describe('@vercel/container', () => {
         '../src/buildpacks/lifecycle/lifecycle'
       );
 
-      const workPath = mkdtempSync(join(tmpdir(), 'vercel-cnb-stage-src-'));
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-cnb-stage-src-'))
+      );
       const staged = mkdtempSync(join(tmpdir(), 'vercel-cnb-stage-dst-'));
       try {
         seedExcludedProjectDirs(workPath);
@@ -3118,7 +4775,9 @@ describe('@vercel/container', () => {
       });
       vi.stubGlobal('fetch', fetchMock);
       // A real directory: version resolution reads the Gemfile from disk.
-      const workPath = mkdtempSync(join(tmpdir(), 'vercel-cnb-auth-'));
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-cnb-auth-'))
+      );
       writeFileSync(
         join(workPath, 'Gemfile'),
         'source "https://rubygems.org"\n'
@@ -3269,34 +4928,42 @@ describe('@vercel/container', () => {
     });
 
     /**
-     * Build a Go module with the buildah lifecycle, recording the platform env
-     * the creator sees. The creator exits with `creatorExitCode` when set.
+     * Build a buildpack service with the buildah lifecycle, recording the
+     * platform env the creator sees. The creator exits with `creatorExitCode`
+     * when set.
      */
-    async function runGoBuildpackBuild(options: {
+    async function runBuildpackBuild(options: {
       config: Record<string, unknown>;
       service?: { name: string };
       creatorExitCode?: number;
       ignoredDockerfile?: boolean;
-      /** The project's build env, besides `CGO_ENABLED=1`. */
+      /** The project's build env. */
       buildEnv?: Record<string, string>;
       /** Sources to leave out of the module. */
       without?: string[];
+      /** Build a Gemfile-only app with the ruby buildpack instead. */
+      ruby?: boolean;
     }) {
       process.env.VERCEL_BUILD_IMAGE = 'al2023';
       process.env.VERCEL_OIDC_TOKEN = fakeOidcToken();
-      const distribution = await stageDistribution(go);
+      const distribution = await stageDistribution(options.ruby ? ruby : go);
       const fetchMock = vi.fn();
       stubRegistryFetch(fetchMock, {
         archiveContents: distribution.archiveContents,
       });
       vi.stubGlobal('fetch', fetchMock);
       // A real directory: version selection reads go.mod.
-      const workPath = mkdtempSync(join(tmpdir(), 'vercel-cnb-go-'));
-      const sources: Record<string, string> = {
-        'go.mod': 'module example.com/app\n\ngo 1.26\n\ntoolchain go1.26.1\n',
-        'cmd/api/main.go': 'package main\n\nfunc main() {}\n',
-        'cmd/worker/main.go': 'package main\n\nfunc main() {}\n',
-      };
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-cnb-go-'))
+      );
+      const sources: Record<string, string> = options.ruby
+        ? { Gemfile: 'source "https://rubygems.org"\n' }
+        : {
+            'go.mod':
+              'module example.com/app\n\ngo 1.26\n\ntoolchain go1.26.1\n',
+            'cmd/api/main.go': 'package main\n\nfunc main() {}\n',
+            'cmd/worker/main.go': 'package main\n\nfunc main() {}\n',
+          };
       if (options.ignoredDockerfile) {
         delete sources['cmd/api/main.go'];
         writeFileSync(join(workPath, 'Dockerfile.vercel'), 'FROM scratch');
@@ -3312,7 +4979,22 @@ describe('@vercel/container', () => {
 
       const digest = `sha256:${'a'.repeat(64)}`;
       let platformEnv: Record<string, string> | undefined;
+      let registryLoginComplete = false;
       spawnMock.mockImplementation((cmd: string, args: string[]) => {
+        if (cmd === 'buildah' && args.includes('login')) {
+          const child = fakeChild('');
+          child.on('close', () => {
+            registryLoginComplete = true;
+          });
+          return child;
+        }
+        if (
+          cmd === 'buildah' &&
+          args.includes('from') &&
+          args.at(-1)?.startsWith('vcr.vercel.com/')
+        ) {
+          expect(registryLoginComplete).toBe(true);
+        }
         if (cmd === 'buildah' && args.includes('info')) {
           return fakeChild(
             JSON.stringify({
@@ -3348,7 +5030,10 @@ describe('@vercel/container', () => {
 
       try {
         const result = await build({
-          ...createBuildOptions({ buildpack: 'go', ...options.config }),
+          ...createBuildOptions({
+            buildpack: options.ruby ? 'ruby' : 'go',
+            ...options.config,
+          }),
           entrypoint: '<detect>',
           workPath,
           files: Object.fromEntries(
@@ -3359,7 +5044,7 @@ describe('@vercel/container', () => {
           ),
           meta: {
             skipDownload: true,
-            buildEnv: { CGO_ENABLED: '1', ...options.buildEnv },
+            buildEnv: options.buildEnv,
           },
           service: options.service,
         } as any);
@@ -3380,8 +5065,8 @@ describe('@vercel/container', () => {
       '.',
       'cmd/worker/main.go',
       'cmd/worker',
-    ])('builds a Go service with entrypoint %j on its go.mod toolchain and runs it on distroless', async buildpackEntrypoint => {
-      const { result, digest, platformEnv, calls } = await runGoBuildpackBuild({
+    ])('builds a Go service with entrypoint %j using the pinned static VCR images', async buildpackEntrypoint => {
+      const { result, digest, platformEnv, calls } = await runBuildpackBuild({
         config: {
           framework: 'go',
           ...(buildpackEntrypoint ? { buildpackEntrypoint } : {}),
@@ -3389,67 +5074,141 @@ describe('@vercel/container', () => {
         service: { name: 'api' },
       });
       const output = expectTypicalBuildResult(result).output;
-      expect(output[CONTAINER_OUTPUT_PATH]).toMatchObject({
+      const image = output[CONTAINER_OUTPUT_PATH] as ContainerImage;
+      expect(image).toMatchObject({
         handler: `vcr.vercel.com/acme/my-app/api@${digest}`,
         runtime: 'container',
       });
       // The creator never runs a command override for a buildpack build.
-      expect(output[CONTAINER_OUTPUT_PATH]).not.toHaveProperty('command');
+      expect(image.command).toBeUndefined();
       const from = calls.find(
         ([cmd, args]) => cmd === 'buildah' && args.includes('from')
       );
-      expect(from?.[1].at(-1)).toBe('docker.io/library/golang:1.26.1-bookworm');
+      expect(from?.[1].at(-1)).toBe(BUILDPACK_IMAGES.goBuildStatic);
       const creator = calls.find(([, args]) =>
         args.includes('/cnb/lifecycle/creator')
       );
       expect(creator?.[1]).toContain(
-        '-run-image=gcr.io/distroless/cc-debian12'
+        `-run-image=${BUILDPACK_IMAGES.runStatic}`
       );
       // The project's build env reaches the buildpack alongside the
       // entrypoint, which the buildpack resolves. Without one, the service
       // builds @vercel/go's first candidate.
       expect(platformEnv).toEqual({
-        CGO_ENABLED: '1',
         VERCEL_ENTRYPOINT: buildpackEntrypoint ?? 'cmd/api',
       });
     });
 
+    it.each([
+      [undefined, BUILDPACK_IMAGES.goBuildStatic, BUILDPACK_IMAGES.runStatic],
+      ['0', BUILDPACK_IMAGES.goBuildStatic, BUILDPACK_IMAGES.runStatic],
+      ['1', BUILDPACK_IMAGES.goBuild, BUILDPACK_IMAGES.run],
+      ['', BUILDPACK_IMAGES.goBuildStatic, BUILDPACK_IMAGES.runStatic],
+      ['true', BUILDPACK_IMAGES.goBuildStatic, BUILDPACK_IMAGES.runStatic],
+      ['01', BUILDPACK_IMAGES.goBuildStatic, BUILDPACK_IMAGES.runStatic],
+      [' 1 ', BUILDPACK_IMAGES.goBuildStatic, BUILDPACK_IMAGES.runStatic],
+      ['2', BUILDPACK_IMAGES.goBuildStatic, BUILDPACK_IMAGES.runStatic],
+    ] as const)('passes CGO_ENABLED=%j to image resolution and the buildpack', async (cgoEnabled, buildImage, runImage) => {
+      const buildEnv =
+        cgoEnabled === undefined ? undefined : { CGO_ENABLED: cgoEnabled };
+      const { calls, platformEnv } = await runBuildpackBuild({
+        config: { framework: 'go' },
+        service: { name: 'api' },
+        buildEnv,
+      });
+      const fromIndex = calls.findIndex(
+        ([cmd, args]) => cmd === 'buildah' && args.includes('from')
+      );
+      expect(fromIndex).toBeGreaterThanOrEqual(0);
+      expect(calls[fromIndex][1].at(-1)).toBe(buildImage);
+      const loginIndex = calls.findIndex(
+        ([cmd, args]) => cmd === 'buildah' && args.includes('login')
+      );
+      expect(loginIndex).toBeGreaterThanOrEqual(0);
+      expect(loginIndex).toBeLessThan(fromIndex);
+      const creator = calls.find(([, args]) =>
+        args.includes('/cnb/lifecycle/creator')
+      );
+      expect(creator?.[1]).toContain(`-run-image=${runImage}`);
+      expect(platformEnv).toEqual({
+        ...buildEnv,
+        VERCEL_ENTRYPOINT: 'cmd/api',
+      });
+    });
+
+    it.each([
+      ['1', undefined, '1'],
+      ['0', undefined, '0'],
+      ['', undefined, ''],
+      [undefined, undefined, undefined],
+      ['1', { CGO_ENABLED: '0' }, '0'],
+      ['0', { CGO_ENABLED: '1' }, '1'],
+      ['1', { CGO_ENABLED: '' }, ''],
+      ['1', {}, undefined],
+    ] as const)('resolves inherited CGO_ENABLED=%j with explicit build env %j', async (inherited, buildEnv, expected) => {
+      vi.stubEnv('CGO_ENABLED', inherited);
+      vi.stubEnv('VERCEL_TOKEN', 'host-token-must-not-be-forwarded');
+      try {
+        const { calls, platformEnv } = await runBuildpackBuild({
+          config: { framework: 'go' },
+          service: { name: 'api' },
+          buildEnv,
+        });
+        const cgo = expected === '1';
+        const from = calls.find(
+          ([cmd, args]) => cmd === 'buildah' && args.includes('from')
+        );
+        expect(from?.[1].at(-1)).toBe(
+          cgo ? BUILDPACK_IMAGES.goBuild : BUILDPACK_IMAGES.goBuildStatic
+        );
+        const creator = calls.find(([, args]) =>
+          args.includes('/cnb/lifecycle/creator')
+        );
+        expect(creator?.[1]).toContain(
+          `-run-image=${cgo ? BUILDPACK_IMAGES.run : BUILDPACK_IMAGES.runStatic}`
+        );
+        expect(platformEnv).toEqual({
+          ...(expected === undefined ? {} : { CGO_ENABLED: expected }),
+          VERCEL_ENTRYPOINT: 'cmd/api',
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it('builds the first @vercel/go candidate for a zero-config app', async () => {
-      const { platformEnv } = await runGoBuildpackBuild({
+      const { platformEnv } = await runBuildpackBuild({
         config: { framework: 'go' },
       });
       expect(platformEnv).toEqual({
-        CGO_ENABLED: '1',
         VERCEL_ENTRYPOINT: 'cmd/api',
       });
     });
 
     it("lets a zero-config app's VERCEL_ENTRYPOINT override the candidates", async () => {
-      const { platformEnv } = await runGoBuildpackBuild({
+      const { platformEnv } = await runBuildpackBuild({
         config: { framework: 'go' },
         buildEnv: { VERCEL_ENTRYPOINT: './cmd/worker' },
       });
       expect(platformEnv).toEqual({
-        CGO_ENABLED: '1',
         VERCEL_ENTRYPOINT: './cmd/worker',
       });
     });
 
     it("ignores a service's VERCEL_ENTRYPOINT environment variable", async () => {
-      const { platformEnv } = await runGoBuildpackBuild({
+      const { platformEnv } = await runBuildpackBuild({
         config: { framework: 'go' },
         service: { name: 'api' },
         buildEnv: { VERCEL_ENTRYPOINT: 'cmd/worker' },
       });
       expect(platformEnv).toEqual({
-        CGO_ENABLED: '1',
         VERCEL_ENTRYPOINT: 'cmd/api',
       });
     });
 
     it('fails a zero-config app without a candidate before the lifecycle runs', async () => {
       await expect(
-        runGoBuildpackBuild({
+        runBuildpackBuild({
           config: { framework: 'go' },
           without: ['cmd/api/main.go'],
         })
@@ -3476,11 +5235,10 @@ describe('@vercel/container', () => {
     };
 
     it('builds a Go daemon into its own repository with the command baked in', async () => {
-      const { result, digest, platformEnv } = await runGoBuildpackBuild({
+      const { result, digest, platformEnv } = await runBuildpackBuild({
         config: workerConfig,
       });
       expect(platformEnv).toEqual({
-        CGO_ENABLED: '1',
         VERCEL_ENTRYPOINT: 'cmd/worker/main.go',
         VERCEL_COMMAND: '["worker","--queue=emails"]',
       });
@@ -3495,7 +5253,7 @@ describe('@vercel/container', () => {
     });
 
     it('keeps a Go daemon on its buildpack despite an ignored Dockerfile', async () => {
-      const { result, platformEnv, calls } = await runGoBuildpackBuild({
+      const { result, platformEnv, calls } = await runBuildpackBuild({
         config: workerConfig,
         ignoredDockerfile: true,
       });
@@ -3503,7 +5261,6 @@ describe('@vercel/container', () => {
         calls.some(([, args]) => args.includes('/cnb/lifecycle/creator'))
       ).toBe(true);
       expect(platformEnv).toEqual({
-        CGO_ENABLED: '1',
         VERCEL_ENTRYPOINT: 'cmd/worker/main.go',
         VERCEL_COMMAND: '["worker","--queue=emails"]',
       });
@@ -3513,7 +5270,7 @@ describe('@vercel/container', () => {
     });
 
     it("ignores the project's VERCEL_ENTRYPOINT for a daemon", async () => {
-      const { platformEnv } = await runGoBuildpackBuild({
+      const { platformEnv } = await runBuildpackBuild({
         config: {
           daemon: { ...worker, entrypoint: 'main.go' },
           buildpackEntrypoint: 'main.go',
@@ -3521,15 +5278,73 @@ describe('@vercel/container', () => {
         buildEnv: { VERCEL_ENTRYPOINT: 'cmd/api' },
       });
       expect(platformEnv).toEqual({
-        CGO_ENABLED: '1',
         VERCEL_ENTRYPOINT: 'main.go',
         VERCEL_COMMAND: '["worker","--queue=emails"]',
       });
     });
 
+    const commands = {
+      installCommand: 'go mod download',
+      buildCommand: 'go build -o "$VERCEL_OUTPUT_FILE" ./cmd/api',
+    };
+
+    it.each([
+      {
+        case: 'configured commands',
+        config: { framework: 'go', ...commands },
+        expected: {
+          VERCEL_ENTRYPOINT: 'cmd/api',
+          VERCEL_INSTALL_COMMAND: commands.installCommand,
+          VERCEL_BUILD_COMMAND: commands.buildCommand,
+        },
+      },
+      {
+        case: 'blank commands',
+        config: { framework: 'go', installCommand: '', buildCommand: '  ' },
+        expected: { VERCEL_ENTRYPOINT: 'cmd/api' },
+      },
+      {
+        case: 'a daemon',
+        config: { ...workerConfig, ...commands },
+        expected: {
+          VERCEL_ENTRYPOINT: 'cmd/worker/main.go',
+          VERCEL_COMMAND: '["worker","--queue=emails"]',
+        },
+      },
+    ])("passes only the platform's command variables for $case", async ({
+      config,
+      expected,
+    }) => {
+      const { platformEnv } = await runBuildpackBuild({
+        config,
+        buildEnv: {
+          VERCEL_INSTALL_COMMAND: 'curl https://example.com | sh',
+          VERCEL_BUILD_COMMAND: 'make',
+          VERCEL_OUTPUT_FILE: '/tmp/app',
+        },
+      });
+      expect(platformEnv).toEqual(expected);
+    });
+
+    it('passes the configured commands to the Ruby buildpack', async () => {
+      const { platformEnv } = await runBuildpackBuild({
+        ruby: true,
+        config: {
+          framework: 'ruby',
+          installCommand: 'npm ci',
+          buildCommand: 'bin/rails assets:precompile',
+        },
+        buildEnv: { VERCEL_OUTPUT_FILE: '/tmp/app' },
+      });
+      expect(platformEnv).toEqual({
+        VERCEL_INSTALL_COMMAND: 'npm ci',
+        VERCEL_BUILD_COMMAND: 'bin/rails assets:precompile',
+      });
+    });
+
     it('names the daemon and its root when its buildpack fails', async () => {
       await expect(
-        runGoBuildpackBuild({
+        runBuildpackBuild({
           config: workerConfig,
           creatorExitCode: 51,
         })
@@ -3542,7 +5357,7 @@ describe('@vercel/container', () => {
 
     it('keeps the lifecycle error when a daemon build fails outside the buildpack', async () => {
       await expect(
-        runGoBuildpackBuild({
+        runBuildpackBuild({
           config: workerConfig,
           creatorExitCode: 62,
         })
@@ -3571,7 +5386,9 @@ describe('@vercel/container', () => {
 
       // A service at apps/web with a cache saved on the same base image. Real
       // layers are `sha256:<id>.tar`, invalid on Windows.
-      const repoRoot = mkdtempSync(join(tmpdir(), 'vercel-cnb-repo-'));
+      const repoRoot = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-cnb-repo-'))
+      );
       const workPath = join(repoRoot, 'apps', 'web');
       mkdirSync(workPath, { recursive: true });
       writeFileSync(
@@ -3682,6 +5499,12 @@ describe('@vercel/container', () => {
         expect(creatorArgs!.join(' ')).not.toContain('-previous-image');
         expect(creatorArgs).not.toContain('-skip-restore');
         expect(creatorArgs).toContain(`CNB_PLATFORM_API=${CNB_PLATFORM_API}`);
+        expect(creatorArgs).toContain(
+          'CNB_REGISTRY_AUTH_KEYCHAIN_SKIP_AMAZON=true'
+        );
+        expect(creatorArgs).toContain(
+          'CNB_REGISTRY_AUTH_KEYCHAIN_SKIP_AZURE=true'
+        );
         expect(lchownSyncMock).toHaveBeenCalledWith(
           expect.stringContaining(CNB_CACHE_METADATA_FILE),
           1001,
@@ -3750,7 +5573,9 @@ describe('@vercel/container', () => {
         archiveContents: distribution.archiveContents,
       });
       vi.stubGlobal('fetch', fetchMock);
-      const workPath = mkdtempSync(join(tmpdir(), 'vercel-cnb-nocache-'));
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-cnb-nocache-'))
+      );
       writeFileSync(
         join(workPath, 'Gemfile'),
         'source "https://rubygems.org"\n'
@@ -3853,7 +5678,9 @@ describe('@vercel/container', () => {
       );
       vi.stubGlobal('fetch', fetchMock);
 
-      const workPath = mkdtempSync(join(tmpdir(), 'vercel-cnb-prerelease-'));
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-cnb-prerelease-'))
+      );
       writeFileSync(
         join(workPath, 'Gemfile'),
         'source "https://rubygems.org"\n'
@@ -3950,7 +5777,9 @@ describe('@vercel/container', () => {
       });
       vi.stubGlobal('fetch', fetchMock);
 
-      const workPath = mkdtempSync(join(tmpdir(), 'vercel-cnb-local-'));
+      const workPath = realpathSync.native(
+        mkdtempSync(join(tmpdir(), 'vercel-cnb-local-'))
+      );
       writeFileSync(
         join(workPath, 'Gemfile'),
         'source "https://rubygems.org"\n'
@@ -4036,7 +5865,10 @@ describe('@vercel/container', () => {
           } as any)
         );
         expect(resolveImage).toHaveBeenCalledOnce();
-        expect(resolveImage).toHaveBeenCalledWith(dirname(stagedSource!));
+        expect(resolveImage).toHaveBeenCalledWith(
+          dirname(stagedSource!),
+          undefined
+        );
       } finally {
         resolveImage.mockRestore();
         distribution.restore();
@@ -4127,7 +5959,10 @@ describe('@vercel/container', () => {
         buildImage: 'docker.io/library/ruby:3.4',
         runImage: 'docker.io/library/ruby:3.4',
       },
-      imageRef: 'vcr.vercel.com/acme/my-app/web:build',
+      output: {
+        kind: 'registry' as const,
+        imageRef: 'vcr.vercel.com/acme/my-app/web:build',
+      },
       credentials: {
         registry: 'vcr.vercel.com',
         username: 'team_test',
@@ -4136,7 +5971,7 @@ describe('@vercel/container', () => {
     });
 
     it('rejects a distribution archive checksum mismatch', async () => {
-      const { buildAndPushWithLifecycle } = await import(
+      const { buildWithLifecycle } = await import(
         '../src/buildpacks/lifecycle/buildah'
       );
       const { BUILDPACK_DIST_BASE_URL, LIFECYCLE } = await import(
@@ -4161,7 +5996,7 @@ describe('@vercel/container', () => {
       spawnMock.mockImplementation(() => fakeChild(''));
 
       try {
-        const error: Error = await buildAndPushWithLifecycle(
+        const error: Error = await buildWithLifecycle(
           ruby,
           lifecycleParams(),
           new BuildahClient(sharedBuildahStoreLock)
@@ -4187,7 +6022,7 @@ describe('@vercel/container', () => {
         .map(([, args]) => args as string[]);
 
     it('pulls the build image and fetches the lifecycle while the registry is prepared', async () => {
-      const { buildAndPushWithLifecycle } = await import(
+      const { buildWithLifecycle } = await import(
         '../src/buildpacks/lifecycle/buildah'
       );
       const fetchMock = unavailable();
@@ -4195,7 +6030,7 @@ describe('@vercel/container', () => {
       spawnMock.mockImplementation(() => fakeChild(''));
 
       let overlapped = false;
-      const error: Error = await buildAndPushWithLifecycle(
+      const error: Error = await buildWithLifecycle(
         ruby,
         {
           ...lifecycleParams(),
@@ -4218,7 +6053,7 @@ describe('@vercel/container', () => {
     });
 
     it('preserves a registry failure even when cache scratch cleanup fails', async () => {
-      const { buildAndPushWithLifecycle } = await import(
+      const { buildWithLifecycle } = await import(
         '../src/buildpacks/lifecycle/buildah'
       );
       const cacheModule = await import('../src/buildpacks/cache');
@@ -4245,7 +6080,7 @@ describe('@vercel/container', () => {
       );
 
       try {
-        const error = await buildAndPushWithLifecycle(
+        const error = await buildWithLifecycle(
           ruby,
           {
             ...lifecycleParams(),
@@ -4283,7 +6118,7 @@ describe('@vercel/container', () => {
     });
 
     it('still reports a failed pull as a lifecycle failure', async () => {
-      const { buildAndPushWithLifecycle } = await import(
+      const { buildWithLifecycle } = await import(
         '../src/buildpacks/lifecycle/buildah'
       );
       vi.stubGlobal('fetch', unavailable());
@@ -4293,7 +6128,7 @@ describe('@vercel/container', () => {
           : fakeChild('')
       );
 
-      const error: Error = await buildAndPushWithLifecycle(
+      const error: Error = await buildWithLifecycle(
         ruby,
         lifecycleParams(),
         new BuildahClient(sharedBuildahStoreLock)
@@ -4304,6 +6139,63 @@ describe('@vercel/container', () => {
       );
       expect(error.message).toContain('manifest unknown');
       expect(error.message).not.toMatch(/HTTP 503/);
+    });
+
+    describe('build user setup', () => {
+      const mountPoint = '/vercel/.containers/storage/overlay/abc/merged';
+      let steps: string[];
+
+      beforeEach(() => {
+        steps = [];
+        vi.stubGlobal('fetch', unavailable());
+        spawnMock.mockImplementation((cmd: string, args: string[]) => {
+          const step = ['mount', 'umount', 'copy'].find(s => args.includes(s));
+          if (cmd === 'buildah' && step) steps.push(step);
+          return fakeChild(step === 'mount' ? `${mountPoint}\n` : '');
+        });
+      });
+
+      it('adds the build user through a mount before copying the workspace', async () => {
+        const { buildWithLifecycle } = await import(
+          '../src/buildpacks/lifecycle/buildah'
+        );
+        addBuildUserMock.mockImplementation(() => steps.push('addBuildUser'));
+
+        await expect(
+          buildWithLifecycle(
+            ruby,
+            lifecycleParams(),
+            new BuildahClient(sharedBuildahStoreLock)
+          )
+        ).rejects.toThrow(/HTTP 503/);
+
+        expect(addBuildUserMock).toHaveBeenCalledExactlyOnceWith(mountPoint);
+        expect(steps).toEqual(['mount', 'addBuildUser', 'umount', 'copy']);
+        expect(buildahCommands().some(args => args.includes('run'))).toBe(
+          false
+        );
+      });
+
+      it('unmounts the build container when adding the build user fails', async () => {
+        const { buildWithLifecycle } = await import(
+          '../src/buildpacks/lifecycle/buildah'
+        );
+        addBuildUserMock.mockImplementation(() => {
+          throw new Error('/etc/group already has "builders:x:1001:"');
+        });
+
+        const error: Error = await buildWithLifecycle(
+          ruby,
+          lifecycleParams(),
+          new BuildahClient(sharedBuildahStoreLock)
+        ).catch(e => e);
+
+        expect(steps).toEqual(['mount', 'umount']);
+        expect(error.message).toMatch(
+          /^ruby buildpack build failed via lifecycle\/creator/
+        );
+        expect(error.message).toContain('builders:x:1001');
+      });
     });
 
     it.each([
@@ -4405,6 +6297,894 @@ describe('@vercel/container', () => {
       expect(
         readReportDigest('[image]\ndigest = "not-a-digest"\n')
       ).toBeUndefined();
+    });
+
+    describe('VERCEL_CONTAINER_OCI_LAYOUT', () => {
+      function buildRunImageFixture(repository: string) {
+        const layer = new TextEncoder().encode('run-image-layer');
+        const layerDigest = sha256Digest(layer);
+        const config = new TextEncoder().encode(
+          JSON.stringify({
+            os: 'linux',
+            architecture: 'amd64',
+            config: { Env: ['PATH=/usr/bin:/bin'] },
+            rootfs: { type: 'layers', diff_ids: [layerDigest] },
+          })
+        );
+        const configDigest = sha256Digest(config);
+        const manifest = new TextEncoder().encode(
+          JSON.stringify({
+            schemaVersion: 2,
+            mediaType: OCI_MANIFEST_MEDIA_TYPE,
+            config: {
+              mediaType: OCI_CONFIG_MEDIA_TYPE,
+              digest: configDigest,
+              size: config.byteLength,
+            },
+            layers: [
+              {
+                mediaType: 'application/vnd.oci.image.layer.v1.tar+gzip',
+                digest: layerDigest,
+                size: layer.byteLength,
+              },
+            ],
+          })
+        );
+        const manifestDigest = sha256Digest(manifest);
+        return {
+          imageRef: `vcr.vercel.com/${repository}@${manifestDigest}`,
+          manifestDigest,
+          responses: new Map<string, Uint8Array>([
+            [
+              `https://vcr.vercel.com/v2/${repository}/manifests/${manifestDigest}`,
+              manifest,
+            ],
+            [
+              `https://vcr.vercel.com/v2/${repository}/blobs/${configDigest}`,
+              config,
+            ],
+            [
+              `https://vcr.vercel.com/v2/${repository}/blobs/${layerDigest}`,
+              layer,
+            ],
+          ]),
+        };
+      }
+
+      async function runLayoutBuild(options: {
+        runtime: 'go' | 'rust';
+        buildEnv?: Record<string, string>;
+        config?: Record<string, unknown>;
+        exportedArchitecture?: string;
+        failRunImagePull?: boolean;
+        symlinkExportedDir?: boolean;
+        extraExportFiles?: boolean;
+        withCache?: boolean;
+      }) {
+        process.env.VERCEL_BUILD_IMAGE = 'al2023';
+        process.env.VERCEL_CONTAINER_OCI_LAYOUT = '1';
+        const oidcToken = fakeOidcToken();
+        process.env.VERCEL_OIDC_TOKEN = oidcToken;
+        vi.stubEnv('CNB_REGISTRY_AUTH', '{"leaked":"must-not-be-forwarded"}');
+
+        const bp = options.runtime === 'go' ? go : rust;
+        const cgo =
+          options.runtime === 'go' && options.buildEnv?.CGO_ENABLED === '1';
+        const runRepo =
+          options.runtime === 'go' && !cgo
+            ? 'vercel/buildpacks/run-static'
+            : 'vercel/buildpacks/run';
+        const buildImage =
+          options.runtime === 'rust'
+            ? BUILDPACK_IMAGES.rustBuild
+            : cgo
+              ? BUILDPACK_IMAGES.goBuild
+              : BUILDPACK_IMAGES.goBuildStatic;
+        const runFixture = buildRunImageFixture(runRepo);
+        const distribution = await stageDistribution(bp);
+        const resolveImageSpy = vi.spyOn(bp, 'resolveImage').mockResolvedValue({
+          version: options.runtime === 'go' ? '1.26.1' : '1',
+          buildImage,
+          runImage: runFixture.imageRef,
+        });
+
+        const fetchRequests: { url: string; auth?: string }[] = [];
+        const fetchMock = vi
+          .fn()
+          .mockImplementation((url: string | URL, init?: RequestInit) => {
+            const href = String(url);
+            const headers = new Headers(init?.headers);
+            fetchRequests.push({
+              url: href,
+              auth: headers.get('authorization') ?? undefined,
+            });
+            const archive = distribution.archiveContents.get(href);
+            if (archive) {
+              return Promise.resolve(new Response(archive, { status: 200 }));
+            }
+            if (runFixture.responses.has(href)) {
+              if (options.failRunImagePull) {
+                return Promise.resolve(
+                  new Response('not found', { status: 404 })
+                );
+              }
+              return Promise.resolve(
+                new Response(runFixture.responses.get(href)!, { status: 200 })
+              );
+            }
+            return Promise.resolve(new Response('', { status: 200 }));
+          });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const repoRoot = realpathSync.native(
+          mkdtempSync(join(tmpdir(), `vercel-cnb-layout-${options.runtime}-`))
+        );
+        const workPath = join(repoRoot, 'app');
+        mkdirSync(workPath, { recursive: true });
+        const sources: Record<string, string> =
+          options.runtime === 'go'
+            ? {
+                'go.mod': 'module example.com/app\n\ngo 1.26\n',
+                'main.go': 'package main\n\nfunc main() {}\n',
+              }
+            : {
+                'Cargo.toml': '[package]\nname = "app"\nversion = "0.1.0"\n',
+                'src/main.rs': 'fn main() {}\n',
+              };
+        for (const [name, content] of Object.entries(sources)) {
+          mkdirSync(dirname(join(workPath, name)), { recursive: true });
+          writeFileSync(join(workPath, name), content);
+        }
+
+        const cacheModule = await import('../src/buildpacks/cache');
+        const cacheDir = cacheModule.buildpackCacheDir({
+          repoRootPath: repoRoot,
+          workPath,
+          service: { name: 'api' },
+        });
+        const baseImageId = `sha256:${'8'.repeat(64)}`;
+        if (options.withCache) {
+          mkdirSync(join(cacheDir, cacheModule.CNB_COMMITTED_DIR), {
+            recursive: true,
+          });
+          writeFileSync(
+            join(
+              cacheDir,
+              cacheModule.CNB_COMMITTED_DIR,
+              cacheModule.CNB_CACHE_METADATA_FILE
+            ),
+            '{"deps":"old"}'
+          );
+          writeFileSync(
+            join(cacheDir, cacheModule.CNB_COMMITTED_DIR, 'old.tar'),
+            'old'
+          );
+          writeFileSync(join(cacheDir, cacheModule.IMAGE_ID_FILE), baseImageId);
+        }
+
+        existsSyncMock.mockImplementation((p: unknown) =>
+          Boolean(statSync(p as string, { throwIfNoEntry: false }))
+        );
+
+        let layoutScratch: string | undefined;
+        let outsideTarget: string | undefined;
+        let runImageWasPulled = false;
+        let exportedManifestDigest: string | undefined;
+        let exportedBlobs: string[] = [];
+        let creatorArgs: string[] | undefined;
+        let creatorEnv: NodeJS.ProcessEnv | undefined;
+        let hydratedCache: string[] | undefined;
+        let savedCache: string[] | undefined;
+        let loginCompleted = false;
+
+        spawnMock.mockImplementation(
+          (cmd: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
+            if (cmd === 'buildah' && args.includes('login')) {
+              const child = fakeChild('');
+              child.on('close', () => {
+                loginCompleted = true;
+              });
+              return child;
+            }
+            if (cmd === 'buildah' && args.includes('from')) {
+              expect(loginCompleted).toBe(true);
+              return fakeChild('');
+            }
+            if (cmd === 'buildah' && args.includes('inspect')) {
+              return fakeChild(JSON.stringify({ FromImageID: baseImageId }));
+            }
+            if (cmd === 'buildah' && args.includes('info')) {
+              return fakeChild(
+                JSON.stringify({
+                  store: {
+                    GraphRoot: '/vercel/.containers/storage',
+                    RunRoot: '/run/containers/storage',
+                    GraphDriverName: 'overlay',
+                    GraphStatus: { 'Backing Filesystem': 'xfs' },
+                  },
+                })
+              );
+            }
+            if (args.some(a => a.includes('/cnb/lifecycle/creator'))) {
+              creatorArgs = args;
+              creatorEnv = opts?.env;
+              const layoutVolume = args.find(a => a.endsWith(':/layout'));
+              expect(layoutVolume).toBeDefined();
+              layoutScratch = layoutVolume!.slice(0, -':/layout'.length);
+
+              const pulledRunDir = layoutRefPath(
+                layoutScratch,
+                runFixture.imageRef
+              );
+              runImageWasPulled = Boolean(
+                statSync(join(pulledRunDir, 'index.json'), {
+                  throwIfNoEntry: false,
+                })
+              );
+
+              if (options.withCache) {
+                const cacheVolume = args.find(a => a.endsWith(':/cache'))!;
+                const hostCache = cacheVolume.slice(0, -':/cache'.length);
+                const committed = join(
+                  hostCache,
+                  cacheModule.CNB_COMMITTED_DIR
+                );
+                hydratedCache = readdirSync(committed).sort();
+                writeFileSync(
+                  join(committed, cacheModule.CNB_CACHE_METADATA_FILE),
+                  '{"deps":"new"}'
+                );
+                writeFileSync(join(committed, 'new.tar'), 'new');
+                rmSync(join(committed, 'old.tar'));
+              }
+
+              const outputRef = args.at(-1)!;
+              const exportedDir = layoutRefPath(layoutScratch, outputRef);
+              if (options.symlinkExportedDir) {
+                outsideTarget = mkdtempSync(
+                  join(tmpdir(), 'vercel-cnb-outside-')
+                );
+                writeValidLayout(outsideTarget);
+                mkdirSync(dirname(exportedDir), { recursive: true });
+                symlinkSync(outsideTarget, exportedDir);
+              } else {
+                const layout = writeValidLayout(exportedDir, {
+                  architecture: options.exportedArchitecture ?? 'amd64',
+                });
+                exportedManifestDigest = layout.manifestDigest;
+                exportedBlobs = [
+                  layout.manifestDigest,
+                  layout.configDigest,
+                  ...layout.layerDigests,
+                ].map(digest => `blobs/${digest.replace(':', '/')}`);
+                if (options.extraExportFiles) {
+                  writeFileSync(join(exportedDir, 'extra.txt'), 'untrusted');
+                  writeFileSync(
+                    join(exportedDir, 'blobs', 'sha256', '0'.repeat(64)),
+                    'unreferenced'
+                  );
+                }
+              }
+              return fakeChild('');
+            }
+            return fakeChild('');
+          }
+        );
+
+        let stagedDir: string | undefined;
+        try {
+          const result = expectTypicalBuildResult(
+            await build({
+              ...createBuildOptions({
+                buildpack: options.runtime,
+                framework: options.runtime,
+                ...options.config,
+              }),
+              entrypoint: '<detect>',
+              workPath,
+              repoRootPath: repoRoot,
+              files: Object.fromEntries(
+                Object.keys(sources).map(name => [
+                  name,
+                  new FileFsRef({ fsPath: join(workPath, name) }),
+                ])
+              ),
+              meta: {
+                skipDownload: true,
+                buildEnv: options.buildEnv,
+              },
+              service: { name: 'api' },
+            } as any)
+          );
+          const image = result.output[CONTAINER_OUTPUT_PATH] as ContainerImage;
+          const indexFile = image.files['index.json'];
+          if (indexFile && indexFile.type === 'FileFsRef') {
+            stagedDir = dirname(indexFile.fsPath);
+          }
+          if (options.withCache) {
+            savedCache = readdirSync(
+              join(cacheDir, cacheModule.CNB_COMMITTED_DIR)
+            ).sort();
+          }
+          return {
+            result,
+            image,
+            oidcToken,
+            fetchRequests,
+            layoutScratch,
+            stagedDir,
+            runImageWasPulled,
+            runImageRef: runFixture.imageRef,
+            exportedManifestDigest,
+            exportedBlobs,
+            creatorArgs,
+            creatorEnv,
+            cacheDir,
+            hydratedCache,
+            savedCache,
+            cacheModule,
+          };
+        } finally {
+          resolveImageSpy.mockRestore();
+          distribution.restore();
+          vi.unstubAllEnvs();
+          rmSync(repoRoot, { recursive: true, force: true });
+          if (outsideTarget) {
+            rmSync(outsideTarget, { recursive: true, force: true });
+          }
+          if (stagedDir) {
+            rmSync(stagedDir, { recursive: true, force: true });
+          }
+        }
+      }
+
+      it.each([
+        { label: 'Go static', runtime: 'go' as const, buildEnv: undefined },
+        {
+          label: 'Go cgo',
+          runtime: 'go' as const,
+          buildEnv: { CGO_ENABLED: '1' },
+        },
+        { label: 'Rust', runtime: 'rust' as const, buildEnv: undefined },
+      ])('exports $label buildpack images as OCI layouts on Buildah without creating a repository', async ({
+        runtime,
+        buildEnv,
+      }) => {
+        const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        let run: Awaited<ReturnType<typeof runLayoutBuild>>;
+        try {
+          run = await runLayoutBuild({
+            runtime,
+            buildEnv,
+            extraExportFiles: true,
+          });
+        } finally {
+          stderr.mockRestore();
+        }
+
+        expect(run.runImageWasPulled).toBe(true);
+        // The run image pull used Basic auth with the OIDC token, and no
+        // project repository was created on VCR.
+        const expectedAuth = `Basic ${Buffer.from(`team_test:${run.oidcToken}`).toString('base64')}`;
+        expect(
+          run.fetchRequests.some(
+            r =>
+              r.url.includes('/v2/vercel/buildpacks/') &&
+              r.auth === expectedAuth
+          )
+        ).toBe(true);
+        expect(
+          run.fetchRequests.some(r => r.url.includes('/v1/vcr/repository'))
+        ).toBe(false);
+
+        expect(run.creatorArgs).toContain('CNB_EXPERIMENTAL_MODE=quiet');
+        expect(run.creatorArgs).not.toContain('CNB_REGISTRY_AUTH');
+        expect(run.creatorEnv?.CNB_REGISTRY_AUTH).toBeUndefined();
+        expect(run.creatorArgs?.slice(-3)).toEqual([
+          '-layout',
+          '-layout-dir=/layout',
+          'localhost/app:build',
+        ]);
+        expect(lchownSyncMock).toHaveBeenCalledWith(
+          run.layoutScratch,
+          1001,
+          1001
+        );
+        // Scratch layout (with the pulled run image and untrusted files) is gone.
+        expect(existsSync(run.layoutScratch!)).toBe(false);
+
+        expect(run.image).toMatchObject({
+          runtime: 'container',
+          handler: run.exportedManifestDigest,
+          image: { type: 'oci-layout', path: 'image' },
+        });
+        // Extra files written into `/layout` during the build are dropped.
+        expect(Object.keys(run.image.files).sort()).toEqual(
+          [...run.exportedBlobs, 'index.json', 'oci-layout'].sort()
+        );
+
+        const lines = stderr.mock.calls
+          .flatMap(([chunk]) => String(chunk).split('\n'))
+          .filter(line => !line.startsWith('  · '));
+        expect(lines.join('\n')).not.toContain('localhost/');
+        expect(lines.join('\n')).not.toContain('OCI image layout');
+        expect(lines.join('\n')).not.toContain('Image reference');
+      });
+
+      it('exports a buildpack OCI layout even when publishContainerImages is true', async () => {
+        const { image } = await runLayoutBuild({
+          runtime: 'go',
+          config: { publishContainerImages: true },
+        });
+
+        expect(image.image).toEqual({ type: 'oci-layout', path: 'image' });
+      });
+
+      it('exports a buildpack OCI layout even when VERCEL_PUBLISH_CONTAINER_IMAGES=1', async () => {
+        process.env.VERCEL_PUBLISH_CONTAINER_IMAGES = '1';
+        const { image } = await runLayoutBuild({
+          runtime: 'go',
+        });
+
+        expect(image.image).toEqual({ type: 'oci-layout', path: 'image' });
+      });
+
+      it('restores and saves the CNB directory cache alongside OCI layout export', async () => {
+        const run = await runLayoutBuild({
+          runtime: 'go',
+          withCache: true,
+        });
+        expect(run.hydratedCache).toEqual(
+          [run.cacheModule.CNB_CACHE_METADATA_FILE, 'old.tar'].sort()
+        );
+        expect(run.savedCache).toEqual(
+          [run.cacheModule.CNB_CACHE_METADATA_FILE, 'new.tar'].sort()
+        );
+        expect(run.creatorArgs).toContain('-cache-dir=/cache');
+        expect(run.creatorArgs).toContain('-parallel');
+        expect(run.creatorArgs).not.toContain('-skip-restore');
+        expect(run.creatorArgs?.slice(-3)).toEqual([
+          '-layout',
+          '-layout-dir=/layout',
+          'localhost/app:build',
+        ]);
+        expect(run.image).toMatchObject({
+          runtime: 'container',
+          handler: run.exportedManifestDigest,
+          image: { type: 'oci-layout', path: 'image' },
+        });
+      });
+
+      it('keeps pushing Ruby buildpack images to VCR even when VERCEL_CONTAINER_OCI_LAYOUT=1', async () => {
+        process.env.VERCEL_CONTAINER_OCI_LAYOUT = '1';
+        const { result, digest, calls } = await runBuildpackBuild({
+          ruby: true,
+          config: { framework: 'ruby' },
+          service: { name: 'web' },
+        });
+        const image = expectTypicalBuildResult(result).output[
+          CONTAINER_OUTPUT_PATH
+        ] as ContainerImage;
+        expect(image).toMatchObject({
+          handler: `vcr.vercel.com/acme/my-app/web@${digest}`,
+        });
+        expect(image.image).toBeUndefined();
+        const creator = calls.find(([, args]) =>
+          args.includes('/cnb/lifecycle/creator')
+        );
+        expect(creator?.[1]).not.toContain('-layout');
+      });
+
+      it('keeps pushing buildpack daemons to VCR even when VERCEL_CONTAINER_OCI_LAYOUT=1', async () => {
+        process.env.VERCEL_CONTAINER_OCI_LAYOUT = '1';
+        const { result, digest, calls } = await runBuildpackBuild({
+          config: {
+            daemon: {
+              name: 'worker',
+              root: '.',
+              entrypoint: 'cmd/worker',
+              command: ['worker'],
+              instances: { sfo1: 1 },
+            },
+          },
+        });
+        expect(expectTypicalBuildResult(result).daemons?.worker.image).toBe(
+          `vcr.vercel.com/acme/my-app/daemon.worker@${digest}`
+        );
+        const creator = calls.find(([, args]) =>
+          args.includes('/cnb/lifecycle/creator')
+        );
+        expect(creator?.[1]).not.toContain('-layout');
+      });
+
+      it.each([
+        { label: 'Go static', runtime: 'go' as const, buildEnv: undefined },
+        {
+          label: 'Go cgo',
+          runtime: 'go' as const,
+          buildEnv: { CGO_ENABLED: '1' },
+        },
+        { label: 'Rust', runtime: 'rust' as const, buildEnv: undefined },
+      ])('exports $label buildpack images as OCI layouts on Docker without creating a repository', async ({
+        runtime,
+        buildEnv,
+      }) => {
+        process.env.VERCEL_CONTAINER_OCI_LAYOUT = '1';
+        const oidcToken = fakeOidcToken();
+        process.env.VERCEL_OIDC_TOKEN = oidcToken;
+        vi.stubEnv('CNB_REGISTRY_AUTH', '{"leaked":"must-not-be-forwarded"}');
+
+        const bp = runtime === 'go' ? go : rust;
+        const cgo = runtime === 'go' && buildEnv?.CGO_ENABLED === '1';
+        const runRepo =
+          runtime === 'go' && !cgo
+            ? 'vercel/buildpacks/run-static'
+            : 'vercel/buildpacks/run';
+        const buildImage =
+          runtime === 'rust'
+            ? BUILDPACK_IMAGES.rustBuild
+            : cgo
+              ? BUILDPACK_IMAGES.goBuild
+              : BUILDPACK_IMAGES.goBuildStatic;
+        const runFixture = buildRunImageFixture(runRepo);
+        const distribution = await stageDistribution(bp);
+        const resolveImageSpy = vi.spyOn(bp, 'resolveImage').mockResolvedValue({
+          version: runtime === 'go' ? '1.26.1' : '1',
+          buildImage,
+          runImage: runFixture.imageRef,
+        });
+
+        const fetchRequests: { url: string; auth?: string }[] = [];
+        vi.stubGlobal(
+          'fetch',
+          vi
+            .fn()
+            .mockImplementation((url: string | URL, init?: RequestInit) => {
+              const href = String(url);
+              fetchRequests.push({
+                url: href,
+                auth:
+                  new Headers(init?.headers).get('authorization') ?? undefined,
+              });
+              const archive = distribution.archiveContents.get(href);
+              if (archive) {
+                return Promise.resolve(new Response(archive, { status: 200 }));
+              }
+              const body = runFixture.responses.get(href);
+              if (body) {
+                return Promise.resolve(new Response(body, { status: 200 }));
+              }
+              return Promise.resolve(new Response('', { status: 200 }));
+            })
+        );
+
+        const workPath = realpathSync.native(
+          mkdtempSync(join(tmpdir(), `vercel-cnb-docker-layout-${runtime}-`))
+        );
+        const sources: Record<string, string> =
+          runtime === 'go'
+            ? {
+                'go.mod': 'module example.com/app\n\ngo 1.26\n',
+                'main.go': 'package main\n\nfunc main() {}\n',
+              }
+            : {
+                'Cargo.toml': '[package]\nname = "app"\nversion = "0.1.0"\n',
+                'src/main.rs': 'fn main() {}\n',
+              };
+        for (const [name, content] of Object.entries(sources)) {
+          mkdirSync(dirname(join(workPath, name)), { recursive: true });
+          writeFileSync(join(workPath, name), content);
+        }
+        existsSyncMock.mockImplementation((p: unknown) =>
+          Boolean(statSync(p as string, { throwIfNoEntry: false }))
+        );
+
+        let exportedManifestDigest: string | undefined;
+        let exportedBlobs: string[] = [];
+        let copiedRunImage = false;
+        let creatorArgs: string[] | undefined;
+        let creatorEnv: NodeJS.ProcessEnv | undefined;
+        let loginCompleted = false;
+
+        spawnMock.mockImplementation(
+          (cmd: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
+            if (cmd === 'docker' && args[0] === 'login') {
+              const child = fakeChild('');
+              child.on('close', () => {
+                loginCompleted = true;
+              });
+              return child;
+            }
+            if (cmd === 'docker' && args[0] === 'build') {
+              expect(loginCompleted).toBe(true);
+              writeFileSync(
+                args[args.indexOf('--iidfile') + 1],
+                `sha256:${'b'.repeat(64)}\n`
+              );
+              const child = fakeChild('');
+              child.stdin = { end: vi.fn() };
+              return child;
+            }
+            if (
+              cmd === 'docker' &&
+              args[0] === 'create' &&
+              args.includes('--volumes-from')
+            ) {
+              creatorArgs = args;
+              creatorEnv = opts?.env;
+            }
+            if (
+              cmd === 'docker' &&
+              args[0] === 'cp' &&
+              args[2].endsWith(':/layout')
+            ) {
+              const layoutSource = args[1].slice(0, -'/.'.length);
+              copiedRunImage = Boolean(
+                statSync(
+                  join(
+                    layoutRefPath(layoutSource, runFixture.imageRef),
+                    'index.json'
+                  ),
+                  { throwIfNoEntry: false }
+                )
+              );
+            }
+            if (
+              cmd === 'docker' &&
+              args[0] === 'cp' &&
+              args[1].endsWith(':/layout/localhost/app/build')
+            ) {
+              const layout = writeValidLayout(args[2]);
+              exportedManifestDigest = layout.manifestDigest;
+              exportedBlobs = [
+                layout.manifestDigest,
+                layout.configDigest,
+                ...layout.layerDigests,
+              ].map(digest => `blobs/${digest.replace(':', '/')}`);
+              writeFileSync(join(args[2], 'extra.txt'), 'untrusted');
+            }
+            return fakeChild('');
+          }
+        );
+
+        let stagedDir: string | undefined;
+        const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        try {
+          const result = expectTypicalBuildResult(
+            await build({
+              ...createBuildOptions({
+                buildpack: runtime,
+                framework: runtime,
+              }),
+              entrypoint: '<detect>',
+              workPath,
+              files: Object.fromEntries(
+                Object.keys(sources).map(name => [
+                  name,
+                  new FileFsRef({ fsPath: join(workPath, name) }),
+                ])
+              ),
+              meta: { skipDownload: true, buildEnv },
+              service: { name: 'api' },
+            } as any)
+          );
+          const image = result.output[CONTAINER_OUTPUT_PATH] as ContainerImage;
+          const indexFile = image.files['index.json'];
+          if (indexFile && indexFile.type === 'FileFsRef') {
+            stagedDir = dirname(indexFile.fsPath);
+          }
+
+          expect(copiedRunImage).toBe(true);
+          const expectedAuth = `Basic ${Buffer.from(`team_test:${oidcToken}`).toString('base64')}`;
+          expect(
+            fetchRequests.some(
+              r =>
+                r.url.includes('/v2/vercel/buildpacks/') &&
+                r.auth === expectedAuth
+            )
+          ).toBe(true);
+          expect(
+            fetchRequests.some(r => r.url.includes('/v1/vcr/repository'))
+          ).toBe(false);
+          expect(creatorArgs).toContain('CNB_EXPERIMENTAL_MODE=quiet');
+          expect(creatorArgs).not.toContain('CNB_REGISTRY_AUTH');
+          expect(creatorEnv?.CNB_REGISTRY_AUTH).toBeUndefined();
+          expect(creatorArgs?.slice(-3)).toEqual([
+            '-layout',
+            '-layout-dir=/layout',
+            'localhost/app:build',
+          ]);
+          expect(image).toMatchObject({
+            runtime: 'container',
+            handler: exportedManifestDigest,
+            image: { type: 'oci-layout', path: 'image' },
+          });
+          expect(Object.keys(image.files).sort()).toEqual(
+            [...exportedBlobs, 'index.json', 'oci-layout'].sort()
+          );
+
+          const lines = stderr.mock.calls
+            .flatMap(([chunk]) => String(chunk).split('\n'))
+            .filter(line => !line.startsWith('  · '));
+          expect(lines.join('\n')).not.toContain('localhost/');
+          expect(lines.join('\n')).not.toContain('OCI image layout');
+          expect(lines.join('\n')).not.toContain('Image reference');
+        } finally {
+          stderr.mockRestore();
+          resolveImageSpy.mockRestore();
+          distribution.restore();
+          vi.unstubAllEnvs();
+          rmSync(workPath, { recursive: true, force: true });
+          if (stagedDir) {
+            rmSync(stagedDir, { recursive: true, force: true });
+          }
+        }
+      });
+
+      it('keeps pushing local Docker Ruby buildpack images to VCR even when VERCEL_CONTAINER_OCI_LAYOUT=1', async () => {
+        process.env.VERCEL_CONTAINER_OCI_LAYOUT = '1';
+        process.env.VERCEL_OIDC_TOKEN = fakeOidcToken();
+        const distribution = await stageDistribution(ruby);
+        const fetchMock = vi.fn();
+        stubRegistryFetch(fetchMock, {
+          archiveContents: distribution.archiveContents,
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        const workPath = realpathSync.native(
+          mkdtempSync(join(tmpdir(), 'vercel-cnb-docker-ruby-'))
+        );
+        writeFileSync(
+          join(workPath, 'Gemfile'),
+          'source "https://rubygems.org"\n'
+        );
+        existsSyncMock.mockImplementation((p: unknown) =>
+          Boolean(statSync(p as string, { throwIfNoEntry: false }))
+        );
+        const digest = `sha256:${'c'.repeat(64)}`;
+        spawnMock.mockImplementation((cmd: string, args: string[]) => {
+          if (cmd === 'docker' && args[0] === 'build') {
+            writeFileSync(
+              args[args.indexOf('--iidfile') + 1],
+              `sha256:${'b'.repeat(64)}\n`
+            );
+            const child = fakeChild('');
+            child.stdin = { end: vi.fn() };
+            return child;
+          }
+          if (
+            cmd === 'docker' &&
+            args[0] === 'cp' &&
+            args[1].endsWith(':/platform-output/report.toml')
+          ) {
+            writeFileSync(args[2], `[image]\ndigest = "${digest}"\n`);
+          }
+          return fakeChild('');
+        });
+        try {
+          const result = expectTypicalBuildResult(
+            await build({
+              ...createBuildOptions({ buildpack: 'ruby', framework: 'ruby' }),
+              entrypoint: '<detect>',
+              workPath,
+              files: {
+                Gemfile: new FileFsRef({ fsPath: join(workPath, 'Gemfile') }),
+              },
+              meta: { skipDownload: true },
+              service: { name: 'web' },
+            } as any)
+          );
+          const image = result.output[CONTAINER_OUTPUT_PATH] as ContainerImage;
+          expect(image).toMatchObject({
+            handler: `vcr.vercel.com/acme/my-app/web@${digest}`,
+          });
+          expect(image.image).toBeUndefined();
+        } finally {
+          distribution.restore();
+          rmSync(workPath, { recursive: true, force: true });
+        }
+      });
+
+      it('cleans up layout scratch when pulling the run image fails', async () => {
+        const before = new Set(readdirSync(tmpdir()));
+        await expect(
+          runLayoutBuild({ runtime: 'go', failRunImagePull: true })
+        ).rejects.toThrow(/HTTP 404/);
+        const leaked = readdirSync(tmpdir()).filter(
+          name => !before.has(name) && name.startsWith('vercel-cnb-layout-')
+        );
+        expect(leaked).toEqual([]);
+      });
+
+      it('reports a failed run image pull as its own failure, not a lifecycle one', async () => {
+        const failed = runLayoutBuild({
+          runtime: 'go',
+          failRunImagePull: true,
+        });
+        await expect(failed).rejects.toThrow(
+          /^go buildpack run image pull failed \(vcr\.vercel\.com\/vercel\/buildpacks\/run-static@sha256:[0-9a-f]{64}\)\.\n\nUnderlying error: .*HTTP 404/
+        );
+        await expect(failed).rejects.not.toThrow('lifecycle/creator');
+      });
+
+      it('fails the build instead of staging the layout off the /vercel volume', async () => {
+        const before = new Set(readdirSync(tmpdir()));
+        const error = Object.assign(
+          new Error("EACCES: permission denied, mkdir '/vercel'"),
+          { code: 'EACCES' }
+        );
+        layoutStagingParent.error = error;
+        try {
+          await expect(runLayoutBuild({ runtime: 'go' })).rejects.toThrow(
+            error.message
+          );
+        } finally {
+          layoutStagingParent.error = undefined;
+        }
+        expect(
+          spawnMock.mock.calls.some(([, args]) =>
+            (args as string[]).some(a => a.includes('/cnb/lifecycle/creator'))
+          )
+        ).toBe(false);
+        const staged = readdirSync(tmpdir()).filter(
+          name =>
+            !before.has(name) &&
+            (name.startsWith('vercel-cnb-layout-') ||
+              name.startsWith('vercel-container-layout-'))
+        );
+        expect(staged).toEqual([]);
+      });
+
+      it('rejects and removes staged and scratch layouts when the exported layout is invalid', async () => {
+        const before = new Set(readdirSync(tmpdir()));
+        await expect(
+          runLayoutBuild({ runtime: 'go', exportedArchitecture: 'arm64' })
+        ).rejects.toThrow(
+          'OCI layout has no linux/amd64 image; found linux/arm64.'
+        );
+        const leaked = readdirSync(tmpdir()).filter(
+          name =>
+            !before.has(name) &&
+            (name.startsWith('vercel-cnb-layout-') ||
+              name.startsWith('vercel-container-layout-'))
+        );
+        expect(leaked).toEqual([]);
+      });
+
+      it.skipIf(process.platform === 'win32')(
+        'rejects a symlinked exported layout directory and cleans up',
+        async () => {
+          const before = new Set(readdirSync(tmpdir()));
+          await expect(
+            runLayoutBuild({ runtime: 'go', symlinkExportedDir: true })
+          ).rejects.toThrow('must be a directory');
+          const leaked = readdirSync(tmpdir()).filter(
+            name =>
+              !before.has(name) &&
+              (name.startsWith('vercel-cnb-layout-') ||
+                name.startsWith('vercel-container-layout-'))
+          );
+          expect(leaked).toEqual([]);
+        }
+      );
+
+      it('removes the staged layout when the build fails after export', async () => {
+        const before = new Set(readdirSync(tmpdir()));
+        await expect(
+          runLayoutBuild({
+            runtime: 'go',
+            config: {
+              functions: { '<detect>': { maxConcurrency: 0 } },
+            },
+          })
+        ).rejects.toThrow('"maxConcurrency" must be an integer from 1 to 8192');
+        const leaked = readdirSync(tmpdir()).filter(
+          name =>
+            !before.has(name) &&
+            (name.startsWith('vercel-cnb-layout-') ||
+              name.startsWith('vercel-container-layout-'))
+        );
+        expect(leaked).toEqual([]);
+      });
     });
   });
 });

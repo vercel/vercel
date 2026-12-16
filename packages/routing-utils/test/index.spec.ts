@@ -420,6 +420,7 @@ describe('normalizeRoutes', () => {
               type: 'request.path',
               op: 'set',
               args: '/tenants/:orgSlug/:path*',
+              fallback: true,
             },
           ],
         },
@@ -441,6 +442,7 @@ describe('normalizeRoutes', () => {
           type: 'request.path',
           op: 'set',
           args: '/tenants/$1/$2',
+          fallback: true,
         },
       ]);
     }
@@ -2309,6 +2311,7 @@ describe('getTransformedRoutes', () => {
             op: 'set',
             args: '/$runtimePath',
             env: ['runtimePath'],
+            fallback: true,
           },
         ],
       },
@@ -2386,6 +2389,29 @@ describe('getTransformedRoutes', () => {
             type: 'request.path',
             op: 'set',
             args: '/user path',
+          },
+        ],
+      },
+      {
+        src: '^/api/(.*)$',
+        transforms: [
+          {
+            type: 'request.path',
+            op: 'set',
+            args: '/users',
+            fallback: 'yes',
+          },
+        ],
+      },
+      {
+        src: '^/api/(.*)$',
+        transforms: [
+          {
+            type: 'request.headers',
+            op: 'set',
+            target: { key: 'x-request-path' },
+            args: '/users',
+            fallback: true,
           },
         ],
       },

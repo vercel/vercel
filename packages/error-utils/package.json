@@ -1,11 +1,12 @@
 {
   "name": "@vercel/error-utils",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "A collection of error utilities for vercel/vercel",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
@@ -20,7 +21,7 @@
   },
   "license": "Apache-2.0",
   "devDependencies": {
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "@vitest/coverage-v8": "4.1.10",
     "vitest": "4.1.10"
   }

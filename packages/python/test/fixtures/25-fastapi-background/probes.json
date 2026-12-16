@@ -10,7 +10,7 @@
     { "path": "/bg-file?ns=RANDOMNESS_PLACEHOLDER&token=4", "status": 200, "mustContain": "queued" },
     { "path": "/bg-file?ns=RANDOMNESS_PLACEHOLDER&token=5", "status": 200, "mustContain": "queued" },
     { "delay": 3200 },
-    { "path": "/bg-logs?ns=RANDOMNESS_PLACEHOLDER", "status": 200, "mustContain": "5 log files", "retries": 10, "retryDelay": 1000 },
+    { "path": "/bg-logs?ns=RANDOMNESS_PLACEHOLDER&tokens=1,2,3,4,5", "status": 200, "mustContain": "\"5 completed tasks\"", "retries": 10, "retryDelay": 1000 },
 
     { "path": "/bg-files-sequential?ns=RANDOMNESS_PLACEHOLDER&token=S1&count=3", "status": 200, "mustContain": "queued" },
     { "path": "/bg-files-sequential?ns=RANDOMNESS_PLACEHOLDER&token=S2&count=3", "status": 200, "mustContain": "queued" },
@@ -18,11 +18,11 @@
     { "path": "/bg-files-sequential?ns=RANDOMNESS_PLACEHOLDER&token=S4&count=3", "status": 200, "mustContain": "queued" },
     { "path": "/bg-files-sequential?ns=RANDOMNESS_PLACEHOLDER&token=S5&count=3", "status": 200, "mustContain": "queued" },
     { "delay": 10000 },
-    { "path": "/bg-logs?ns=RANDOMNESS_PLACEHOLDER", "status": 200, "mustContain": "20 log files", "retries": 10, "retryDelay": 1000 },
+    { "path": "/bg-logs?ns=RANDOMNESS_PLACEHOLDER&tokens=1,2,3,4,5,S1-0,S1-1,S1-2,S2-0,S2-1,S2-2,S3-0,S3-1,S3-2,S4-0,S4-1,S4-2,S5-0,S5-1,S5-2", "status": 200, "mustContain": "\"20 completed tasks\"", "retries": 10, "retryDelay": 1000 },
 
     { "path": "/bg-files-concurrent?ns=RANDOMNESS_PLACEHOLDER&token=C&count=10", "status": 200, "mustContain": "queued" },
     { "delay": 3200 },
-    { "path": "/bg-logs?ns=RANDOMNESS_PLACEHOLDER", "status": 200, "mustContain": "30 log files", "retries": 10, "retryDelay": 1000 },
+    { "path": "/bg-logs?ns=RANDOMNESS_PLACEHOLDER&tokens=1,2,3,4,5,S1-0,S1-1,S1-2,S2-0,S2-1,S2-2,S3-0,S3-1,S3-2,S4-0,S4-1,S4-2,S5-0,S5-1,S5-2,C-0,C-1,C-2,C-3,C-4,C-5,C-6,C-7,C-8,C-9", "status": 200, "mustContain": "\"30 completed tasks\"", "retries": 10, "retryDelay": 1000 },
 
     { "path": "/bg-crash?ns=RANDOMNESS_PLACEHOLDER&token=K", "status": 200, "mustContain": "queued" },
     { "logMustContain": "Using python version: 3.12" }

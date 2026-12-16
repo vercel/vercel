@@ -1,4 +1,11 @@
-import { getVercelOidcToken } from '@vercel/oidc';
+import {
+  withRequestScope,
+  type ConnectRequestScope,
+} from './internal/request-scope.js';
+import {
+  fetchWithVercelAuth,
+  type GetAuthHeaders,
+} from './internal/auth-headers.js';
 import {
   isDetachedInteractiveAuth,
   validateCallbackUrl,
@@ -8,11 +15,17 @@ import { normalizeTokenParams } from './internal/normalize-token-params.js';
 import { resolveBaseUrl } from './internal/base-url.js';
 import {
   createConnectErrorFromResponse,
+  deleteCachedTokenError,
   type ConnectTokenParams,
 } from './token.js';
 
-export interface ConnectAuthorizationOptions {
+export interface ConnectAuthorizationOptions extends ConnectRequestScope {
   vercelToken?: string;
+  /**
+   * Builds the auth headers for the request to Vercel Connect, and takes the
+   * place of `vercelToken`. See {@link ConnectOptions.getAuthHeaders}.
+   */
+  getAuthHeaders?: GetAuthHeaders;
   callbackUrl?: string;
   webhook?: string;
   deviceCode?: boolean;
@@ -74,7 +87,6 @@ export async function startAuthorization(
     validateWebhookUrl(options.webhook);
   }
 
-  const vercelToken = options?.vercelToken ?? (await getVercelOidcToken());
   const baseUrl = resolveBaseUrl(options);
   const endpoint = `${baseUrl}/v1/connect/authorize/${encodeURIComponent(connector)}`;
   const deviceCode =
@@ -97,12 +109,12 @@ export async function startAuthorization(
     ...(options?.prompt !== undefined && { prompt: options.prompt }),
   };
 
-  const response = await fetch(endpoint, {
+  const url = withRequestScope(endpoint, options);
+  const response = await fetchWithVercelAuth(options, url, {
     method: 'POST',
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${vercelToken}`,
     },
     body: JSON.stringify(body),
   });
@@ -115,5 +127,8 @@ export async function startAuthorization(
   }
 
   const data: ConnectAuthorizationResponse = await response.json();
+  // The user can now give consent, so a cached token error for these
+  // arguments is out of date.
+  deleteCachedTokenError(connector, params, options);
   return data;
 }

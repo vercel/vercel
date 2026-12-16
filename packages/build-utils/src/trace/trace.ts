@@ -38,6 +38,7 @@ export class Span {
   private parentId?: SpanId;
   private attrs: { [key: string]: string };
   private status: 'started' | 'stopped';
+  private _duration: number | undefined;
 
   // Number of nanoseconds since epoch.
   private _start: bigint;
@@ -82,6 +83,7 @@ export class Span {
 
     const end = process.hrtime.bigint();
     const duration = Number((end - this._start) / NUM_OF_MICROSEC_IN_NANOSEC);
+    this._duration = duration;
 
     const timestamp = Number(this._start / NUM_OF_MICROSEC_IN_NANOSEC);
 
@@ -98,6 +100,11 @@ export class Span {
     if (this._reporter) {
       this._reporter.report(traceEvent);
     }
+  }
+
+  /** Duration in microseconds, as reported in the trace event; undefined until stopped. */
+  get duration(): number | undefined {
+    return this._duration;
   }
 
   setAttributes(attrs: Attributes) {

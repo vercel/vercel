@@ -1,0 +1,34 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`billing overview > registers offline help 1`] = `
+"▲ vercel billing overview [options]
+Show the plan, billing cycle, balance due, overdue invoices, and invoice details
+
+Options:
+  --json  Output as JSON
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Show the billing overview for the current team
+    vercel billing overview
+
+  Show the billing overview for a specific team
+    vercel billing overview --scope acme
+
+  Read the billing overview as JSON
+    vercel billing overview --json
+
+Notes:
+  Plan, Status, and Billing Cycle come from Vercel billing. Balance Due and
+  Overdue come from the same invoices API as \`vercel billing invoices list\`,
+  including v0 invoices.
+  Balance Due is the unpaid amount of open and uncollectible invoices, and
+  Overdue is the part past its due date. Both need access to invoices. Without
+  it, the overview shows the plan and a warning.
+  Billing Cycle shows only where the dashboard shows one.
+  Invoice details (Invoice Email, Company Name, Billing Address, Tax ID,
+  Purchase Order, and Invoice Language) are the fields printed on invoices. Each
+  shows only when it is set and your role can read it.
+"
+`;

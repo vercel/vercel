@@ -1,5 +1,190 @@
 # @vercel/express
 
+## 36.0.0
+
+### Patch Changes
+
+- Updated dependencies [22e53a8]
+- Updated dependencies [75c70c6]
+  - @vercel/build-utils@15.14.0
+  - @vercel/node@41.0.0
+  - @vercel/cervel@0.1.107
+
+## 35.0.0
+
+### Patch Changes
+
+- 9e10186: Bump `@vercel/nft` to 1.11.2, which depends on `glob` 14. `glob` 13 is deprecated, so installing the CLI printed a deprecation warning.
+- Updated dependencies [9e10186]
+- Updated dependencies [a5dd3aa]
+- Updated dependencies [dcc9399]
+  - @vercel/node@40.0.0
+  - @vercel/build-utils@15.13.0
+  - @vercel/cervel@0.1.106
+
+## 34.0.1
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+- Updated dependencies [9e9c9e6]
+  - @vercel/build-utils@15.12.1
+  - @vercel/cervel@0.1.105
+  - @vercel/node@39.0.1
+  - @vercel/static-config@3.4.5
+
+## 34.0.0
+
+### Patch Changes
+
+- Updated dependencies [247d749]
+- Updated dependencies [ffcf491]
+  - @vercel/build-utils@15.12.0
+  - @vercel/node@39.0.0
+  - @vercel/cervel@0.1.104
+
+## 33.0.0
+
+### Patch Changes
+
+- Updated dependencies [683841a]
+  - @vercel/build-utils@15.11.0
+  - @vercel/cervel@0.1.103
+  - @vercel/node@38.0.0
+
+## 32.0.0
+
+### Patch Changes
+
+- Updated dependencies [be58945]
+- Updated dependencies [bfbd4ee]
+- Updated dependencies [b0e7468]
+  - @vercel/build-utils@15.10.0
+  - @vercel/node@37.0.0
+  - @vercel/cervel@0.1.102
+
+## 31.0.0
+
+### Patch Changes
+
+- Updated dependencies [d4d8d04]
+  - @vercel/build-utils@15.9.0
+  - @vercel/node@36.0.0
+  - @vercel/cervel@0.1.101
+
+## 30.0.0
+
+### Patch Changes
+
+- Updated dependencies [a2c81d5]
+- Updated dependencies [fe950dd]
+  - @vercel/build-utils@15.8.0
+  - @vercel/node@35.0.0
+  - @vercel/cervel@0.1.100
+
+## 29.0.0
+
+### Patch Changes
+
+- Updated dependencies [4f832e2]
+- Updated dependencies [04322ca]
+  - @vercel/build-utils@15.7.0
+  - @vercel/node@34.0.0
+  - @vercel/cervel@0.1.99
+
+## 28.0.0
+
+### Patch Changes
+
+- fcc7f83: Bump `zod` to 4.6.7 (GHSA-mrhx-c7xc-m3w5), and drop the unused `zod` dependency from `@vercel/express` and `@vercel/hono`. Invalid config error messages from `@vercel/python-analysis` now use zod 4 wording.
+- Updated dependencies [5bb1bbf]
+- Updated dependencies [f64d637]
+  - @vercel/build-utils@15.6.0
+  - @vercel/cervel@0.1.98
+  - @vercel/node@33.0.0
+
+## 27.0.0
+
+### Patch Changes
+
+- Updated dependencies [200bff2]
+- Updated dependencies [a35a659]
+- Updated dependencies [88289f2]
+  - @vercel/build-utils@15.5.0
+  - @vercel/node@32.0.0
+  - @vercel/cervel@0.1.97
+
+## 26.0.2
+
+### Patch Changes
+
+- Updated dependencies [f32d550]
+  - @vercel/build-utils@15.4.2
+  - @vercel/node@31.0.2
+  - @vercel/cervel@0.1.96
+
+## 26.0.1
+
+### Patch Changes
+
+- Updated dependencies [5101269]
+- Updated dependencies [9d50eb8]
+- Updated dependencies [160d952]
+  - @vercel/build-utils@15.4.1
+  - @vercel/node@31.0.1
+  - @vercel/cervel@0.1.95
+
+## 26.0.0
+
+### Patch Changes
+
+- Updated dependencies [4a4ac86]
+- Updated dependencies [d92b1fb]
+- Updated dependencies [598ca10]
+  - @vercel/build-utils@15.4.0
+  - @vercel/node@31.0.0
+  - @vercel/cervel@0.1.94
+
+## 25.0.0
+
+### Patch Changes
+
+- Updated dependencies [a995013]
+- Updated dependencies [e29c83e]
+- Updated dependencies [e9320e2]
+- Updated dependencies [ffeca14]
+- Updated dependencies [a7f771b]
+  - @vercel/build-utils@15.3.0
+  - @vercel/node@30.0.0
+  - @vercel/cervel@0.1.93
+
+## 24.0.1
+
+### Patch Changes
+
+- Updated dependencies [8e49a01]
+  - @vercel/build-utils@15.2.1
+  - @vercel/node@29.0.1
+  - @vercel/cervel@0.1.92
+
+## 24.0.0
+
+### Patch Changes
+
+- Updated dependencies [cd2647b]
+  - @vercel/build-utils@15.2.0
+  - @vercel/node@29.0.0
+  - @vercel/cervel@0.1.91
+
+## 23.0.1
+
+### Patch Changes
+
+- Updated dependencies [11a7991]
+  - @vercel/build-utils@15.1.1
+  - @vercel/node@28.0.1
+  - @vercel/cervel@0.1.90
+
 ## 23.0.0
 
 ### Patch Changes

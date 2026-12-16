@@ -57,11 +57,13 @@ export async function getVercelToken(
       throw new RefreshAccessTokenFailedError(tokensError);
     }
 
-    // Update auth config with new tokens
+    // Update auth config with new tokens. A refresh response can omit
+    // `refresh_token` (RFC 6749, section 6). Keep the stored refresh token in
+    // that case, as the CLI does, because `writeAuthConfig` replaces the file.
     const updatedConfig: AuthConfig = {
       token: tokens.access_token,
       expiresAt: Math.floor(Date.now() / 1000) + tokens.expires_in,
-      refreshToken: tokens.refresh_token,
+      refreshToken: tokens.refresh_token || authConfig.refreshToken,
     };
 
     writeAuthConfig(configDir, updatedConfig);
@@ -99,10 +101,31 @@ interface VercelTokenResponse {
   token: string;
 }
 
+/**
+ * Project and team IDs and slugs, such as `prj_abc`, `team_abc`, or `my-app`.
+ * They come from `.vercel/project.json`, which can arrive with a cloned
+ * repository, and are passed to the CLI as arguments. Anything else, such as
+ * `--api=https://example.com`, would be read by the CLI as an option.
+ */
+const CLI_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function assertCliId(value: string, kind: 'project' | 'team'): void {
+  if (!CLI_ID_PATTERN.test(value)) {
+    throw new VercelOidcTokenError(
+      `Failed to refresh OIDC token: ${JSON.stringify(value)} is not a valid ${kind} ID or name. Try re-linking your project with \`vc link\``
+    );
+  }
+}
+
 export async function getVercelOidcTokenFromCli(
   projectId: string,
   teamId?: string
 ): Promise<VercelTokenResponse> {
+  assertCliId(projectId, 'project');
+  if (teamId) {
+    assertCliId(teamId, 'team');
+  }
+
   const args = ['project', 'token', projectId, '--format=json'];
 
   if (teamId) {
@@ -110,7 +133,8 @@ export async function getVercelOidcTokenFromCli(
   }
 
   try {
-    const { stdout } = await execVercelCli(args);
+    // A project-local CLI comes from the checkout, so it is not trusted here.
+    const { stdout } = await execVercelCli(args, { localBin: false });
     let parsedOutput: unknown;
 
     if (typeof stdout !== 'string') {
@@ -208,6 +232,11 @@ export function findProjectInfo(): { projectId: string; teamId: string } {
   return { projectId: prj.projectId, teamId: prj.orgId };
 }
 
+function getTokenCachePath(dir: string, projectId: string): string {
+  assertCliId(projectId, 'project');
+  return path.join(dir, 'com.vercel.token', `${projectId}.json`);
+}
+
 export function saveToken(token: VercelTokenResponse, projectId: string): void {
   const dir = getUserDataDir();
   if (!dir) {
@@ -215,7 +244,7 @@ export function saveToken(token: VercelTokenResponse, projectId: string): void {
       'Unable to find user data directory. Please reach out to Vercel support.'
     );
   }
-  const tokenPath = path.join(dir, 'com.vercel.token', `${projectId}.json`);
+  const tokenPath = getTokenCachePath(dir, projectId);
   const tokenJson = JSON.stringify(token);
   fs.mkdirSync(path.dirname(tokenPath), { mode: 0o770, recursive: true }); // read/write/exec perms for owner/group only, x required for dir ops
   fs.writeFileSync(tokenPath, tokenJson);
@@ -230,7 +259,7 @@ export function loadToken(projectId: string): VercelTokenResponse | null {
       'Unable to find user data directory. Please reach out to Vercel support.'
     );
   }
-  const tokenPath = path.join(dir, 'com.vercel.token', `${projectId}.json`);
+  const tokenPath = getTokenCachePath(dir, projectId);
   if (!fs.existsSync(tokenPath)) {
     return null;
   }

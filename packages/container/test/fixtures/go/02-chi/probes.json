@@ -3,7 +3,7 @@
     {
       "path": "/",
       "status": 200,
-      "mustContain": "framework:chi version:go1.27.0 ",
+      "mustContain": "framework:chi version:go1.27.3 ",
       "responseHeaders": {
         "content-type": "/text\\/html/"
       }
@@ -20,7 +20,7 @@
     {
       "path": "/api/data",
       "status": 200,
-      "mustContain": "\"framework\":\"chi\",\"version\":\"go1.27.0\"",
+      "mustContain": "\"framework\":\"chi\",\"version\":\"go1.27.3\"",
       "responseHeaders": {
         "content-type": "/application\\/json/"
       }

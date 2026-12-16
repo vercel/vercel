@@ -8,12 +8,14 @@ import {
   getCachePath,
   getConfigFilePath,
   getDataPath,
+  getDpopAuthConfigFilePath,
   getGlobalPathConfig,
 } from './paths';
 
 export {
   getAuthConfigFilePath,
   getCachePath,
+  getDpopAuthConfigFilePath,
   getConfigFilePath,
   getDataPath,
   getGlobalPathConfig,
@@ -32,6 +34,7 @@ export const defaultGlobalConfig: GlobalConfig = {
     'This is your Vercel config file. For more information see the global configuration documentation.',
   '// Docs': `${DOCS_URL}#config.json`,
   usedBefore: false,
+  agentOnboardingSeen: false,
 };
 
 export function getDefaultAuthConfig(): AuthConfig {

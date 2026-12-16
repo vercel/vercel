@@ -7,7 +7,11 @@ import {
   prepareFiles,
   createDebug,
   getApiDeploymentsUrl,
+  shouldInlineSmallProject,
+  shouldInlineStaticFiles,
+  type PreparedFile,
 } from './utils';
+import { GzipRequestBodies } from './utils/gzip-request-body';
 import {
   Deployment,
   DeploymentOptions,
@@ -15,10 +19,31 @@ import {
   DeploymentEventType,
 } from './types';
 
+// A callback that measures a request must not fail the deployment.
+function quietly<T>(callback: () => T): T | undefined {
+  try {
+    return callback();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Compression makes the size of a request depend on its content. A body with
+ * environment variable values stays uncompressed, so that its size can't
+ * reveal them.
+ */
+function hasEnvValues({ env, build }: DeploymentOptions): boolean {
+  return [env, build?.env].some(
+    values => values && Object.keys(values).length > 0
+  );
+}
+
 async function* postDeployment(
   files: FilesMap,
   clientOptions: VercelClientOptions,
-  deploymentOptions: DeploymentOptions
+  deploymentOptions: DeploymentOptions,
+  gzipRequestBodies: GzipRequestBodies
 ): AsyncIterableIterator<{
   type: DeploymentEventType;
   payload: any;
@@ -26,7 +51,16 @@ async function* postDeployment(
   link?: string;
 }> {
   const debug = createDebug(clientOptions.debug);
-  const preparedFiles = prepareFiles(files, clientOptions);
+  // Inlining sends every file, including ones the server already has, so a
+  // project of any type is inlined only on its first deployment. Prebuilt
+  // output and archives are never inlined that way; the all-static rule
+  // still applies to them.
+  const inlineFiles =
+    shouldInlineStaticFiles(files) ||
+    (clientOptions.firstDeployment === true &&
+      !clientOptions.prebuilt &&
+      !clientOptions.archive &&
+      shouldInlineSmallProject(files));
   const apiDeployments = getApiDeploymentsUrl();
 
   if (deploymentOptions?.builds && !deploymentOptions.functions) {
@@ -45,31 +79,71 @@ async function* postDeployment(
     deploymentOptions.target = undefined;
   }
 
-  debug('Sending deployment creation API request');
-  try {
-    const response = await fetchApi(
-      `${apiDeployments}${generateQueryString(clientOptions)}`,
-      clientOptions.token,
-      {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          ...deploymentOptions,
-          files: preparedFiles,
-        }),
-        apiUrl: clientOptions.apiUrl,
-        userAgent: clientOptions.userAgent,
-        dispatcher: clientOptions.dispatcher,
-      }
+  const requestDeployment = async (json: string, allowGzip: boolean) => {
+    // Starts before the compression, so that a measured gzip request
+    // includes the time to compress it.
+    const onDone = quietly(() =>
+      clientOptions.onCreationRequest?.(Buffer.byteLength(json))
     );
+    const requestBody = await gzipRequestBodies.encode(json, allowGzip);
+    const { bytes, decodedBytes, gzip } = requestBody;
+    if (gzip) {
+      debug(`Sending a gzip request body (${bytes} of ${decodedBytes} bytes)`);
+    }
+
+    let response;
+    try {
+      response = await fetchApi(
+        `${apiDeployments}${generateQueryString(clientOptions)}`,
+        clientOptions.token,
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            ...requestBody.headers,
+          },
+          body: requestBody.body,
+          apiUrl: clientOptions.apiUrl,
+          userAgent: clientOptions.userAgent,
+          dispatcher: clientOptions.dispatcher,
+          getAuthHeaders: clientOptions.getAuthHeaders,
+        }
+      );
+    } finally {
+      const status: number | undefined = response?.status;
+      quietly(() => onDone?.({ bytes, decodedBytes, gzip, status }));
+    }
 
     let deployment = undefined;
     try {
       deployment = await response.json();
     } catch (_error) {
+      // Reported below, unless the request is sent again.
+    }
+    return { requestBody, response, deployment };
+  };
+
+  const sendDeployment = async (preparedFiles: PreparedFile[]) => {
+    const json = JSON.stringify({
+      ...deploymentOptions,
+      files: preparedFiles,
+    });
+    let { requestBody, response, deployment } = await requestDeployment(
+      json,
+      !hasEnvValues(deploymentOptions)
+    );
+
+    if (
+      gzipRequestBodies.settle(requestBody, response, deployment?.error?.code)
+    ) {
+      debug(
+        `The API refused the gzip request body with status ${response.status}. Sending it uncompressed`
+      );
+      ({ response, deployment } = await requestDeployment(json, false));
+    }
+
+    if (deployment === undefined) {
       throw new Error('Invalid JSON response');
     }
 
@@ -77,6 +151,30 @@ async function* postDeployment(
       // Wrapped because there is no need to
       // call JSON.stringify if we don't debug.
       debug('Deployment response:', JSON.stringify(deployment));
+    }
+    return { response, deployment };
+  };
+
+  debug('Sending deployment creation API request');
+  try {
+    const preparedFiles = prepareFiles(files, clientOptions, inlineFiles);
+    if (inlineFiles) {
+      const inlined = preparedFiles.filter(file => file.data !== undefined);
+      const bytes = inlined.reduce(
+        (total, file) => total + Buffer.byteLength(file.data!, 'base64'),
+        0
+      );
+      debug(`Sending ${inlined.length} files inline (${bytes} bytes)`);
+    }
+    let { response, deployment } = await sendDeployment(preparedFiles);
+
+    // The API doesn't retry storing inline files. Sending references instead
+    // takes the regular upload, which retries.
+    if (inlineFiles && deployment?.error?.code === 'file_upload_failed') {
+      debug('Storing inline files failed. Retrying with file references');
+      ({ response, deployment } = await sendDeployment(
+        prepareFiles(files, clientOptions, false)
+      ));
     }
 
     if (!response.ok || deployment.error) {
@@ -133,7 +231,9 @@ function getDefaultName(
 export async function* deploy(
   files: FilesMap,
   clientOptions: VercelClientOptions,
-  deploymentOptions: DeploymentOptions
+  deploymentOptions: DeploymentOptions,
+  // Shared by the creation requests of one deployment (see `upload()`).
+  gzipRequestBodies = new GzipRequestBodies()
 ): AsyncIterableIterator<{ type: DeploymentEventType; payload: any }> {
   const debug = createDebug(clientOptions.debug);
 
@@ -167,7 +267,8 @@ export async function* deploy(
     for await (const event of postDeployment(
       files,
       clientOptions,
-      deploymentOptions
+      deploymentOptions,
+      gzipRequestBodies
     )) {
       if (event.type === 'created') {
         debug('Deployment created');

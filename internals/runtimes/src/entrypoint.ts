@@ -3,21 +3,10 @@ import { CONTAINER_ENTRYPOINT_CANDIDATES } from './constants';
 
 const PYTHON_MODULE_ATTR_RE =
   /^([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*):([A-Za-z_][\w]*)$/;
-const NODE_FILE_ENTRYPOINT_RE =
-  /^(?!\/)(?!.*(?:^|\/)\.\.?(?:\/|$))(?:[\w@+.-]+\/)*[\w@+.-]+\.[cm]?[jt]s$/;
-const PYTHON_FILE_ENTRYPOINT_RE =
-  /^(?!\/)(?!.*(?:^|\/)\.\.?(?:\/|$))(?:[\w@+.-]+\/)*[\w@+.-]+\.py$/;
-const NODE_DECLARATION_ENTRYPOINT_RE = /\.d\.[cm]?ts$/;
-
-export type ParsedScheduleEntrypoint =
-  | {
-      runtime: 'python';
-      filePath: string;
-    }
-  | {
-      runtime: 'node';
-      filePath: string;
-    };
+const PYTHON_MODULE_RE = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/;
+const SOURCE_FILE_RE = /\.(?:py|[cm]?[jt]s)$/;
+// A `.cjs` file can't `export const config`.
+const NODE_SOURCE_FILE_RE = /\.(?:m?js|[cm]?ts)$/;
 
 /**
  * Parse a Python `module:attr` entrypoint (e.g. `backend.jobs.scheduled:cleanup`)
@@ -42,26 +31,32 @@ export function parsePyModuleAttrEntrypoint(entrypoint: string): {
 }
 
 /**
- * User-facing summary of the entrypoint forms `parseScheduleEntrypoint`
- * accepts. Keep in sync when adding a runtime.
+ * Parse a Python schedule entrypoint: the module whose `@schedule` handlers
+ * the schedule runs, like `jobs.tasks`. A source file name such as `jobs.py`
+ * or `jobs.ts` is not a module path.
  */
-export const SCHEDULE_ENTRYPOINT_FORMS_HINT =
-  'Use a source file path like "jobs/nightly.py" or "jobs/nightly.ts".';
+export function parsePythonScheduleModule(entrypoint: string): {
+  moduleName: string;
+  /** Project-relative files the module can be. A package wins, as in Python. */
+  sourceFiles: [string, string];
+} | null {
+  if (!PYTHON_MODULE_RE.test(entrypoint) || SOURCE_FILE_RE.test(entrypoint)) {
+    return null;
+  }
+  const path = entrypoint.replace(/\./g, '/');
+  return {
+    moduleName: entrypoint,
+    sourceFiles: [`${path}/__init__.py`, `${path}.py`],
+  };
+}
 
-/** Parse a supported schedule entrypoint without resolving it on disk. */
-export function parseScheduleEntrypoint(
-  entrypoint: string
-): ParsedScheduleEntrypoint | null {
-  if (PYTHON_FILE_ENTRYPOINT_RE.test(entrypoint)) {
-    return { runtime: 'python', filePath: entrypoint };
-  }
-  if (
-    NODE_FILE_ENTRYPOINT_RE.test(entrypoint) &&
-    !NODE_DECLARATION_ENTRYPOINT_RE.test(entrypoint)
-  ) {
-    return { runtime: 'node', filePath: entrypoint };
-  }
-  return null;
+/**
+ * Whether a schedule `entrypoint` with `runtime: "node"` is a file whose
+ * default export runs each firing, like `cleanup.ts`, or a pattern of them,
+ * like `*.ts`.
+ */
+export function isNodeScheduleEntrypoint(entrypoint: string): boolean {
+  return NODE_SOURCE_FILE_RE.test(entrypoint);
 }
 
 const CONTAINER_ENTRYPOINT_BASENAMES = new Set(

@@ -1,5 +1,213 @@
 # @vercel/client
 
+## 19.1.1
+
+### Patch Changes
+
+- 47944f4: Skip the Rust `target/` directory and the Yarn `.yarn/cache` directory of a project in a subdirectory, such as a service.
+
+  The default `/target` rule only matched a `Cargo.toml` at the project root, and
+  the default `.yarn/cache` rule only matched at the root, so `vercel deploy`
+  uploaded `services/api/target/` and `services/web/.yarn/cache/`. A `target`
+  directory next to any `Cargo.toml` and a `.yarn/cache` directory at any depth
+  are now ignored by default during `vercel deploy` and `vercel dev`. Re-include
+  one with a negation in `.vercelignore`, such as `!/services/api/target`.
+
+  Prebuilt deployments keep `filePathMap` entries in these nested directories
+  even when `.vercelignore` lists them, as they already did at the root.
+
+- Updated dependencies [22e53a8]
+- Updated dependencies [75c70c6]
+  - @vercel/build-utils@15.14.0
+
+## 19.1.0
+
+### Minor Changes
+
+- dcc9399: Accept top-level `subscribers` and bare `queue/v1` markers in function `triggers` or `experimentalTriggers` in `vercel.json`.
+
+### Patch Changes
+
+- Updated dependencies [a5dd3aa]
+- Updated dependencies [dcc9399]
+  - @vercel/build-utils@15.13.0
+
+## 19.0.0
+
+### Major Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+
+### Patch Changes
+
+- Updated dependencies [9e9c9e6]
+  - @vercel/build-utils@15.12.1
+  - @vercel/error-utils@2.2.2
+  - @vercel/routing-utils@6.6.2
+
+## 18.15.2
+
+### Patch Changes
+
+- Updated dependencies [247d749]
+- Updated dependencies [ffcf491]
+  - @vercel/build-utils@15.12.0
+
+## 18.15.1
+
+### Patch Changes
+
+- Updated dependencies [683841a]
+  - @vercel/build-utils@15.11.0
+
+## 18.15.0
+
+### Minor Changes
+
+- 90e6a7f: Print a stderr warning with the wait duration when the Vercel API returns HTTP 429 (or 503 with `Retry-After`) before sleeping to retry, avoid sleeping on the final failed attempt, and add a global `--no-retry` option (plus `noRetry` and `onRetryAfterWait` on `@vercel/client`) to fail immediately instead of waiting on rate-limited requests.
+
+## 18.14.3
+
+### Patch Changes
+
+- 443328a: Revoke the previous OAuth session best-effort after persisting a new `vercel login` or SAML re-authentication, and reload a newer saved login for the same user once on 401/403 invalid-token responses (including concurrent requests and `@vercel/client` deployment requests) so commands running in another terminal keep working.
+- Updated dependencies [be58945]
+- Updated dependencies [bfbd4ee]
+- Updated dependencies [b0e7468]
+  - @vercel/build-utils@15.10.0
+
+## 18.14.2
+
+### Patch Changes
+
+- b693c20: `vercel deploy` now uploads `.dockerignore` files, so a container build from the CLI applies the same ignore rules as a build from Git. `@vercel/static` and `@vercel/static-build` leave `.dockerignore` and `.containerignore` out of the static files they collect from the project root or an output directory.
+
+## 18.14.1
+
+### Patch Changes
+
+- Updated dependencies [d4d8d04]
+  - @vercel/build-utils@15.9.0
+
+## 18.14.0
+
+### Minor Changes
+
+- fe950dd: Add `publishContainerImages` option in `vercel.json` (top-level, `services.<name>`, `schedules.<name>`, and `builds[].config`) to push Dockerfile images to Vercel Container Registry when OCI layout output is enabled.
+
+### Patch Changes
+
+- Updated dependencies [a2c81d5]
+- Updated dependencies [fe950dd]
+  - @vercel/build-utils@15.8.0
+
+## 18.13.0
+
+### Minor Changes
+
+- 4f832e2: Services now take a proxy field with the same shape as the top-level proxy.
+- 21cc44c: The deploy trace of the CLI records each deployment creation request with a body of 16 KB or more, with the number of bytes that it sent. `createDeployment()` accepts an `onCreationRequest` option, which is called around each creation request. `@vercel/client` exports `MIN_GZIP_BYTES`, the smallest body that it compresses.
+
+### Patch Changes
+
+- ae61513: After the API says that it accepts gzip, a later deployment creation request of the same deployment sends a gzip body. In practice this is the request that follows the file upload. A body under 16 KB, or with `env` or `build.env` values, stays uncompressed. If the API answers a gzip body with a 415, or with a 400 that can come from the encoding, the request is sent again uncompressed.
+- Updated dependencies [4f832e2]
+- Updated dependencies [04322ca]
+  - @vercel/build-utils@15.7.0
+
+## 18.12.5
+
+### Patch Changes
+
+- 19b1c0c: Exclude Vercel CLI state files (such as `.vercel/anonymous.json`, `.vercel/project.json`, and `.vercel/.env.*.local`) referenced by prebuilt `filePathMap` entries from uploads and `describe` packaging, matching normal deploys.
+- 34b0b74: `vercel deploy --prebuilt` applies the source exclusions to the bulk redirects path and the microfrontends config: the version-control defaults, `.env.local`, `.env.*.local`, `.vercel`, `.now`, and the rules in `.vercelignore`. If an exclusion matches the bulk redirects path, the deployment stops with an error before the upload. The CLI skips an excluded file in a bulk redirects directory and an excluded microfrontends config.
+- 6367e77: `vercel deploy --prebuilt` now reports the references that the source exclusions skip in each mode. The CLI prints the warning before the upload, also for `--dry` and `deploy continue`, and the warning names the fix. JSON results and JSON errors list it in `warnings` with the reason `prebuilt_reference_skipped`.
+- Updated dependencies [5bb1bbf]
+- Updated dependencies [f64d637]
+  - @vercel/build-utils@15.6.0
+
+## 18.12.4
+
+### Patch Changes
+
+- Updated dependencies [200bff2]
+- Updated dependencies [a35a659]
+- Updated dependencies [88289f2]
+  - @vercel/build-utils@15.5.0
+
+## 18.12.3
+
+### Patch Changes
+
+- Updated dependencies [f32d550]
+  - @vercel/build-utils@15.4.2
+
+## 18.12.2
+
+### Patch Changes
+
+- Updated dependencies [5101269]
+- Updated dependencies [9d50eb8]
+- Updated dependencies [160d952]
+  - @vercel/build-utils@15.4.1
+
+## 18.12.1
+
+### Patch Changes
+
+- 4623010: Stop waiting forever on deployments the API creates as `BLOCKED`, such as when the commit author lacks team access or a Deployment Policy rule doesn't allow the deployment. `@vercel/client` now treats `BLOCKED` as final and emits a `blocked` event. `vercel deploy` and `vercel redeploy` report the block (status, `readyStateReason`, `errorLink`, and `seatBlock.blockCode`) in human and `--json` output and exit `1`. Only a team access block suggests `vercel teams invite`; other blocks point to the reason and docs. `vercel redeploy` is never suggested.
+- Updated dependencies [4a4ac86]
+- Updated dependencies [d92b1fb]
+- Updated dependencies [598ca10]
+  - @vercel/build-utils@15.4.0
+
+## 18.12.0
+
+### Minor Changes
+
+- 112700d: Deploying a lone HTML page (`vercel report.html`, or a plain HTML folder with no `index.html`) now also serves it at `/`, so the printed URL opens the page instead of a 404. `@vercel/client` adds the `servePageAtRoot` option for this.
+
+## 18.11.2
+
+### Patch Changes
+
+- 1e40241: A project's first deployment of up to 1 MB sends its files inline in the create request, so it skips the separate upload and second request. Later deployments, `--prebuilt`, and `--archive` still send file references, so unchanged files aren't sent again. If the API can't store inline files, the deployment is sent again with file references.
+- Updated dependencies [a995013]
+- Updated dependencies [e29c83e]
+- Updated dependencies [e9320e2]
+- Updated dependencies [ffeca14]
+- Updated dependencies [a7f771b]
+  - @vercel/build-utils@15.3.0
+
+## 18.11.1
+
+### Patch Changes
+
+- Updated dependencies [8e49a01]
+  - @vercel/build-utils@15.2.1
+
+## 18.11.0
+
+### Minor Changes
+
+- dc2c86d: Add an optional `getAuthHeaders` option to `@vercel/client`, called for every API request, retries included, so a caller can authenticate with headers other than `Bearer`, like a DPoP proof. Without it, requests send `Bearer` with the token as before. With a DPoP login (`__VERCEL_FF_DPOP=1`), `vercel deploy`, `vercel redeploy`, `vercel remove`, and the dev tunnel now send a proof on every request.
+- dc2c86d: With a DPoP login (`__VERCEL_FF_DPOP=1`), `@vercel/client` requests (deploy, continue, file uploads, and deployment status) now get the same DPoP handling as the CLI's own requests: a proof rejected for its nonce or for a wrong clock on this device is sent once more with a new proof, and file uploads retry with a new body. `@vercel/client` exports `shouldResendDpopRequest`, which the CLI now uses too.
+
+### Patch Changes
+
+- dc2c86d: Support DPoP nonces (RFC 9449) for a DPoP login (`__VERCEL_FF_DPOP=1`): each proof carries the server's latest `DPoP-Nonce`, and a request the server rejects with `use_dpop_nonce` is sent once more with a new proof. `getAuthHeaders` in `@vercel/client` can now have an `onResponse` that is given each response's headers.
+- Updated dependencies [cd2647b]
+  - @vercel/build-utils@15.2.0
+
+## 18.10.1
+
+### Patch Changes
+
+- Updated dependencies [1a8615b]
+- Updated dependencies [11a7991]
+  - @vercel/routing-utils@6.6.1
+  - @vercel/build-utils@15.1.1
+
 ## 18.10.0
 
 ### Minor Changes

@@ -41,8 +41,18 @@ import {
 } from './node-version';
 import { readConfigFile } from './read-config-file';
 import { cloneEnv } from '../clone-env';
+import { markBuildStep } from '../build-step';
 import json5 from 'json5';
 import yaml from 'js-yaml';
+import minimatch from 'minimatch';
+
+export const VERCEL_TURBO_SETUP_ACTIVE_ENV = 'VERCEL_TURBO_SETUP_ACTIVE';
+
+export function isTurboSetupActive(
+  env: { [x: string]: string | undefined } = process.env
+): boolean {
+  return env[VERCEL_TURBO_SETUP_ACTIVE_ENV] === '1';
+}
 
 const NO_OVERRIDE = {
   detectedLockfile: undefined,
@@ -294,7 +304,7 @@ export function getSpawnOptions(
     env: cloneEnv(process.env),
   };
 
-  if (isBunVersion(nodeVersion)) {
+  if (isBunVersion(nodeVersion) || isTurboSetupActive(opts.env)) {
     return opts;
   }
 
@@ -385,8 +395,7 @@ export async function getNodeVersion(
     const supportedNodeVersion = await getSupportedNodeVersion(
       packageJsonNodeVersion || configuredNodeVersion,
       !packageJsonNodeVersion,
-      availableVersions,
-      configuredNodeVersion
+      availableVersions
     );
 
     if (packageJson?.engines?.node) {
@@ -687,6 +696,9 @@ export function usingCorepack(
   packageJsonPackageManager: string | undefined,
   turboSupportsCorepackHome: boolean | undefined
 ) {
+  if (isTurboSetupActive(env)) {
+    return false;
+  }
   if (
     env.ENABLE_EXPERIMENTAL_COREPACK !== '1' ||
     packageJsonPackageManager === undefined
@@ -843,16 +855,101 @@ function checkIfAlreadyInstalled(
 // Only allow one package install invocation to run concurrently
 const installSema = new Sema(1);
 
+function normalizeWorkspacePattern(value: string): string {
+  return value
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/^\//, '')
+    .replace(/\/+$/, '');
+}
+
+async function readWorkspacePatterns(
+  workspaceRoot: string,
+  cliType: CliType
+): Promise<string[]> {
+  const stringPatterns = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.filter(
+          (pattern): pattern is string => typeof pattern === 'string'
+        )
+      : [];
+
+  try {
+    if (cliType === 'pnpm') {
+      const content = await fs.readFile(
+        path.join(workspaceRoot, 'pnpm-workspace.yaml'),
+        'utf8'
+      );
+      const parsed = yaml.load(content) as { packages?: unknown } | undefined;
+      return stringPatterns(parsed?.packages);
+    }
+
+    if (cliType === 'npm' || cliType === 'yarn' || cliType === 'bun') {
+      const pkg = (await fs.readJSON(
+        path.join(workspaceRoot, 'package.json')
+      )) as {
+        workspaces?: unknown;
+      };
+      if (Array.isArray(pkg.workspaces)) {
+        return stringPatterns(pkg.workspaces);
+      }
+      if (pkg.workspaces && typeof pkg.workspaces === 'object') {
+        return stringPatterns(
+          (pkg.workspaces as { packages?: unknown }).packages
+        );
+      }
+    }
+  } catch {
+    return [];
+  }
+
+  return [];
+}
+
+async function isWorkspaceMember(
+  workspaceRoot: string,
+  packageDir: string,
+  cliType: CliType
+): Promise<boolean> {
+  const rel = path.relative(workspaceRoot, packageDir);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    return false;
+  }
+
+  const patterns = await readWorkspacePatterns(workspaceRoot, cliType);
+  if (patterns.length === 0) {
+    return false;
+  }
+
+  const normalizedRel = rel.replace(/\\/g, '/');
+  const positives = patterns
+    .filter(pattern => !pattern.startsWith('!'))
+    .map(normalizeWorkspacePattern)
+    .filter(Boolean);
+  const negatives = patterns
+    .filter(pattern => pattern.startsWith('!'))
+    .map(pattern => normalizeWorkspacePattern(pattern.slice(1)))
+    .filter(Boolean);
+
+  return (
+    positives.some(pattern => minimatch(normalizedRel, pattern)) &&
+    !negatives.some(pattern => minimatch(normalizedRel, pattern))
+  );
+}
+
 /**
  * Whether the `VERCEL_INSTALL_COMPLETED` marker covers the given
- * `package.json`. When `VERCEL_INSTALL_COMPLETED_PATH` is also set (by
- * `vc build`'s pre-compilation install), the marker is scoped to the
- * `package.json` that was actually installed, so projects with a different
- * install root (e.g. services in another workspace of a monorepo) still
- * install. Without the path (e.g. set by the build container), the marker
- * covers every default install, preserving the legacy behavior.
+ * `package.json`. An unset path covers every default install. A set path
+ * covers that exact file. A turbo setup workspace install also covers a
+ * workspace member under that directory when its lockfile lives in the same
+ * directory. Nested packages outside the workspace or with a closer lockfile
+ * still install.
  */
-function installCompletedCovers(packageJsonPath: string | undefined): boolean {
+async function installCompletedCovers(
+  packageJsonPath: string | undefined,
+  lockfilePath?: string,
+  cliType?: CliType
+): Promise<boolean> {
   if (process.env.VERCEL_INSTALL_COMPLETED !== '1') {
     return false;
   }
@@ -860,10 +957,35 @@ function installCompletedCovers(packageJsonPath: string | undefined): boolean {
   if (!completedPath) {
     return true;
   }
-  return (
-    packageJsonPath !== undefined &&
-    path.normalize(completedPath) === path.normalize(packageJsonPath)
+  if (packageJsonPath === undefined) {
+    return false;
+  }
+  const normalizedCompleted = path.normalize(completedPath);
+  const normalizedPkg = path.normalize(packageJsonPath);
+  if (normalizedCompleted === normalizedPkg) {
+    return true;
+  }
+  if (!isTurboSetupActive() || !lockfilePath || !cliType) {
+    return false;
+  }
+  const completedDir = path.dirname(normalizedCompleted);
+  if (path.normalize(path.dirname(lockfilePath)) !== completedDir) {
+    return false;
+  }
+  return isWorkspaceMember(completedDir, path.dirname(normalizedPkg), cliType);
+}
+
+export async function isInstallCompletedForDir(
+  destPath: string
+): Promise<boolean> {
+  if (process.env.VERCEL_INSTALL_COMPLETED !== '1') {
+    return false;
+  }
+  const { packageJsonPath, lockfilePath, cliType } = await scanParentDirs(
+    destPath,
+    true
   );
+  return installCompletedCovers(packageJsonPath, lockfilePath, cliType);
 }
 
 // Track paths where custom install commands have already run (module-level since no meta object)
@@ -1017,12 +1139,15 @@ export async function runNpmInstall(
     // Only allow `runNpmInstall()` to run once per `package.json`
     // when doing a default install (no additional args).
     const defaultInstall = args.length === 0;
+    const installAlreadyCompleted =
+      defaultInstall &&
+      (await installCompletedCovers(packageJsonPath, lockfilePath, cliType));
     const workspaceInstallRoot = lockfilePath
       ? path.dirname(lockfilePath)
       : undefined;
     const workspaceCandidates =
       process.env.VERCEL_EXPERIMENTAL_WORKSPACE_SCOPED_INSTALLS === '1' &&
-      !installCompletedCovers(packageJsonPath) &&
+      !installAlreadyCompleted &&
       defaultInstall &&
       meta &&
       workspaceInstall &&
@@ -1051,26 +1176,31 @@ export async function runNpmInstall(
       ) {
         return false;
       }
-    } else if (meta && packageJsonPath && defaultInstall) {
+    } else if (packageJsonPath && defaultInstall) {
       // VERCEL_INSTALL_COMPLETED indicates install already ran for the root,
       // so we add that path to the set to prevent duplicate installs while
       // still allowing subdirectory installs to proceed.
-      const { alreadyInstalled, runNpmInstallSet } = checkIfAlreadyInstalled(
-        meta.runNpmInstallSet,
-        packageJsonPath
-      );
-      if (alreadyInstalled) {
-        return false;
-      }
-      if (installCompletedCovers(packageJsonPath)) {
+      if (installAlreadyCompleted) {
         debug(
           `Skipping dependency installation for ${packageJsonPath} because VERCEL_INSTALL_COMPLETED is set`
         );
-        runNpmInstallSet.add(packageJsonPath);
-        meta.runNpmInstallSet = runNpmInstallSet;
+        if (meta) {
+          const runNpmInstallSet = initializeSet(meta.runNpmInstallSet);
+          runNpmInstallSet.add(packageJsonPath);
+          meta.runNpmInstallSet = runNpmInstallSet;
+        }
         return false;
       }
-      meta.runNpmInstallSet = runNpmInstallSet;
+      if (meta) {
+        const { alreadyInstalled, runNpmInstallSet } = checkIfAlreadyInstalled(
+          meta.runNpmInstallSet,
+          packageJsonPath
+        );
+        if (alreadyInstalled) {
+          return false;
+        }
+        meta.runNpmInstallSet = runNpmInstallSet;
+      }
     }
 
     // if yarn 3 or 4, disable global cache so build cache can cache deps
@@ -1086,6 +1216,7 @@ export async function runNpmInstall(
     }
 
     const installTime = Date.now();
+    markBuildStep('INSTALLING_DEPENDENCIES', output?.stdout);
     if (output?.stdout) {
       output.stdout.write('Installing dependencies...\n');
     } else {
@@ -1108,6 +1239,7 @@ export async function runNpmInstall(
     });
 
     const maySeeDynamicRequireYarnBug =
+      !isTurboSetupActive(env) &&
       process.env?.ENABLE_EXPERIMENTAL_COREPACK &&
       packageJson?.packageManager?.startsWith('yarn') &&
       packageJson?.type === 'module';
@@ -1191,6 +1323,13 @@ export function getEnvForPackageManager({
   turboSupportsCorepackHome?: boolean | undefined;
   projectCreatedAt?: number | undefined;
 }) {
+  if (isTurboSetupActive(env)) {
+    debug(
+      'Detected active turbo setup environment. Skipping package manager PATH overrides.'
+    );
+    return { ...env };
+  }
+
   const corepackEnabled = usingCorepack(
     env,
     packageJsonPackageManager,
@@ -1303,7 +1442,7 @@ export function getEnvForPackageManager({
         );
       } else if (detectedV9PnpmLockfile) {
         console.log(
-          `Detected \`${detectedLockfile}\` ${lockfileVersion} which may be generated by pnpm@9.x, pnpm@10.x, or pnpm@11.x\nUsing ${detectedPackageManager} based on project creation date\nTo use a different version, set package.json#packageManager or package.json#devEngines.packageManager`
+          `Detected \`${detectedLockfile}\` ${lockfileVersion} which may be generated by pnpm@9.x, pnpm@10.x, pnpm@11.x, or pnpm@12.x\nUsing ${detectedPackageManager} based on project creation date\nTo use a different version, set package.json#packageManager or package.json#devEngines.packageManager`
         );
       } else {
         console.log(
@@ -1334,6 +1473,8 @@ export const PNPM_10_PREFERRED_AT = new Date('2025-02-27T20:00:00Z');
 // which broke unpinned new projects installing freshly published packages.
 export const PNPM_11_PREFERRED_AT = new Date('2027-03-01T20:00:00Z');
 
+// When a new major writes lockfile version 9.0, add it to the
+// "which may be generated by" log line in `getEnvForPackageManager`.
 const INSTALLED_PNPM_MAJORS = [12, 11, 10, 9, 8, 7, 6] as const;
 
 type PnpmPathOverride = {
@@ -1917,6 +2058,15 @@ export function getPathForPackageManager({
    */
   yarnNodeLinker: string | undefined;
 } {
+  if (isTurboSetupActive(env)) {
+    return {
+      detectedLockfile: undefined,
+      detectedPackageManager: undefined,
+      path: undefined,
+      yarnNodeLinker: undefined,
+    };
+  }
+
   // This is not the correct check for whether or not corepack is being used. For that, you'd have to check
   // the package.json's `packageManager` property. However, this deprecated function is keeping it's old,
   // broken behavior.
@@ -1982,6 +2132,7 @@ export async function runCustomInstallCommand({
 
   const {
     cliType,
+    lockfilePath,
     lockfileVersion,
     packageJson,
     packageJsonPath,
@@ -1992,13 +2143,14 @@ export async function runCustomInstallCommand({
 
   // Skip if VERCEL_INSTALL_COMPLETED covers this install root (e.g., the
   // vercel.ts config compilation install already ran for it)
-  if (installCompletedCovers(packageJsonPath)) {
+  if (await installCompletedCovers(packageJsonPath, lockfilePath, cliType)) {
     debug(
       `Skipping custom install command for ${normalizedPath} because VERCEL_INSTALL_COMPLETED is set`
     );
     return false;
   }
 
+  markBuildStep('INSTALLING_DEPENDENCIES');
   console.log(`Running "install" command: \`${installCommand}\`...`);
   const env = getEnvForPackageManager({
     cliType,
@@ -2071,6 +2223,7 @@ export async function runPackageJsonScript(
     opts.prettyCommand = `yarn run ${scriptName}`;
   }
 
+  markBuildStep('BUILDING');
   console.log(`Running "${opts.prettyCommand}"`);
   await spawnAsync(cliType, ['run', scriptName], opts);
 
@@ -2106,6 +2259,46 @@ export type PipInstallResult =
       targetDir: string;
     };
 
+function hasPythonArg(args: string[]): boolean {
+  return args.some(
+    arg =>
+      arg === '--python' || arg.startsWith('--python=') || arg.startsWith('-p')
+  );
+}
+
+async function resolvePythonExecutable(
+  spawnOpts?: SpawnOptions
+): Promise<string | undefined> {
+  const opts: SpawnOptions = {
+    ...spawnOpts,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  };
+
+  for (const command of ['python3', 'python']) {
+    const executable = await new Promise<string | undefined>(resolve => {
+      const child = spawn(
+        command,
+        ['-c', 'import sys; print(sys.executable)'],
+        opts
+      );
+      let stdout = '';
+      child.stdout?.on('data', chunk => {
+        stdout += chunk.toString();
+      });
+      child.on('error', () => resolve(undefined));
+      child.on('close', code => {
+        const resolved = code === 0 ? stdout.trim() : '';
+        resolve(resolved || undefined);
+      });
+    });
+    if (executable) {
+      return executable;
+    }
+  }
+
+  return undefined;
+}
+
 export async function runPipInstall(
   destPath: string,
   args: string[] = [],
@@ -2127,9 +2320,25 @@ export async function runPipInstall(
     cwd: destPath,
     prettyCommand: 'uv pip install',
   };
+
+  // Pin `uv pip install` to the active `python3`/`python` interpreter path so
+  // `UV_PYTHON_PREFERENCE=managed` does not resolve against a newer managed
+  // Python than the build script invokes.
+  const pythonArgs: string[] = [];
+  const env = spawnOpts?.env ?? process.env;
+  if (!hasPythonArg(args) && !env.UV_PYTHON?.trim()) {
+    const pythonExecutable = await resolvePythonExecutable({
+      ...spawnOpts,
+      cwd: destPath,
+    });
+    if (pythonExecutable) {
+      pythonArgs.push('--python', pythonExecutable);
+    }
+  }
+
   await spawnAsync(
     'uv',
-    ['pip', 'install', '--target', targetDir, ...args],
+    ['pip', 'install', ...pythonArgs, '--target', targetDir, ...args],
     opts
   );
 

@@ -17,6 +17,7 @@ import {
   runNpmInstall,
   runPackageJsonScript,
   execCommand,
+  markBuildStep,
   getEnvForPackageManager,
   getNodeBinPaths,
   scanParentDirs,
@@ -60,6 +61,7 @@ import path from 'path';
 import semver from 'semver';
 import url from 'url';
 import createServerlessConfig from './create-serverless-config';
+import { prepareDefaultTracing } from './default-tracing';
 import nextLegacyVersions from './legacy-versions';
 import { serverBuild } from './server-build';
 import {
@@ -107,6 +109,10 @@ import {
   getDefaultNextDeploymentId,
 } from './utils';
 import { getAppRouterPathnameFilesMap } from './metadata';
+import { prepareGoCache } from './go-runtime/cache';
+import { hasGoRoutes, prepareGoBuild } from './go-runtime/prepare';
+import { withNpmAuth } from './npm-auth';
+import { installCommandAlreadyRan } from './completed-install';
 
 export { getDevManifest } from './dev-manifest';
 
@@ -149,16 +155,6 @@ async function writePackageJson(workPath: string, packageJson: PackageJson) {
 }
 
 /**
- * Write .npmrc with npm auth token
- */
-async function writeNpmRc(workPath: string, token: string) {
-  await writeFile(
-    path.join(workPath, '.npmrc'),
-    `//registry.npmjs.org/:_authToken=${token}`
-  );
-}
-
-/**
  * Get the installed Next version.
  */
 function getRealNextVersion(entryPath: string): string | false {
@@ -179,6 +175,15 @@ function getRealNextVersion(entryPath: string): string | false {
     );
     return false;
   }
+}
+
+function isNextAdapterEnabled(nextVersion: string): boolean {
+  return (
+    // Integration tests expect the legacy builder outputs object.
+    !process.env.NEXT_BUILDER_INTEGRATION &&
+    process.env.NEXT_ENABLE_ADAPTER === '1' &&
+    semver.gte(nextVersion, MINIMUM_NEXT_ADAPTER_VERSION)
+  );
 }
 
 /**
@@ -354,10 +359,7 @@ export const build: BuildV2 = async buildOptions => {
     buildScriptName = 'vercel-build';
   }
 
-  if (process.env.NPM_AUTH_TOKEN) {
-    debug('Found NPM_AUTH_TOKEN in environment, creating .npmrc');
-    await writeNpmRc(entryPath, process.env.NPM_AUTH_TOKEN);
-  }
+  const npmAuthToken = spawnEnv.NPM_AUTH_TOKEN;
 
   const { detectedPackageManager } =
     detectPackageManager(
@@ -389,26 +391,43 @@ export const build: BuildV2 = async buildOptions => {
         detectedPackageManager,
         installCommand: trimmedInstallCommand,
       })
-      .trace(async () => {
-        if (typeof trimmedInstallCommand === 'string') {
-          console.log(
-            `Running "install" command: \`${trimmedInstallCommand}\`...`
-          );
+      .trace(() =>
+        withNpmAuth(entryPath, npmAuthToken, async () => {
+          if (typeof trimmedInstallCommand === 'string') {
+            // The earlier run is not the same as this one in two cases, so
+            // run the command again. With `NPM_AUTH_TOKEN`, it did not have
+            // the npm auth that this builder adds. In legacy mode, this
+            // builder changed `package.json` and the lockfiles after it.
+            if (
+              !npmAuthToken &&
+              !isLegacy &&
+              installCommandAlreadyRan(trimmedInstallCommand, entryPath)
+            ) {
+              console.log(
+                `Skipping "install" command: \`${trimmedInstallCommand}\` already ran before config compilation`
+              );
+              return;
+            }
+            markBuildStep('INSTALLING_DEPENDENCIES');
+            console.log(
+              `Running "install" command: \`${trimmedInstallCommand}\`...`
+            );
 
-          await execCommand(trimmedInstallCommand, {
-            env: spawnEnv,
-            cwd: entryPath,
-          });
-        } else {
-          await runNpmInstall(
-            entryPath,
-            [],
-            { env: spawnEnv },
-            meta,
-            config.projectSettings?.createdAt
-          );
-        }
-      });
+            await execCommand(trimmedInstallCommand, {
+              env: spawnEnv,
+              cwd: entryPath,
+            });
+          } else {
+            await runNpmInstall(
+              entryPath,
+              [],
+              { env: spawnEnv },
+              meta,
+              config.projectSettings?.createdAt
+            );
+          }
+        })
+      );
   } else {
     console.log(`Skipping "install" command...`);
   }
@@ -522,16 +541,43 @@ export const build: BuildV2 = async buildOptions => {
     env.NODE_ENV = 'production';
   }
 
-  const isAdapterEnabled =
-    // integration tests expect outputs object
-    !process.env.NEXT_BUILDER_INTEGRATION &&
-    process.env.NEXT_ENABLE_ADAPTER === '1' &&
-    semver.gte(nextVersion, MINIMUM_NEXT_ADAPTER_VERSION);
+  const isAdapterEnabled = isNextAdapterEnabled(nextVersion);
 
+  Object.assign(
+    env,
+    await prepareGoBuild({ entryPath, env, isAdapterEnabled })
+  );
   if (isAdapterEnabled) {
     env.NEXT_ADAPTER_PATH = path.join(__dirname, 'adapter/index.js');
     env.NEXT_ADAPTER_VERCEL_CONFIG = JSON.stringify(config);
+    env.NEXT_ADAPTER_VERCEL_GO_PACKAGER_PATH = path.join(
+      __dirname,
+      'go-runtime/packager.js'
+    );
+    const defaultTracing = await prepareDefaultTracing(
+      entryPath,
+      env,
+      nextVersion
+    );
+    // The adapter injects only a wrapper this build prepared, not a file the
+    // build command writes or restores later. Empty rather than deleted, so a
+    // project env var can't take its place.
+    env.VERCEL_DEFAULT_NEXT_TRACING_ENTRY = defaultTracing.entry ?? '';
+    builderSpan.setAttributes({
+      defaultTracing: defaultTracing.outcome,
+      ...(defaultTracing.errorCode && {
+        defaultTracingError: defaultTracing.errorCode,
+      }),
+    });
   } else {
+    // The deployment enables default tracing separately from the adapter, and
+    // only adapter builds can inject it.
+    builderSpan.setAttributes({
+      defaultTracing:
+        env.VERCEL_DEFAULT_TRACING_ENABLED === '1'
+          ? 'adapter_disabled'
+          : 'not_enabled',
+    });
     // Adapter builds get `deploymentId` assigned via the adapter's
     // `modifyConfig` instead.
     const defaultNextDeploymentId = getDefaultNextDeploymentId(env);
@@ -553,41 +599,45 @@ export const build: BuildV2 = async buildOptions => {
         buildCommand,
         buildScriptName,
       })
-      .trace(async () => {
-        if (buildCommand) {
-          // Add `node_modules/.bin` to PATH
-          const nodeBinPaths = getNodeBinPaths({
-            start: entryPath,
-            base: repoRootPath,
-          });
-          const nodeBinPath = nodeBinPaths.join(path.delimiter);
-          env.PATH = `${nodeBinPath}${path.delimiter}${env.PATH}`;
+      .trace(() =>
+        // Build scripts can also run package manager commands.
+        withNpmAuth(entryPath, npmAuthToken, async () => {
+          if (buildCommand) {
+            // Add `node_modules/.bin` to PATH
+            const nodeBinPaths = getNodeBinPaths({
+              start: entryPath,
+              base: repoRootPath,
+            });
+            const nodeBinPath = nodeBinPaths.join(path.delimiter);
+            env.PATH = `${nodeBinPath}${path.delimiter}${env.PATH}`;
 
-          // Yarn v2 PnP mode may be activated, so force "node-modules" linker style
-          if (!env.YARN_NODE_LINKER) {
-            env.YARN_NODE_LINKER = 'node-modules';
-          }
+            // Yarn v2 PnP mode may be activated, so force "node-modules" linker style
+            if (!env.YARN_NODE_LINKER) {
+              env.YARN_NODE_LINKER = 'node-modules';
+            }
 
-          debug(
-            `Added "${nodeBinPath}" to PATH env because a build command was used.`
-          );
+            debug(
+              `Added "${nodeBinPath}" to PATH env because a build command was used.`
+            );
 
-          console.log(`Running "${buildCommand}"`);
-          await execCommand(buildCommand, {
-            cwd: entryPath,
-            env,
-          });
-        } else if (buildScriptName) {
-          await runPackageJsonScript(
-            entryPath,
-            buildScriptName,
-            {
+            markBuildStep('BUILDING');
+            console.log(`Running "${buildCommand}"`);
+            await execCommand(buildCommand, {
+              cwd: entryPath,
               env,
-            },
-            config.projectSettings?.createdAt
-          );
-        }
-      });
+            });
+          } else if (buildScriptName) {
+            await runPackageJsonScript(
+              entryPath,
+              buildScriptName,
+              {
+                env,
+              },
+              config.projectSettings?.createdAt
+            );
+          }
+        })
+      );
     debug('build command exited');
   } else {
     console.log(`Skipping "build" command...`);
@@ -1202,19 +1252,15 @@ export const build: BuildV2 = async buildOptions => {
 
   if (isLegacy) {
     debug('Running npm install --production...');
-    await runNpmInstall(
-      entryPath,
-      ['--production'],
-      {
-        env: spawnEnv,
-      },
-      meta,
-      config.projectSettings?.createdAt
+    await withNpmAuth(entryPath, npmAuthToken, () =>
+      runNpmInstall(
+        entryPath,
+        ['--production'],
+        { env: spawnEnv },
+        meta,
+        config.projectSettings?.createdAt
+      )
     );
-  }
-
-  if (process.env.NPM_AUTH_TOKEN) {
-    await remove(path.join(entryPath, '.npmrc'));
   }
 
   const trailingSlashRedirects: Route[] = [];
@@ -1897,6 +1943,7 @@ export const build: BuildV2 = async buildOptions => {
       lambdaCombinedBytes: number;
       affinity?: NodejsLambda['affinity'];
       maxConcurrency?: number;
+      perimeter?: string;
     };
     const apiLambdaGroups: Array<LambdaGroup> = [];
     const pageLambdaGroups: Array<LambdaGroup> = [];
@@ -2024,6 +2071,7 @@ export const build: BuildV2 = async buildOptions => {
               lambdaCombinedBytes: group.pseudoLayerBytes,
               affinity: group.affinity,
               maxConcurrency: group.maxConcurrency,
+              perimeter: group.perimeter,
               lambdaIdentifier: path.join(
                 entryDirectory,
                 `__NEXT_${
@@ -2137,6 +2185,7 @@ export const build: BuildV2 = async buildOptions => {
             regions?: string[];
             experimentalTriggers?: TriggerEvent[];
             supportsCancellation?: boolean;
+            perimeter?: string;
           } = {};
 
           if (config && config.functions) {
@@ -2425,6 +2474,7 @@ export const build: BuildV2 = async buildOptions => {
                 runtime: nodeVersion.runtime,
                 affinity: group.affinity,
                 maxConcurrency: group.maxConcurrency,
+                perimeter: group.perimeter,
                 nextVersion,
               });
           }
@@ -3111,13 +3161,26 @@ export const prepareCache: PrepareCache = async ({
   const isMonorepo = repoRootPath && repoRootPath !== workPath;
   const cacheBasePath = repoRootPath || workPath;
   const cacheEntrypoint = path.relative(cacheBasePath, entryPath);
+  const nodeModules = await glob(
+    isMonorepo
+      ? '**/node_modules/**'
+      : path.join(cacheEntrypoint, 'node_modules/**'),
+    cacheBasePath
+  );
+  // The default tracing tree is copied from the build image on every build.
+  // Filtered here because a glob `ignore` slows the walk of every path.
+  for (const name of Object.keys(nodeModules)) {
+    if (/(^|[\\/])\.vercel[\\/]otel[\\/]/.test(name)) {
+      delete nodeModules[name];
+    }
+  }
+  const nextVersion =
+    !process.env.NEXT_BUILDER_INTEGRATION &&
+    process.env.NEXT_ENABLE_ADAPTER === '1'
+      ? getRealNextVersion(entryPath)
+      : false;
   const cache = {
-    ...(await glob(
-      isMonorepo
-        ? '**/node_modules/**'
-        : path.join(cacheEntrypoint, 'node_modules/**'),
-      cacheBasePath
-    )),
+    ...nodeModules,
     ...(await glob(
       path.join(cacheEntrypoint, outputDirectory, 'cache/**'),
       cacheBasePath
@@ -3128,6 +3191,15 @@ export const prepareCache: PrepareCache = async ({
         : path.join(cacheEntrypoint, '.yarn/cache/**'),
       cacheBasePath
     )),
+    ...(nextVersion &&
+    isNextAdapterEnabled(nextVersion) &&
+    (await hasGoRoutes(entryPath))
+      ? await prepareGoCache({
+          workPath: entryPath,
+          repoRootPath: cacheBasePath,
+          externalBuildCache: true,
+        })
+      : {}),
   };
 
   debug('Cache file manifest produced');

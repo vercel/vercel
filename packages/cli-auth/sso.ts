@@ -64,7 +64,8 @@ async function waitForVerification(params: {
     `/sso/${team}?${new URLSearchParams({
       session_id,
       client_id,
-      next: `http://localhost:${port}`,
+      // Must stay 127.0.0.1: the listener is IPv4-only and localhost may resolve to ::1.
+      next: `http://127.0.0.1:${port}`,
     })}`,
     `https://vercel.com`
   );

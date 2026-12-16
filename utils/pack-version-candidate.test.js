@@ -1,11 +1,6 @@
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} = require('node:fs');
+const { existsSync, readFileSync, writeFileSync } = require('node:fs');
 const { mkdtemp, mkdir, readFile, writeFile, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -20,6 +15,9 @@ const release = name => ({
 });
 
 async function fixture(check) {
+  const { CLI_SUPPORT_OS } = await import(
+    '../internals/cli-core/scripts/cli-support-os.mjs'
+  );
   const root = await mkdtemp(join(tmpdir(), 'candidate packages '));
   const workspace = [];
   for (const [dir, name, privatePackage] of [
@@ -28,6 +26,7 @@ async function fixture(check) {
     ['internal', '@vercel-internals/example', true],
     ['unchanged', '@vercel/unchanged', false],
     ['python-runtime', '@vercel/python-runtime', true],
+    ['cli-support', '@vercel/cli-support', false],
   ]) {
     const path = join(root, 'packages', dir);
     await mkdir(path, { recursive: true });
@@ -38,18 +37,25 @@ async function fixture(check) {
         version: '1.1.0',
         private: privatePackage,
         ...(name === 'vercel'
+          ? { optionalDependencies: { '@vercel/cli-support': 'workspace:*' } }
+          : {}),
+        ...(name === '@vercel/cli-support'
           ? { builders: { '@vercel/builder': 'workspace:*' } }
           : {}),
       })
     );
     workspace.push({ name, path });
+    if (name === 'vercel' || name === '@vercel/cli-support') {
+      await writeFile(join(path, 'CHANGELOG.md'), 'local history');
+    }
   }
   const state = {
     root,
     workspace,
     packs: [],
+    notes: new Map(),
     head: sha,
-    topologicalPaths: [3, 1, 2, 0, 4].map(index => workspace[index].path),
+    topologicalPaths: [3, 1, 2, 5, 0, 4].map(index => workspace[index].path),
     committed: {
       'packages/cli/package.json': readFileSync(
         join(root, 'packages/cli/package.json')
@@ -60,9 +66,19 @@ async function fixture(check) {
       'packages/vc-native/postinstall.mjs': Buffer.from(
         '// postinstall at H\r\n'
       ),
-      'packages/cli/CHANGELOG.md': Buffer.from('# Changelog at H\n'),
+      'packages/cli/CHANGELOG.md': Buffer.from(
+        '# CLI\n\n## 1.1.0\n\nNew CLI.\n\n## 1.0.0\n\nOld CLI.\n'
+      ),
+      'packages/cli-support/CHANGELOG.md': Buffer.from(
+        '# Support\n\n## 1.1.0\n\nNew support.\n\n## 1.0.0\n\nOld support.\n'
+      ),
     },
-    plan: { releases: workspace.slice(0, 3).map(pkg => release(pkg.name)) },
+    // vercel and @vercel/cli-support release together (a fixed group).
+    plan: {
+      releases: [...workspace.slice(0, 3), workspace[5]].map(pkg =>
+        release(pkg.name)
+      ),
+    },
     options: {
       root,
       sourceSha: sha,
@@ -112,36 +128,36 @@ async function fixture(check) {
       const pkg = JSON.parse(readFileSync(join(options.cwd, 'package.json')));
       state.packs.push(pkg);
       if (state.failPack === pkg.name) throw new Error('pack failed');
-      // Model pnpm's production prepack hook resolving custom builder entries.
+      // Model pnpm resolving workspace:* and the production prepack hook
+      // resolving custom builder entries.
       if (pkg.builders && !state.unresolved)
         pkg.builders['@vercel/builder'] = '1.1.0';
+      for (const field of ['dependencies', 'optionalDependencies']) {
+        for (const [dep, spec] of Object.entries(pkg[field] || {})) {
+          if (spec.startsWith('workspace:') && !state.unresolved)
+            pkg[field][dep] = '1.1.0';
+        }
+      }
+      // Model @vercel/cli-support's prepack adding its `os` allowlist.
+      if (pkg.name === '@vercel/cli-support' && !state.noCliSupportOs)
+        pkg.os = CLI_SUPPORT_OS;
       if (state.wrongVersion) pkg.version = '9.9.9';
       Object.assign(pkg, state.packedOverrides);
       const path = join(args[2], `${pkg.name.replace(/[@/]/g, '')}.tgz`);
+      if (pkg.name === 'vercel' || pkg.name === '@vercel/cli-support') {
+        state.notes.set(
+          path,
+          readFileSync(join(options.cwd, 'CHANGELOG.md'), 'utf8')
+        );
+      }
       writeFileSync(path, JSON.stringify(pkg));
       return state.reported || `lifecycle output\n${path}\n`;
     }
-    if (command === 'tar' && args[0] === '-xzf') {
-      assert.deepEqual(args.slice(2), ['-C', args[3], '--strip-components=1']);
-      mkdirSync(args[3], { recursive: true });
-      writeFileSync(join(args[3], 'package.json'), readFileSync(args[1]));
-      return '';
-    }
-    if (command === 'npm' && args[0] === 'pack') {
-      assert.deepEqual(args.slice(0, 4), [
-        'pack',
-        '--ignore-scripts',
-        '--json',
-        '--pack-destination',
-      ]);
-      const pkg = JSON.parse(readFileSync(join(options.cwd, 'package.json')));
-      state.cliSupport = pkg;
-      const filename = 'vercel-cli-support-1.1.0.tgz';
-      writeFileSync(join(args[4], filename), JSON.stringify(pkg));
-      return JSON.stringify([{ filename }]);
-    }
     if (command === 'tar') {
       assert.equal(args[0], '-xOf');
+      if (args[2] === 'package/CHANGELOG.md') {
+        return state.badChangelog ? 'wrong version' : state.notes.get(args[1]);
+      }
       assert.equal(args[2], 'package/package.json');
       return readFileSync(args[1], 'utf8');
     }
@@ -160,13 +176,32 @@ test('packs only planned public releases with exact versions, native pins and by
     const original = await readFile(cli, 'utf8');
     const manifest = await pack(state.options);
     assert.deepEqual(
+      [...state.notes.values()],
+      [
+        '# @vercel/cli-support\n\n## 1.1.0\n\nNew support.\n',
+        '# vercel\n\n## 1.1.0\n\nNew CLI.\n',
+      ]
+    );
+    assert.equal(
+      await readFile(
+        join(
+          state.options.outputDirectory,
+          'changelogs/vercelcli-support.tgz.md'
+        ),
+        'utf8'
+      ),
+      state.committed['packages/cli-support/CHANGELOG.md'].toString()
+    );
+    assert.deepEqual(
       manifest.packages.map(pkg => pkg.name),
       ['@vercel/builder', '@vercel/cli-support', 'vercel']
     );
-    assert.equal(manifest.packages[1].generated, true);
-    const { cliSupportOs } = await import('./publish-cli-support.mjs');
-    assert.deepEqual(state.cliSupport.os, cliSupportOs);
-    assert.equal(state.cliSupport.bin, undefined);
+    assert.equal(state.packs[1].name, '@vercel/cli-support');
+    assert.equal(
+      state.packs[2].optionalDependencies['@vercel/cli-support'],
+      '1.1.0'
+    );
+    assert.equal(state.packs[2].dependencies, undefined);
     assert.equal(manifest.schemaVersion, 1);
     assert.equal(manifest.sourceSha, sha);
     assert.equal(manifest.cliVersion, '1.1.0');
@@ -190,6 +225,7 @@ test('packs only planned public releases with exact versions, native pins and by
       { name: 'vercel', version: '1.1.0' },
       { name: '@vercel/builder', version: '1.1.0' },
       { name: '@vercel-internals/example', version: '1.1.0' },
+      { name: '@vercel/cli-support', version: '1.1.0' },
     ]);
     for (const pkg of manifest.packages) {
       const bytes = await readFile(
@@ -205,16 +241,10 @@ test('packs only planned public releases with exact versions, native pins and by
     const { platforms } = await import(
       '../packages/vc-native/scripts/platforms.mjs'
     );
-    const { cliSupportName } = await import('./publish-cli-support.mjs');
     assert.deepEqual(
-      state.packs[1].optionalDependencies,
+      state.packs[2].optionalDependencies,
       Object.fromEntries(
-        [
-          ...platforms
-            .filter(platform => !platform.os.includes('win32'))
-            .map(platform => platform.name),
-          cliSupportName,
-        ]
+        [...platforms.map(platform => platform.name), '@vercel/cli-support']
           .sort()
           .map(name => [name, '1.1.0'])
       )
@@ -227,6 +257,49 @@ test('packs only planned public releases with exact versions, native pins and by
       manifest
     );
   });
+});
+
+test('rejects wrong CLI notes and restores both files after a pack failure', async () => {
+  for (const mutation of [
+    { badChangelog: true },
+    { failPack: 'vercel' },
+    { failPack: '@vercel/cli-support' },
+  ]) {
+    await fixture(async (state, pack) => {
+      Object.assign(state, mutation);
+      await assert.rejects(
+        pack(state.options),
+        /Packed changelog mismatch|pack failed/
+      );
+      for (const index of [0, 5]) {
+        assert.equal(
+          await readFile(
+            join(state.workspace[index].path, 'CHANGELOG.md'),
+            'utf8'
+          ),
+          'local history'
+        );
+      }
+      assert(!existsSync(join(state.options.outputDirectory, 'manifest.json')));
+    });
+  }
+});
+
+test('uses the candidate notes with the snapshot version in the heading', async () => {
+  const { cliTarballChangelog } = await import('./cli-tarball-changelog.mjs');
+  for (const version of ['1.1.0', '1.1.0-beta.1']) {
+    const snapshot =
+      version + (version.includes('-') ? '.' : '-') + 'snapshot-123456abcdef';
+    const history = `# CLI\n\n## ${version}\n\nFix.\n\n## 1.0.0\n\nOld.\n`;
+    assert.equal(
+      cliTarballChangelog('vercel', snapshot, history),
+      `# vercel\n\n## ${snapshot}\n\nFix.\n`
+    );
+    assert.throws(
+      () => cliTarballChangelog('vercel', '9.0.0', history),
+      /Missing generated CHANGELOG/
+    );
+  }
 });
 
 test('records a public package changelog with exact H bytes, not working-tree edits', async () => {
@@ -311,7 +384,7 @@ test('freezes pnpm topological order, not plan or alphabetical order', async () 
     );
     assert.deepEqual(
       state.packs.map(pkg => pkg.name),
-      manifest.packages.filter(pkg => !pkg.generated).map(pkg => pkg.name)
+      manifest.packages.map(pkg => pkg.name)
     );
   });
 });
@@ -496,6 +569,20 @@ for (const [label, mutate, expected] of [
       s.unresolved = true;
     },
     /Unresolved builders/,
+  ],
+  [
+    'vercel with dependencies',
+    s => {
+      s.packedOverrides = { dependencies: { '@vercel/cli-config': '1.1.0' } };
+    },
+    /vercel must have no dependencies/,
+  ],
+  [
+    '@vercel/cli-support without its os field',
+    s => {
+      s.noCliSupportOs = true;
+    },
+    /@vercel\/cli-support must list only the operating systems without native binaries/,
   ],
   [
     'escaped pack path',

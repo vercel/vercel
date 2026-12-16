@@ -22,7 +22,7 @@ const child = spawn(
     vitestBin,
     'run',
     '--config',
-    '../../vitest.config.mts',
+    '../../vitest.e2e.config.mts',
     'test/integration.test.ts',
   ],
   {

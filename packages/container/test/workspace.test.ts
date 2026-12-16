@@ -247,6 +247,74 @@ describe('buildpack source snapshot', () => {
     }
   });
 
+  it('rejects a service root that is a symlink', async () => {
+    const linkedRoot = join(root, 'linked');
+    symlinkSync(workPath, linkedRoot);
+    await expect(
+      stageWorkspace(
+        {
+          workPath: linkedRoot,
+          files: { Gemfile: new FileBlob({ data: 'must not write' }) },
+        },
+        destination
+      )
+    ).rejects.toThrow(/symbolic link/);
+    expect(readdirSync(destination)).toEqual([]);
+  });
+
+  it('rejects a symlinked ancestor between the repo root and the service root', async () => {
+    const repoRootPath = join(root, 'repo');
+    mkdirSync(repoRootPath);
+    mkdirSync(join(root, 'outside', 'app'), { recursive: true });
+    symlinkSync(join(root, 'outside'), join(repoRootPath, 'svc'));
+    await expect(
+      stageWorkspace(
+        {
+          workPath: join(repoRootPath, 'svc', 'app'),
+          repoRootPath,
+          files: { Gemfile: new FileBlob({ data: 'must not write' }) },
+        },
+        destination
+      )
+    ).rejects.toThrow(/symbolic link/);
+    expect(readdirSync(destination)).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects a source name containing a literal backslash',
+    async () => {
+      await expect(
+        stageWorkspace(
+          {
+            workPath,
+            files: { 'dir\\file': new FileBlob({ data: 'must not write' }) },
+          },
+          destination
+        )
+      ).rejects.toThrow(/source path/);
+      expect(readdirSync(destination)).toEqual([]);
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects a relative symlink target containing a backslash',
+    async () => {
+      await expect(
+        stageWorkspace(
+          {
+            workPath,
+            files: {
+              'lib/app.rb': new FileBlob({ data: 'app' }),
+              'bin/link': link('..\\lib\\app.rb'),
+            },
+          },
+          destination
+        )
+      ).rejects.toThrow(/reinterpret/);
+      expect(readdirSync(destination)).toEqual([]);
+    }
+  );
+
   it('rejects targets that were not included in the source map', async () => {
     writeFileSync(join(workPath, 'ignored'), 'host-only input');
     await expect(

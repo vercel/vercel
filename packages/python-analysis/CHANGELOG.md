@@ -1,5 +1,29 @@
 # @vercel/python-analysis
 
+## 0.16.1
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+
+## 0.16.0
+
+### Minor Changes
+
+- ec96236: Parse Python 3.15 lazy imports (PEP 810) by updating the ruff parser to 0.15.6. Previously, one `lazy import` or `lazy from ... import` statement made the whole file fail to parse: `findAppOrHandler` and `getStringConstant` returned `null`, `containsTopLevelCallable` returned `false`, and `extractImports` returned no imports, which cut the import closure off at that file. `collectImportClosure` follows lazy imports like regular imports.
+
+## 0.15.4
+
+### Patch Changes
+
+- fcc7f83: Bump `zod` to 4.6.7 (GHSA-mrhx-c7xc-m3w5), and drop the unused `zod` dependency from `@vercel/express` and `@vercel/hono`. Invalid config error messages from `@vercel/python-analysis` now use zod 4 wording.
+
+## 0.15.3
+
+### Patch Changes
+
+- e9795f5: With `VERCEL_PYPI_LOCKFILE_SCANNER=1`, check Python dependencies against the PyPI rules of the malware manifest before they are installed: a committed `uv.lock` or `pylock.toml` before any install step, the `uv.lock` translated from other manifests before `uv sync`, and, best effort, the exact pins in `requirements.txt` before a custom install command. Like the npm lockfile scanner, packages from any index or archive URL are matched by name and version, so pull-through mirrors of PyPI are covered, while VCS, local, and project sources are skipped. A blocked package fails the build only when `VERCEL_ENABLE_BLOCKED_PACKAGE_ENFORCEMENT=1`, and each check is recorded as a span. Malformed package coordinates are reported as parse failures without failing the build. The manifest is read from `VERCEL_MALWARE_MANIFEST_PATH` when it is set, and otherwise from the `/vercel/malware-manifest-*/manifest.json` file build-container writes. `@vercel/python-analysis` now exports `parseRequirementsFile`.
+
 ## 0.15.2
 
 ### Patch Changes

@@ -1,0 +1,9 @@
+{
+  "name": "with-services-shared-workspace-yarn",
+  "version": "0.0.0",
+  "private": true,
+  "workspaces": [
+    "services/*",
+    "libs/shared"
+  ]
+}

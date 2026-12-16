@@ -53,9 +53,7 @@ func TestHTTPClientDisconnectCancelsBackendResponse(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("disconnect did not cancel backend response")
 	}
-	// An aborted final response hits the original ErrAbortHandler lifecycle
-	// bug. Do not assert missing end IPC as desired behavior; test cancellation
-	// and subsequent successful request completion independently.
+	assertCompletionIDs(t, t.Name()+"-cancelled", 1)
 	resilienceRecovery(t, address, t.Name())
 	if calls.Load() != 1 {
 		t.Fatalf("cancelled request executed %d times", calls.Load())
@@ -102,6 +100,7 @@ func TestHTTPClientDisconnectCancelsBackendUpload(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("backend upload did not abort")
 			}
+			assertCompletionIDs(t, t.Name()+"-cancelled", 1)
 			resilienceRecovery(t, address, t.Name())
 			if calls.Load() != 1 {
 				t.Fatalf("upload executed %d times", calls.Load())
@@ -222,12 +221,7 @@ func TestHTTPConcurrentConnectionChurnAndBackendFailures(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				invocation := inv
-				if id%7 == 0 {
-					// Do not prescribe the original missing-end lifecycle bug.
-					invocation += "-aborted"
-				}
-				req.Header.Set("X-Vercel-Internal-Invocation-Id", invocation)
+				req.Header.Set("X-Vercel-Internal-Invocation-Id", inv)
 				req.Header.Set("X-Vercel-Internal-Request-Id", strconv.Itoa(id))
 				req.Close = i%3 == 0
 				if i%4 == 0 {
@@ -263,9 +257,7 @@ func TestHTTPConcurrentConnectionChurnAndBackendFailures(t *testing.T) {
 	wg.Wait()
 	var ids []uint64
 	for id := 1; id <= workers*iterations; id++ {
-		if id%7 != 0 {
-			ids = append(ids, uint64(id))
-		}
+		ids = append(ids, uint64(id))
 	}
 	assertCompletionIDs(t, inv, ids...)
 	mu.Lock()

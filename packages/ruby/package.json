@@ -1,7 +1,7 @@
 {
   "name": "@vercel/ruby",
   "author": "Nathan Cahill <nathan@nathancahill.com>",
-  "version": "25.0.0",
+  "version": "38.0.0",
   "license": "Apache-2.0",
   "main": "./dist/index",
   "homepage": "https://vercel.com/docs/runtimes#official-runtimes/ruby",
@@ -9,7 +9,8 @@
     "dist",
     "vc_init.rb",
     "vc_init_dev.rb",
-    "vc_utils.rb"
+    "vc_utils.rb",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
@@ -19,7 +20,7 @@
   "scripts": {
     "build": "node ../../utils/build-builder.mjs",
     "test": "vitest run --config ../../vitest.config.mts",
-    "test-e2e": "vitest run --config ../../vitest.config.mts test/test.js",
+    "test-e2e": "vitest run --config ../../vitest.e2e.config.mts test/test.js",
     "test-e2e-builder": "pnpm run test-e2e",
     "test-unit": "pnpm test test/unit.diagnostics.test.ts",
     "type-check": "tsc --noEmit"

@@ -30,5 +30,5 @@ _Live Example: https://parcel-template.vercel.app_
 You can deploy your new Parcel project with a single command from your terminal using [Vercel CLI](https://vercel.com/download):
 
 ```shell
-$ vercel
+$ vercel deploy
 ```

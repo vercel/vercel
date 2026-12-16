@@ -2,7 +2,7 @@
 # Vercel CLI native binary installer
 #
 # Usage:
-#   curl -fsSL https://api-frameworks.vercel.sh/install | bash
+#   curl -fsSL https://vercel.com/setup.sh | bash
 #
 # Installs the latest native Vercel CLI release from npm into the platform
 # application-data directory and symlinks it from its `bin` subdirectory.
@@ -16,6 +16,12 @@
 #                          curl -fsSL .../install | bash -s -- pr/115
 
 set -eu
+
+# The whole installer runs inside `main`, which is called on the last line. If
+# `curl | bash` is cut off mid-transfer, bash sees an unterminated function and
+# runs nothing, instead of executing a partial script. The body is not indented
+# to keep the diff and blame readable.
+main() {
 
 REGISTRY="https://registry.npmjs.org"
 PR_BINARIES_URL="${VERCEL_PR_BINARIES_URL:-https://api-frameworks.vercel.sh/pr-binaries}"
@@ -113,12 +119,8 @@ if [ "$platform" = "linux" ] && ldd --version 2>&1 | grep -qi musl; then
     [ ! -e "$lib_dir/libstdc++.so.6" ] || has_libstdcxx=1
   done
   if [ -z "$has_libstdcxx" ]; then
-    if [ "$(id -u)" = "0" ] && command -v apk >/dev/null 2>&1; then
-      step "installing libstdc++ (required by the musl Vercel CLI)…"
-      apk add --no-cache libstdc++ >/dev/null || error "failed to install libstdc++; run \`apk add libstdc++\` and try again"
-    else
-      error "the Vercel CLI for musl needs libstdc++; install it (e.g. \`sudo apk add libstdc++\`) and run this installer again"
-    fi
+    # Never install system packages; tell the user what is missing instead.
+    error "the Vercel CLI for musl needs libstdc++; install it (e.g. \`apk add libstdc++\`) and run this installer again"
   fi
 fi
 
@@ -252,6 +254,16 @@ else
   manifest="$(curl -fsSL "$REGISTRY/$pkg_name/latest")" || error "failed to fetch package metadata from $REGISTRY"
   version="$(printf '%s' "$manifest" | tr ',' '\n' | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
   [ -n "$version" ] || error "could not parse version from registry response"
+  # npm's `dist.integrity` is the base64 sha512 of the tarball. Convert it to hex
+  # so it can be compared with sha512sum / shasum output.
+  integrity="$(printf '%s' "$manifest" | tr ',' '\n' | sed -n 's/.*"integrity"[[:space:]]*:[[:space:]]*"sha512-\([A-Za-z0-9+/=]*\)".*/\1/p' | head -n 1)"
+  [ -n "$integrity" ] || error "registry response for $pkg_name@$version has no sha512 integrity"
+  if printf 'YQ==' | base64 -d >/dev/null 2>&1; then
+    expected_sha512="$(printf '%s' "$integrity" | base64 -d | od -An -v -tx1 | tr -d ' \n')"
+  else
+    expected_sha512="$(printf '%s' "$integrity" | base64 -D | od -An -v -tx1 | tr -d ' \n')"
+  fi
+  [ "${#expected_sha512}" -eq 128 ] || error "could not decode the sha512 integrity for $pkg_name@$version"
   checked_slots=""
   for candidate in "$selected" a b; do
     case "$candidate" in a | b) : ;; *) continue ;; esac
@@ -271,6 +283,14 @@ else
     tmp_dir="$(mktemp -d)"
     step "downloading v$version ($platform-$cpu)…"
     curl -fsSL "$tarball_url" -o "$tmp_dir/package.tgz" || error "failed to download tarball"
+    if command -v sha512sum >/dev/null 2>&1; then
+      actual_sha512="$(sha512sum "$tmp_dir/package.tgz" | awk '{print $1}')"
+    elif command -v shasum >/dev/null 2>&1; then
+      actual_sha512="$(shasum -a 512 "$tmp_dir/package.tgz" | awk '{print $1}')"
+    else
+      error "sha512sum or shasum is required to verify the download"
+    fi
+    [ "$actual_sha512" = "$expected_sha512" ] || error "integrity check failed for $pkg_name@$version (the tarball does not match the registry's sha512)"
     tar -xzf "$tmp_dir/package.tgz" -C "$tmp_dir" || error "failed to extract tarball"
     [ -f "$tmp_dir/package/bin/vercel" ] || error "tarball did not contain the expected binary (package/bin/vercel)"
     cp "$tmp_dir/package/bin/vercel" "$tmp_slot/vercel"
@@ -321,7 +341,7 @@ esac
 case ":$PATH:" in
   *":$local_bin:"*)
     mkdir -p "$local_bin"
-    linked=""
+    linked_names=""
     for name in vercel vc; do
       dest="$local_bin/$name"
       if [ -e "$dest" ] && [ ! -L "$dest" ]; then
@@ -329,18 +349,20 @@ case ":$PATH:" in
       fi
       ln -s "$BIN_DIR/$name" "$local_bin/.$name-$$"
       replace_symlink "$local_bin/.$name-$$" "$dest"
-      linked=1
+      linked_names="${linked_names:+$linked_names and }$name"
     done
-    if [ -n "$linked" ]; then
+    if [ -n "$linked_names" ]; then
       reachable=1
+      info "${green}✓${reset} linked $linked_names into $local_bin"
     fi
     ;;
 esac
 
 # --- PATH setup ----------------------------------------------------------------
 
-# POSIX snippet the current shell can load. Do not `exec bash`: sandbox SSH is
-# often dash/`sh` with HOME=/vercel, and exec'ing bash only resets PS1.
+# POSIX snippet that startup files source. Never suggest `exec bash`: sandbox
+# SSH is often dash/`sh` with HOME=/vercel, and switching it to bash only resets
+# PS1. The reload step below uses the user's own `$SHELL` instead.
 env_file="$INSTALL_ROOT/env"
 {
   printf '%s\n' '# Generated by the Vercel CLI installer'
@@ -367,75 +389,69 @@ append_path_setup() {
   } >>"$target"
 }
 
-if [ -n "$reachable" ]; then
-  printf '\n%sDone!%s Run %svercel --version%s to get started.\n' "$bold" "$reset" "$cyan" "$reset"
-else
-  shell_name="$(basename "${SHELL:-/bin/sh}")"
-    rc_file=""
-    posix_line=". \"$env_file\""
-    path_line="$posix_line"
+shell_name="$(basename "${SHELL:-/bin/sh}")"
 
-    case "$shell_name" in
-      zsh) rc_file="$HOME/.zshrc" ;;
-      bash)
-        # Login bash reads .bash_profile when it exists (fx.sh/setup.sh). Do not
-        # create .bash_profile: that would hide .profile from login bash.
-        if [ -f "$HOME/.bash_profile" ]; then
-          rc_file="$HOME/.bash_profile"
-        else
-          rc_file="$HOME/.bashrc"
-        fi
-        ;;
-      fish)
-        rc_file="$HOME/.config/fish/config.fish"
-        path_line="set -gx PATH $BIN_DIR \$PATH"
-        ;;
-    esac
+if [ -z "$reachable" ]; then
+  rc_file=""
+  login_file=""
+  path_line=". \"$env_file\""
 
-    added_files=""
-    note_added() {
-      if [ -n "$added_files" ]; then
-        added_files="$added_files and $1"
+  # Edit the startup file the user's shell reads. POSIX sh, dash, and unknown
+  # shells (typical sandbox SSH) get .profile.
+  case "$shell_name" in
+    zsh) rc_file="$HOME/.zshrc" ;;
+    bash)
+      # Login bash reads .bash_profile when it exists (fx.sh/setup.sh). Do not
+      # create .bash_profile: that would hide .profile from login bash.
+      if [ -f "$HOME/.bash_profile" ]; then
+        rc_file="$HOME/.bash_profile"
       else
-        added_files="$1"
-      fi
-    }
-
-    if [ -n "$rc_file" ]; then
-      if append_path_setup "$rc_file" "$path_line"; then
-        note_added "$rc_file"
-      fi
-    fi
-
-    # Interactive bash reads .bashrc even when login bash used .bash_profile.
-    if [ "$shell_name" = bash ] && [ -f "$HOME/.bashrc" ] && [ "$HOME/.bashrc" != "$rc_file" ]; then
-      if append_path_setup "$HOME/.bashrc" "$posix_line"; then
-        note_added "$HOME/.bashrc"
-      fi
-    fi
-
-    # Login POSIX `sh` (typical sandbox SSH) reads .profile, not .bashrc.
-    if [ "$shell_name" != fish ]; then
-      profile_file="$HOME/.profile"
-      if [ "$profile_file" != "$rc_file" ]; then
-        if append_path_setup "$profile_file" "$posix_line"; then
-          note_added "$profile_file"
+        rc_file="$HOME/.bashrc"
+        # Interactive non-login bash reads .bashrc, but login bash (macOS
+        # terminals and the `exec $SHELL -l` printed below) reads .bash_login
+        # or .profile instead. The env file is idempotent, so both are safe.
+        if [ -f "$HOME/.bash_login" ]; then
+          login_file="$HOME/.bash_login"
+        else
+          login_file="$HOME/.profile"
         fi
       fi
-    fi
+      ;;
+    fish)
+      rc_file="$HOME/.config/fish/config.fish"
+      # Quoted because the macOS install root contains a space.
+      path_line="set -gx PATH \"$BIN_DIR\" \$PATH"
+      ;;
+    *) rc_file="$HOME/.profile" ;;
+  esac
 
-    if [ -n "$added_files" ]; then
-      info "${green}✓${reset} added to PATH in $added_files"
+  added_files=""
+  for target in "$rc_file" "$login_file"; do
+    [ -n "$target" ] || continue
+    if append_path_setup "$target" "$path_line"; then
+      added_files="${added_files:+$added_files and }$target"
     fi
-
-    # Piped installer cannot mutate the parent PATH (same as fx). Print a
-    # pasteable export and a POSIX `. env` the current sh/bash can load.
-    printf '\n%sDone!%s In this shell, run:\n\n' "$bold" "$reset"
-    if [ "$shell_name" = fish ]; then
-      printf '  %sset -gx PATH %s $PATH%s\n\n' "$cyan" "$BIN_DIR" "$reset"
-    else
-      printf '  %sexport PATH="%s:$PATH"%s\n' "$cyan" "$BIN_DIR" "$reset"
-      printf '  %s. "%s"%s\n\n' "$cyan" "$env_file" "$reset"
-    fi
-    printf 'Then run %svercel --version%s.\n' "$cyan" "$reset"
+  done
+  if [ -n "$added_files" ]; then
+    info "${green}✓${reset} added to PATH in $added_files"
+  fi
 fi
+
+# Always print the reload step, even when the CLI is already reachable: a piped
+# installer cannot change the parent shell's PATH, and the parent shell may
+# have cached an older `vercel` or `vc` from another install. A login shell
+# (`-l`) reads the same startup files as a new terminal, including the
+# .bash_profile or .profile edited above, so if `vercel` resolves after the
+# reload it will in new terminals too. `$SHELL` keeps users in their own shell.
+next_step() {
+  printf '  %s%-16s%s %s# %s%s\n' "$cyan" "$1" "$reset" "$dim" "$2" "$reset"
+}
+
+printf '\n%sDone!%s To get started:\n\n' "$bold" "$reset"
+next_step "exec \$SHELL -l" "Reload PATH (or open a new terminal)"
+next_step "vercel login" "Log in to Vercel"
+next_step "vercel" "Deploy the current directory"
+
+}
+
+main "$@"

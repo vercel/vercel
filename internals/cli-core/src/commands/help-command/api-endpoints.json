@@ -1,0 +1,4064 @@
+{
+  "endpoints": [
+    {
+      "method": "DELETE",
+      "path": "/ai-gateway/budgets",
+      "id": "archiveAiGatewayBudget",
+      "summary": "Archive AI Gateway budget",
+      "tags": ["ai-gateway"],
+      "query": ["scopeType"]
+    },
+    {
+      "method": "PUT",
+      "path": "/ai-gateway/budgets",
+      "id": "upsertAiGatewayBudget",
+      "summary": "Upsert AI Gateway budget",
+      "tags": ["ai-gateway"],
+      "body": [
+        {
+          "name": "scopeType"
+        },
+        {
+          "name": "limitAmount",
+          "type": "number"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/ai-gateway/budgets/defaults",
+      "id": "archiveAiGatewayBudgetDefault",
+      "summary": "Archive AI Gateway budget default",
+      "tags": ["ai-gateway"],
+      "query": ["scopeType"]
+    },
+    {
+      "method": "PUT",
+      "path": "/ai-gateway/budgets/defaults",
+      "id": "upsertAiGatewayBudgetDefault",
+      "summary": "Upsert AI Gateway budget default",
+      "tags": ["ai-gateway"],
+      "body": [
+        {
+          "name": "scopeType"
+        },
+        {
+          "name": "limitAmount",
+          "type": "number"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/ai-gateway/budgets/defaults/list",
+      "id": "listAiGatewayBudgetDefaults",
+      "summary": "List AI Gateway budget defaults",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "GET",
+      "path": "/ai-gateway/budgets/list",
+      "id": "listAiGatewayBudgets",
+      "summary": "List AI Gateway budgets",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "POST",
+      "path": "/ai-gateway/byok-credentials",
+      "id": "createAiGatewayByokCredential",
+      "summary": "Create a BYOK credential",
+      "tags": ["ai-gateway"],
+      "body": [
+        {
+          "name": "providerSlug"
+        },
+        {
+          "name": "name"
+        },
+        {
+          "name": "credential",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/ai-gateway/byok-credentials/list",
+      "id": "listAiGatewayByokCredentials",
+      "summary": "List BYOK credentials",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/ai-gateway/byok-credentials/{credentialId}",
+      "id": "deleteAiGatewayByokCredential",
+      "summary": "Delete a BYOK credential",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "GET",
+      "path": "/ai-gateway/byok-credentials/{credentialId}",
+      "id": "getAiGatewayByokCredential",
+      "summary": "Get a BYOK credential",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/ai-gateway/byok-credentials/{credentialId}",
+      "id": "updateAiGatewayByokCredential",
+      "summary": "Update a BYOK credential",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/ai-gateway/rules",
+      "id": "deleteAiGatewayRule",
+      "summary": "Delete rule",
+      "tags": ["ai-gateway"],
+      "query": ["ruleId"]
+    },
+    {
+      "method": "GET",
+      "path": "/ai-gateway/rules",
+      "id": "listAiGatewayRules",
+      "summary": "List rules",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/ai-gateway/rules",
+      "id": "updateAiGatewayRule",
+      "summary": "Update rule",
+      "tags": ["ai-gateway"],
+      "body": [
+        {
+          "name": "ruleId"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/ai-gateway/rules",
+      "id": "createAiGatewayRule",
+      "summary": "Create rule",
+      "tags": ["ai-gateway"],
+      "body": [
+        {
+          "name": "type"
+        },
+        {
+          "name": "match",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/ai-gateway/virtual-model-configs",
+      "id": "deleteAiGatewayVirtualModelConfig",
+      "summary": "Delete virtual model config",
+      "tags": ["ai-gateway"],
+      "query": ["virtualModelSlug"]
+    },
+    {
+      "method": "GET",
+      "path": "/ai-gateway/virtual-model-configs",
+      "id": "getAiGatewayVirtualModelConfig",
+      "summary": "Get virtual model config",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/ai-gateway/virtual-model-configs",
+      "id": "updateAiGatewayVirtualModelConfig",
+      "summary": "Update virtual model config",
+      "tags": ["ai-gateway"],
+      "body": [
+        {
+          "name": "virtualModelSlug"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/ai-gateway/virtual-model-configs",
+      "id": "createAiGatewayVirtualModelConfig",
+      "summary": "Create virtual model config",
+      "tags": ["ai-gateway"],
+      "body": [
+        {
+          "name": "virtualModelSlug"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/ai-gateway/virtual-model-configs/list",
+      "id": "listAiGatewayVirtualModelConfigs",
+      "summary": "List virtual model configs",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/ai-gateway/virtual-model-configs/{vmcSlug}",
+      "id": "deleteAiGatewayVirtualModelConfigBySlug",
+      "summary": "Delete virtual model config",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "GET",
+      "path": "/ai-gateway/virtual-model-configs/{vmcSlug}",
+      "id": "getAiGatewayVirtualModelConfigBySlug",
+      "summary": "Get virtual model config",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/ai-gateway/virtual-model-configs/{vmcSlug}",
+      "id": "updateAiGatewayVirtualModelConfigBySlug",
+      "summary": "Update virtual model config",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/aliases/{id}/protection-bypass",
+      "id": "patchUrlProtectionBypass",
+      "summary": "Update the protection bypass for a URL",
+      "tags": ["aliases"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api-keys/{apiKeyID}/quota",
+      "id": "updateApiKeyQuota",
+      "summary": "Update an AI Gateway API key budget",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "PUT",
+      "path": "/projects/transfer-request/{code}",
+      "id": "acceptProjectTransferRequest",
+      "summary": "Accept project transfer request",
+      "tags": ["projects"]
+    },
+    {
+      "method": "POST",
+      "path": "/projects/{idOrName}/transfer-request",
+      "id": "createProjectTransferRequest",
+      "summary": "Create project transfer request",
+      "tags": ["projects"]
+    },
+    {
+      "method": "POST",
+      "path": "/storage/stores/blob",
+      "id": "createStorageStoresBlob",
+      "summary": "Create a Blob store",
+      "tags": ["storage"],
+      "body": [
+        {
+          "name": "name"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/storage/stores/blob/{id}",
+      "id": "deleteStorageStoresBlobById",
+      "summary": "Delete a Blob store",
+      "tags": ["storage"]
+    },
+    {
+      "method": "GET",
+      "path": "/storage/stores/{id}",
+      "id": "getStorageStoresById",
+      "summary": "Get a store",
+      "tags": ["storage"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/access-groups",
+      "id": "listAccessGroups",
+      "summary": "List access groups for a team, project or member",
+      "tags": ["access-groups"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/access-groups",
+      "id": "createAccessGroup",
+      "summary": "Creates an access group",
+      "tags": ["access-groups"],
+      "body": [
+        {
+          "name": "name"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/access-groups/{accessGroupIdOrName}/projects",
+      "id": "createAccessGroupProject",
+      "summary": "Create an access group project",
+      "tags": ["access-groups"],
+      "body": [
+        {
+          "name": "role"
+        },
+        {
+          "name": "projectId"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/access-groups/{accessGroupIdOrName}/projects/{projectId}",
+      "id": "deleteAccessGroupProject",
+      "summary": "Delete an access group project",
+      "tags": ["access-groups"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/access-groups/{accessGroupIdOrName}/projects/{projectId}",
+      "id": "readAccessGroupProject",
+      "summary": "Reads an access group project",
+      "tags": ["access-groups"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/access-groups/{accessGroupIdOrName}/projects/{projectId}",
+      "id": "updateAccessGroupProject",
+      "summary": "Update an access group project",
+      "tags": ["access-groups"],
+      "body": [
+        {
+          "name": "role"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/access-groups/{idOrName}",
+      "id": "deleteAccessGroup",
+      "summary": "Deletes an access group",
+      "tags": ["access-groups"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/access-groups/{idOrName}",
+      "id": "readAccessGroup",
+      "summary": "Reads an access group",
+      "tags": ["access-groups"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/access-groups/{idOrName}",
+      "id": "updateAccessGroup",
+      "summary": "Update an access group",
+      "tags": ["access-groups"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/access-groups/{idOrName}/members",
+      "id": "listAccessGroupMembers",
+      "summary": "List members of an access group",
+      "tags": ["access-groups"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/access-groups/{idOrName}/projects",
+      "id": "listAccessGroupProjects",
+      "summary": "List projects of an access group",
+      "tags": ["access-groups"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/ai-gateway/routers",
+      "id": "listAiGatewayRouters",
+      "summary": "List AI Gateway routers",
+      "tags": ["ai-gateway"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/billing/buy",
+      "id": "buyCredits",
+      "summary": "Purchase credits",
+      "tags": ["billing"],
+      "body": [
+        {
+          "name": "item",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/billing/charges",
+      "id": "listBillingCharges",
+      "summary": "List FOCUS billing charges",
+      "tags": ["billing"],
+      "query": ["from", "to"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/bulk-redirects",
+      "id": "deleteRedirects",
+      "summary": "Delete project-level redirects",
+      "tags": ["bulk-redirects"],
+      "query": ["projectId"],
+      "body": [
+        {
+          "name": "redirects",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/bulk-redirects",
+      "id": "getRedirects",
+      "summary": "Gets project-level redirects",
+      "tags": ["bulk-redirects"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/bulk-redirects",
+      "id": "editRedirect",
+      "summary": "Edit a project-level redirect",
+      "tags": ["bulk-redirects"],
+      "query": ["projectId"],
+      "body": [
+        {
+          "name": "redirect",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/bulk-redirects",
+      "id": "stageRedirects",
+      "summary": "Stages new redirects for a project",
+      "tags": ["bulk-redirects"],
+      "body": [
+        {
+          "name": "projectId"
+        },
+        {
+          "name": "teamId"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/bulk-redirects/restore",
+      "id": "restoreRedirects",
+      "summary": "Restore staged project-level redirects to their production version",
+      "tags": ["bulk-redirects"],
+      "query": ["projectId"],
+      "body": [
+        {
+          "name": "redirects",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/bulk-redirects/versions",
+      "id": "getVersions",
+      "summary": "Get the version history for a project's redirects",
+      "tags": ["bulk-redirects"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/bulk-redirects/versions",
+      "id": "updateVersion",
+      "summary": "Promote a staging version to production or restore a previous production version",
+      "tags": ["bulk-redirects"],
+      "query": ["projectId"],
+      "body": [
+        {
+          "name": "id"
+        },
+        {
+          "name": "action"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/connect/authorize/{connector}",
+      "id": "createConnectorAuthorizationRequest",
+      "summary": "Create a Connect authorization request",
+      "tags": ["connect"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/connect/connectors",
+      "id": "createConnector",
+      "summary": "Create a connector",
+      "tags": ["connect"],
+      "body": [
+        {
+          "name": "data",
+          "type": "json"
+        },
+        {
+          "name": "type"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/connect/connectors/{connector}",
+      "id": "deleteConnector",
+      "summary": "Delete a connector",
+      "tags": ["connect"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/connect/connectors/{connector}",
+      "id": "getConnector",
+      "summary": "Get a connector",
+      "tags": ["connect"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/connect/connectors/{connector}/managed/eject",
+      "id": "ejectManagedConnector",
+      "summary": "Eject a managed connector",
+      "tags": ["connect"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/connect/connectors/{connector}/projects/{projectId}",
+      "id": "deleteConnectorProjectConnection",
+      "summary": "Disconnect a connector from a project",
+      "tags": ["connect"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/connect/connectors/{connector}/projects/{projectId}",
+      "id": "getConnectorProjectConnection",
+      "summary": "Get a connector project connection",
+      "tags": ["connect"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/connect/connectors/{connector}/projects/{projectId}",
+      "id": "upsertConnectorProjectConnection",
+      "summary": "Create or update a connector project connection",
+      "tags": ["connect"],
+      "body": [
+        {
+          "name": "environments",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/connect/connectors/{connector}/projects/{projectId}/environments/{environment}",
+      "id": "disconnectConnectorProjectEnvironment",
+      "summary": "Disconnect a connector from a project environment",
+      "tags": ["connect"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/connect/connectors/{connector}/trigger-destinations",
+      "id": "replaceConnectorTriggerDestinations",
+      "summary": "Update connector trigger destinations",
+      "tags": ["connect"],
+      "body": [
+        {
+          "name": "destinations",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/connect/networks",
+      "id": "listNetworks",
+      "summary": "List Secure Compute networks",
+      "tags": ["networking"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/connect/networks",
+      "id": "createNetwork",
+      "summary": "Create a Secure Compute network",
+      "tags": ["networking"],
+      "body": [
+        {
+          "name": "cidr"
+        },
+        {
+          "name": "name"
+        },
+        {
+          "name": "region"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/connect/networks/{networkId}",
+      "id": "deleteNetwork",
+      "summary": "Delete a Secure Compute network",
+      "tags": ["networking"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/connect/networks/{networkId}",
+      "id": "readNetwork",
+      "summary": "Read a Secure Compute network",
+      "tags": ["networking"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/connect/networks/{networkId}",
+      "id": "updateNetwork",
+      "summary": "Update a Secure Compute network",
+      "tags": ["networking"],
+      "body": [
+        {
+          "name": "name"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/connect/token/{connector}",
+      "id": "getConnectorToken",
+      "summary": "Get a Connect token",
+      "tags": ["connect"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/deployments/{deploymentId}/feature-flags",
+      "id": "getDeploymentFeatureFlags",
+      "summary": "Retrieve the feature flags of a deployment",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/deployments/{deploymentId}/integrations/{integrationConfigurationId}/resources/{resourceId}/actions/{action}",
+      "id": "update-integration-deployment-action",
+      "summary": "Update deployment integration action",
+      "tags": ["deployments", "integrations"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/domains/records/{recordId}",
+      "id": "updateRecord",
+      "summary": "Update an existing DNS record",
+      "tags": ["dns"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/domains/{domain}/project-domains",
+      "id": "getDomainProjectDomains",
+      "summary": "List Project Domains by Apex Domain",
+      "tags": ["domains"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/drains",
+      "id": "getDrains",
+      "summary": "Retrieve a list of all Drains",
+      "tags": ["drains"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/drains",
+      "id": "createDrain",
+      "summary": "Create a new Drain",
+      "tags": ["drains"],
+      "body": [
+        {
+          "name": "name"
+        },
+        {
+          "name": "projects"
+        },
+        {
+          "name": "schemas",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/drains/test",
+      "id": "testDrain",
+      "summary": "Validate Drain delivery configuration",
+      "tags": ["drains"],
+      "body": [
+        {
+          "name": "schemas",
+          "type": "json"
+        },
+        {
+          "name": "delivery",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/drains/{id}",
+      "id": "deleteDrain",
+      "summary": "Delete a drain",
+      "tags": ["drains"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/drains/{id}",
+      "id": "getDrain",
+      "summary": "Find a Drain by id",
+      "tags": ["drains"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/drains/{id}",
+      "id": "updateDrain",
+      "summary": "Update an existing Drain",
+      "tags": ["drains"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/drives",
+      "id": "listDrivesV1",
+      "summary": "List drives",
+      "tags": ["drives"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/drives/{nameOrId}",
+      "id": "deleteDriveV1",
+      "summary": "Delete a drive",
+      "tags": ["drives"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/drives/{nameOrId}",
+      "id": "getDriveV1",
+      "summary": "Get a drive",
+      "tags": ["drives"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/drives/{name}",
+      "id": "getOrCreateDriveV1",
+      "summary": "Get or create a drive",
+      "tags": ["drives"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/drives/{name}/fork",
+      "id": "forkDriveV1",
+      "summary": "Fork a drive",
+      "tags": ["drives"],
+      "body": [
+        {
+          "name": "name"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/edge-cache/dangerously-delete-by-src-images",
+      "id": "dangerouslyDeleteBySrcImages",
+      "summary": "Dangerously delete by source image",
+      "tags": ["edge-cache"],
+      "query": ["projectIdOrName"],
+      "body": [
+        {
+          "name": "srcImages",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/edge-cache/dangerously-delete-by-tags",
+      "id": "dangerouslyDeleteByTags",
+      "summary": "Dangerously delete by tag",
+      "tags": ["edge-cache"],
+      "query": ["projectIdOrName"],
+      "body": [
+        {
+          "name": "tags"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/edge-cache/invalidate-by-src-images",
+      "id": "invalidateBySrcImages",
+      "summary": "Invalidate by source image",
+      "tags": ["edge-cache"],
+      "query": ["projectIdOrName"],
+      "body": [
+        {
+          "name": "srcImages",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/edge-cache/invalidate-by-tags",
+      "id": "invalidateByTags",
+      "summary": "Invalidate by tag",
+      "tags": ["edge-cache"],
+      "query": ["projectIdOrName"],
+      "body": [
+        {
+          "name": "tags"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/env",
+      "id": "deleteSharedEnvVariable",
+      "summary": "Delete one or more Env Var",
+      "tags": ["environment"],
+      "body": [
+        {
+          "name": "ids",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/env",
+      "id": "listSharedEnvVariable",
+      "summary": "Lists all Shared Environment Variables for a team",
+      "tags": ["environment"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/env",
+      "id": "updateSharedEnvVariable",
+      "summary": "Updates one or more shared environment variables",
+      "tags": ["environment"],
+      "body": [
+        {
+          "name": "updates",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/env",
+      "id": "createSharedEnvVariable",
+      "summary": "Create one or more shared environment variables",
+      "tags": ["environment"],
+      "body": [
+        {
+          "name": "evs",
+          "type": "json"
+        },
+        {
+          "name": "target",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/env/{id}",
+      "id": "getSharedEnvVar",
+      "summary": "Retrieve the decrypted value of a Shared Environment Variable by id",
+      "tags": ["environment"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/env/{id}/unlink/{projectId}",
+      "id": "unlinkSharedEnvVariable",
+      "summary": "Disconnects a shared environment variable for a given project",
+      "tags": ["environment"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/events/types",
+      "id": "listEventTypes",
+      "summary": "List Event Types",
+      "tags": ["user"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/global-config",
+      "id": "getEdgeConfigs",
+      "summary": "Get Global Configs",
+      "tags": ["global-config"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/global-config",
+      "id": "createEdgeConfig",
+      "summary": "Create a Global Config",
+      "tags": ["global-config"],
+      "body": [
+        {
+          "name": "slug"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/global-config/{edgeConfigId}",
+      "id": "deleteEdgeConfig",
+      "summary": "Delete a Global Config",
+      "tags": ["global-config"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/global-config/{edgeConfigId}",
+      "id": "getEdgeConfig",
+      "summary": "Get a Global Config",
+      "tags": ["global-config"]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/global-config/{edgeConfigId}",
+      "id": "updateEdgeConfig",
+      "summary": "Update a Global Config",
+      "tags": ["global-config"],
+      "body": [
+        {
+          "name": "slug"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/global-config/{edgeConfigId}/backups",
+      "id": "getEdgeConfigBackups",
+      "summary": "Get Global Config backups",
+      "tags": ["global-config"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/global-config/{edgeConfigId}/backups/{edgeConfigBackupVersionId}",
+      "id": "getEdgeConfigBackup",
+      "summary": "Get Global Config backup",
+      "tags": ["global-config"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/global-config/{edgeConfigId}/backups/{edgeConfigBackupVersionId}/restore",
+      "id": "restoreEdgeConfigBackup",
+      "summary": "Restore Global Config backup",
+      "tags": ["global-config"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/global-config/{edgeConfigId}/item/{edgeConfigItemKey}",
+      "id": "getEdgeConfigItem",
+      "summary": "Get a Global Config item",
+      "tags": ["global-config"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/global-config/{edgeConfigId}/items",
+      "id": "getEdgeConfigItems",
+      "summary": "Get Global Config items",
+      "tags": ["global-config"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/global-config/{edgeConfigId}/items",
+      "id": "patchEdgeConfigItems",
+      "summary": "Update Global Config items in batch",
+      "tags": ["global-config"],
+      "body": [
+        {
+          "name": "items",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/global-config/{edgeConfigId}/schema",
+      "id": "deleteEdgeConfigSchema",
+      "summary": "Delete a Global Config's schema",
+      "tags": ["global-config"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/global-config/{edgeConfigId}/schema",
+      "id": "getEdgeConfigSchema",
+      "summary": "Get Global Config schema",
+      "tags": ["global-config"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/global-config/{edgeConfigId}/schema",
+      "id": "patchEdgeConfigSchema",
+      "summary": "Update Global Config schema",
+      "tags": ["global-config"],
+      "body": [
+        {
+          "name": "definition",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/global-config/{edgeConfigId}/token",
+      "id": "createEdgeConfigToken",
+      "summary": "Create a Global Config token",
+      "tags": ["global-config"],
+      "body": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/global-config/{edgeConfigId}/token/{token}",
+      "id": "getEdgeConfigToken",
+      "summary": "Get Global Config token meta data",
+      "tags": ["global-config"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/global-config/{edgeConfigId}/tokens",
+      "id": "deleteEdgeConfigTokens",
+      "summary": "Delete one or more Global Config tokens",
+      "tags": ["global-config"],
+      "body": [
+        {
+          "name": "tokens",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/global-config/{edgeConfigId}/tokens",
+      "id": "getEdgeConfigTokens",
+      "summary": "Get all tokens of a Global Config",
+      "tags": ["global-config"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/installations/{integrationConfigurationId}",
+      "id": "update-installation",
+      "summary": "Update Installation",
+      "tags": ["marketplace"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/installations/{integrationConfigurationId}/account",
+      "id": "get-account-info",
+      "summary": "Get Account Information",
+      "tags": ["marketplace"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/installations/{integrationConfigurationId}/billing",
+      "id": "submit-billing-data",
+      "summary": "Submit Billing Data",
+      "tags": ["marketplace"],
+      "body": [
+        {
+          "name": "timestamp"
+        },
+        {
+          "name": "eod"
+        },
+        {
+          "name": "period",
+          "type": "json"
+        },
+        {
+          "name": "billing",
+          "type": "json"
+        },
+        {
+          "name": "usage",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/installations/{integrationConfigurationId}/billing/balance",
+      "id": "submit-prepayment-balances",
+      "summary": "Submit Prepayment Balances",
+      "tags": ["marketplace"],
+      "body": [
+        {
+          "name": "timestamp"
+        },
+        {
+          "name": "balances",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/installations/{integrationConfigurationId}/billing/finalize",
+      "id": "finalize-installation",
+      "summary": "Finalize Installation",
+      "tags": ["marketplace"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/installations/{integrationConfigurationId}/billing/invoices",
+      "id": "submit-invoice",
+      "summary": "Submit Invoice",
+      "tags": ["marketplace"],
+      "body": [
+        {
+          "name": "invoiceDate"
+        },
+        {
+          "name": "period",
+          "type": "json"
+        },
+        {
+          "name": "items",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/installations/{integrationConfigurationId}/billing/invoices/{invoiceId}",
+      "id": "get-invoice",
+      "summary": "Get Invoice",
+      "tags": ["marketplace"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/installations/{integrationConfigurationId}/billing/invoices/{invoiceId}/actions",
+      "id": "update-invoice",
+      "summary": "Invoice Actions",
+      "tags": ["marketplace"],
+      "body": [
+        {
+          "name": "action",
+          "value": "refund"
+        },
+        {
+          "name": "reason"
+        },
+        {
+          "name": "total"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/installations/{integrationConfigurationId}/credentials/revoke",
+      "id": "revoke-installation-credential",
+      "summary": "Revoke Installation Credential",
+      "tags": ["marketplace"],
+      "body": [
+        {
+          "name": "token"
+        },
+        {
+          "name": "client_secret"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/installations/{integrationConfigurationId}/credentials/rotate",
+      "id": "rotate-installation-credential",
+      "summary": "Rotate Installation Credential",
+      "tags": ["marketplace"],
+      "body": [
+        {
+          "name": "client_secret"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/installations/{integrationConfigurationId}/events",
+      "id": "create-event",
+      "summary": "Create Event",
+      "tags": ["marketplace"],
+      "body": [
+        {
+          "name": "event",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/installations/{integrationConfigurationId}/member/{memberId}",
+      "id": "get-member",
+      "summary": "Get Member Information",
+      "tags": ["marketplace"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/installations/{integrationConfigurationId}/resources",
+      "id": "get-integration-resources",
+      "summary": "Get Integration Resources",
+      "tags": ["marketplace"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/installations/{integrationConfigurationId}/resources/{resourceId}",
+      "id": "delete-integration-resource",
+      "summary": "Delete Integration Resource",
+      "tags": ["marketplace"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/installations/{integrationConfigurationId}/resources/{resourceId}",
+      "id": "get-integration-resource",
+      "summary": "Get Integration Resource",
+      "tags": ["marketplace"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/installations/{integrationConfigurationId}/resources/{resourceId}",
+      "id": "update-resource",
+      "summary": "Update Resource",
+      "tags": ["marketplace"]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/installations/{integrationConfigurationId}/resources/{resourceId}",
+      "id": "import-resource",
+      "summary": "Import Resource",
+      "tags": ["marketplace"],
+      "body": [
+        {
+          "name": "productId"
+        },
+        {
+          "name": "name"
+        },
+        {
+          "name": "status"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/installations/{integrationConfigurationId}/resources/{resourceId}/experimentation/global-config",
+      "id": "getInstallationsByIntegrationConfigurationIdResourcesByResourceIdExperimentationGlobalConfig",
+      "summary": "Get the data of a user-provided Global Config",
+      "tags": ["marketplace"]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/installations/{integrationConfigurationId}/resources/{resourceId}/experimentation/global-config",
+      "id": "replaceInstallationsByIntegrationConfigurationIdResourcesByResourceIdExperimentationGlobalConfig",
+      "summary": "Push data into a user-provided Global Config",
+      "tags": ["marketplace"],
+      "body": [
+        {
+          "name": "data",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/installations/{integrationConfigurationId}/resources/{resourceId}/experimentation/items",
+      "id": "createInstallationsByIntegrationConfigurationIdResourcesByResourceIdExperimentationItems",
+      "summary": "Create one or multiple experimentation items",
+      "tags": ["marketplace"],
+      "body": [
+        {
+          "name": "items",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/installations/{integrationConfigurationId}/resources/{resourceId}/experimentation/items/{itemId}",
+      "id": "deleteInstallationsByIntegrationConfigurationIdResourcesByResourceIdExperimentationItemsByItemId",
+      "summary": "Delete an existing experimentation item",
+      "tags": ["marketplace"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/installations/{integrationConfigurationId}/resources/{resourceId}/experimentation/items/{itemId}",
+      "id": "updateInstallationsByIntegrationConfigurationIdResourcesByResourceIdExperimentationItemsByItemId",
+      "summary": "Patch an existing experimentation item",
+      "tags": ["marketplace"],
+      "body": [
+        {
+          "name": "slug"
+        },
+        {
+          "name": "origin"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/installations/{integrationConfigurationId}/resources/{resourceId}/secrets",
+      "id": "update-resource-secrets-by-id",
+      "summary": "Update Resource Secrets",
+      "tags": ["marketplace"],
+      "body": [
+        {
+          "name": "secrets",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/integrations/configuration/{id}",
+      "id": "deleteConfiguration",
+      "summary": "Delete an integration configuration",
+      "tags": ["integrations"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/integrations/configuration/{id}",
+      "id": "getConfiguration",
+      "summary": "Retrieve an integration configuration",
+      "tags": ["integrations"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/integrations/configuration/{id}/products",
+      "id": "getConfigurationProducts",
+      "summary": "List products for integration configuration",
+      "tags": ["integrations"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/integrations/configurations",
+      "id": "getConfigurations",
+      "summary": "Get configurations for the authenticated user or team",
+      "tags": ["integrations"],
+      "query": ["view"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/integrations/git-namespaces",
+      "id": "gitNamespaces",
+      "summary": "List git namespaces by provider",
+      "tags": ["integrations"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/integrations/installations/{integrationConfigurationId}/resources/{resourceId}/connections",
+      "id": "connectIntegrationResourceToProject",
+      "summary": "Connect integration resource to project",
+      "tags": ["integrations"],
+      "body": [
+        {
+          "name": "projectId"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/integrations/integration/{integrationIdOrSlug}/products/{productIdOrSlug}/plans",
+      "id": "getBillingPlans",
+      "summary": "List integration billing plans",
+      "tags": ["integrations"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/integrations/search-repo",
+      "id": "searchRepo",
+      "summary": "List git repositories linked to namespace by provider",
+      "tags": ["integrations"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/integrations/sso/token",
+      "id": "exchange-sso-token",
+      "summary": "SSO Token Exchange",
+      "tags": ["authentication", "marketplace"],
+      "body": [
+        {
+          "name": "code"
+        },
+        {
+          "name": "client_id"
+        },
+        {
+          "name": "client_secret"
+        },
+        {
+          "name": "grant_type",
+          "value": "authorization_code"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/kms/issuers",
+      "id": "listKmsIssuers",
+      "summary": "List issuers",
+      "tags": ["kms"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/kms/issuers",
+      "id": "createKmsIssuer",
+      "summary": "Create an issuer",
+      "tags": ["kms"],
+      "body": [
+        {
+          "name": "name"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/kms/issuers/{issuerId}",
+      "id": "deleteKmsIssuer",
+      "summary": "Delete an issuer",
+      "tags": ["kms"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/kms/issuers/{issuerId}",
+      "id": "getKmsIssuer",
+      "summary": "Get an issuer",
+      "tags": ["kms"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/kms/issuers/{issuerId}",
+      "id": "updateKmsIssuer",
+      "summary": "Update an issuer",
+      "tags": ["kms"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/kms/issuers/{issuerId}/keys",
+      "id": "createKmsSigningKey",
+      "summary": "Create a signing key",
+      "tags": ["kms"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/kms/issuers/{issuerId}/keys/{keyId}/activate",
+      "id": "activateKmsSigningKey",
+      "summary": "Activate a signing key",
+      "tags": ["kms"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/kms/issuers/{issuerId}/keys/{keyId}/revoke",
+      "id": "revokeKmsSigningKey",
+      "summary": "Revoke a signing key",
+      "tags": ["kms"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/kms/issuers/{issuerId}/policies",
+      "id": "createKmsIssuerPolicy",
+      "summary": "Create an issuer policy",
+      "tags": ["kms"],
+      "body": [
+        {
+          "name": "kind",
+          "value": "project-grant"
+        },
+        {
+          "name": "projectId"
+        },
+        {
+          "name": "environments",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/kms/issuers/{issuerId}/policies/{kind}/{policyKey}",
+      "id": "deleteKmsIssuerPolicy",
+      "summary": "Delete an issuer policy",
+      "tags": ["kms"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/kms/issuers/{issuerId}/policies/{kind}/{policyKey}",
+      "id": "updateKmsIssuerPolicy",
+      "summary": "Update an issuer policy",
+      "tags": ["kms"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/kms/issuers/{issuerId}/sign/message",
+      "id": "signKmsMessage",
+      "summary": "Sign a message",
+      "tags": ["kms"],
+      "body": [
+        {
+          "name": "message"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/kms/issuers/{issuerId}/sign/token",
+      "id": "signKmsToken",
+      "summary": "Sign a token",
+      "tags": ["kms"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/microfrontends/group",
+      "id": "createMicrofrontendsGroupWithApplications",
+      "summary": "Create a microfrontends group with applications",
+      "tags": ["microfrontends"],
+      "body": [
+        {
+          "name": "groupName"
+        },
+        {
+          "name": "defaultApp",
+          "type": "json"
+        },
+        {
+          "name": "otherApplications",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/microfrontends/groups",
+      "id": "getMicrofrontendsGroups",
+      "summary": "List microfrontends groups",
+      "tags": ["microfrontends"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/microfrontends/groups/{groupId}/projects",
+      "id": "getMicrofrontendsInGroup",
+      "summary": "List projects in a microfrontends group",
+      "tags": ["microfrontends"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/microfrontends/projects/{projectIdOrName}/production-mfe-config",
+      "id": "getMicrofrontendsConfigForProject",
+      "summary": "Get microfrontends config for a project",
+      "tags": ["microfrontends"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/microfrontends/{deploymentId}/config",
+      "id": "getMicrofrontendsConfig",
+      "summary": "Get microfrontends config for a deployment",
+      "tags": ["microfrontends"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/networking/privatelink/endpoints",
+      "id": "listPrivateLinkEndpoints",
+      "summary": "List PrivateLink endpoints",
+      "tags": ["networking"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/networking/privatelink/endpoints",
+      "id": "createPrivateLinkEndpoint",
+      "summary": "Create a PrivateLink endpoint",
+      "tags": ["networking"],
+      "body": [
+        {
+          "name": "projectId"
+        },
+        {
+          "name": "name"
+        },
+        {
+          "name": "vercelRegion"
+        },
+        {
+          "name": "awsServiceName"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/networking/privatelink/endpoints/{endpointId}",
+      "id": "deletePrivateLinkEndpoint",
+      "summary": "Delete a PrivateLink endpoint",
+      "tags": ["networking"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/networking/privatelink/endpoints/{endpointId}",
+      "id": "readPrivateLinkEndpoint",
+      "summary": "Read a PrivateLink endpoint",
+      "tags": ["networking"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/networking/privatelink/endpoints/{endpointId}",
+      "id": "updatePrivateLinkEndpoint",
+      "summary": "Update a PrivateLink endpoint",
+      "tags": ["networking"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/observability/manage/configuration/projects",
+      "id": "getObservabilityConfigurationProjects",
+      "summary": "Lists disabled Observability Plus projects",
+      "tags": ["observability"]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/observability/manage/configuration/projects/{projectIdOrName}",
+      "id": "updateObservabilityConfigurationProject",
+      "summary": "Updates a disabled Observability Plus project setting",
+      "tags": ["observability"],
+      "body": [
+        {
+          "name": "disabled",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organizations",
+      "id": "listOrganizations",
+      "summary": "List Organizations",
+      "tags": ["organizations"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organizations",
+      "id": "createOrganization",
+      "summary": "Create an Organization",
+      "tags": ["organizations"],
+      "body": [
+        {
+          "name": "slug"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organizations/{organizationId}",
+      "id": "getOrganization",
+      "summary": "Get an Organization",
+      "tags": ["organizations"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/organizations/{organizationId}",
+      "id": "updateOrganization",
+      "summary": "Update an Organization",
+      "tags": ["organizations"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organizations/{organizationId}/teams",
+      "id": "listOrganizationTeams",
+      "summary": "List Organization Teams",
+      "tags": ["organizations"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organizations/{organizationId}/teams",
+      "id": "addOrganizationTeam",
+      "summary": "Create or Add Team to Organization",
+      "tags": ["organizations"],
+      "body": [
+        {
+          "name": "mode",
+          "value": "link"
+        },
+        {
+          "name": "teamId"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/organizations/{organizationId}/teams/{targetTeamId}",
+      "id": "removeOrganizationTeam",
+      "summary": "Delete Team from Organization",
+      "tags": ["organizations"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/traces",
+      "id": "getProjectTrace",
+      "summary": "Get a project trace by request ID",
+      "tags": ["projects"],
+      "query": ["projectId", "requestId"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/traces/session",
+      "id": "createTraceSession",
+      "summary": "Create a trace session token for a deployment",
+      "tags": ["projects"],
+      "body": [
+        {
+          "name": "projectId"
+        },
+        {
+          "name": "hostname"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/projects/{idOrName}/avatar",
+      "id": "deleteProjectAvatar",
+      "summary": "Delete a project avatar",
+      "tags": ["projects"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{idOrName}/daemons",
+      "id": "getProjectBoxes",
+      "summary": "Get project daemons",
+      "tags": ["daemons"]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/projects/{idOrName}/daemons/{daemonName}/instances",
+      "id": "putProjectDaemonInstances",
+      "summary": "Override a project daemon's instance counts",
+      "tags": ["daemons"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{idOrName}/daemons/{daemonName}/instances/{instanceId}/restart",
+      "id": "restartProjectDaemonInstance",
+      "summary": "Force restart a project daemon instance",
+      "tags": ["daemons"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{idOrName}/domains/{domain}/move",
+      "id": "moveProjectDomain",
+      "summary": "Move a project domain",
+      "tags": ["projects"],
+      "body": [
+        {
+          "name": "projectId"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/projects/{idOrName}/env",
+      "id": "batchRemoveProjectEnv",
+      "summary": "Batch remove environment variables",
+      "tags": ["projects"],
+      "body": [
+        {
+          "name": "ids",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{idOrName}/env/{id}",
+      "id": "getProjectEnv",
+      "summary": "Retrieve the decrypted value of an environment variable of a project by id",
+      "tags": ["projects"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{idOrName}/members",
+      "id": "getProjectMembers",
+      "summary": "List project members",
+      "tags": ["projectMembers"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{idOrName}/members",
+      "id": "addProjectMember",
+      "summary": "Adds a new member to a project",
+      "tags": ["projectMembers"],
+      "body": [
+        {
+          "name": "role"
+        },
+        {
+          "name": "uid"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/projects/{idOrName}/members/{uid}",
+      "id": "removeProjectMember",
+      "summary": "Remove a Project Member",
+      "tags": ["projectMembers"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/{idOrName}/protection-bypass",
+      "id": "updateProjectProtectionBypass",
+      "summary": "Update Protection Bypass for Automation",
+      "tags": ["projects"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{idOrName}/rolling-release",
+      "id": "getRollingRelease",
+      "summary": "Get the active rolling release information for a project",
+      "tags": ["rolling-release"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{idOrName}/rolling-release/approve-stage",
+      "id": "approveRollingReleaseStage",
+      "summary": "Update the active rolling release to the next stage for a project",
+      "tags": ["rolling-release"],
+      "body": [
+        {
+          "name": "nextStageIndex",
+          "type": "number"
+        },
+        {
+          "name": "canaryDeploymentId"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{idOrName}/rolling-release/billing",
+      "id": "getRollingReleaseBillingStatus",
+      "summary": "Get rolling release billing status",
+      "tags": ["rolling-release"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{idOrName}/rolling-release/complete",
+      "id": "completeRollingRelease",
+      "summary": "Complete the rolling release for the project",
+      "tags": ["rolling-release"],
+      "body": [
+        {
+          "name": "canaryDeploymentId"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/projects/{idOrName}/rolling-release/config",
+      "id": "deleteRollingReleaseConfig",
+      "summary": "Delete rolling release configuration",
+      "tags": ["rolling-release"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{idOrName}/rolling-release/config",
+      "id": "getRollingReleaseConfig",
+      "summary": "Get rolling release configuration",
+      "tags": ["rolling-release"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/{idOrName}/rolling-release/config",
+      "id": "updateRollingReleaseConfig",
+      "summary": "Update the rolling release settings for the project",
+      "tags": ["rolling-release"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{idOrName}/rolling-release/start",
+      "id": "startRollingRelease",
+      "summary": "Start a rolling release for the project",
+      "tags": ["rolling-release"],
+      "body": [
+        {
+          "name": "canaryDeploymentId"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/{idOrName}/shared-connect-links",
+      "id": "updateStaticIps",
+      "summary": "Configures Static IPs for a project",
+      "tags": ["networking", "static-ips"],
+      "body": [
+        {
+          "name": "builds",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{idOrName}/token",
+      "id": "getProjectToken",
+      "summary": "Generate a project OIDC token",
+      "tags": ["projects"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/connections",
+      "id": "getFlagsProjectConnections",
+      "summary": "List flags project connections",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/connections",
+      "id": "createFlagsProjectConnection",
+      "summary": "Connect a project to the flags of this project",
+      "tags": ["feature-flags"],
+      "body": [
+        {
+          "name": "consumerProjectId"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/connections/{consumerProjectId}",
+      "id": "deleteFlagsProjectConnection",
+      "summary": "Disconnect a project from the flags of this project",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/flags",
+      "id": "createFlag",
+      "summary": "Create a flag",
+      "tags": ["feature-flags"],
+      "body": [
+        {
+          "name": "slug"
+        },
+        {
+          "name": "kind",
+          "type": "json"
+        },
+        {
+          "name": "environments",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/flags/{flagIdOrSlug}",
+      "id": "deleteFlag",
+      "summary": "Delete a flag",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/flags/{flagIdOrSlug}",
+      "id": "getFlag",
+      "summary": "Get a flag",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/flags/{flagIdOrSlug}",
+      "id": "updateFlag",
+      "summary": "Update a flag",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/flags/{flagIdOrSlug}/versions",
+      "id": "listFlagVersions",
+      "summary": "List flag versions",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/labels",
+      "id": "listFlagLabels",
+      "summary": "List attribute labels",
+      "tags": ["feature-flags"],
+      "query": ["entityKind", "attributeKey"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/labels/counts",
+      "id": "listFlagLabelCounts",
+      "summary": "List attribute label counts",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/labels/lookup",
+      "id": "lookupFlagLabels",
+      "summary": "Look up attribute labels",
+      "tags": ["feature-flags"],
+      "body": [
+        {
+          "name": "items",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/sdk-keys",
+      "id": "getSdkKeys",
+      "summary": "Get all SDK keys",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/sdk-keys",
+      "id": "createSdkKey",
+      "summary": "Create an SDK key",
+      "tags": ["feature-flags"],
+      "body": [
+        {
+          "name": "sdkKeyType"
+        },
+        {
+          "name": "environment"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/sdk-keys/{hashKey}",
+      "id": "deleteSdkKey",
+      "summary": "Delete an SDK key",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/segments",
+      "id": "listFlagSegments",
+      "summary": "List segments",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/segments",
+      "id": "createFlagSegment",
+      "summary": "Create a segment",
+      "tags": ["feature-flags"],
+      "body": [
+        {
+          "name": "slug"
+        },
+        {
+          "name": "label"
+        },
+        {
+          "name": "data",
+          "type": "json"
+        },
+        {
+          "name": "hint"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/segments/{segmentIdOrSlug}",
+      "id": "deleteFlagSegment",
+      "summary": "Delete a segment",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/segments/{segmentIdOrSlug}",
+      "id": "getFlagSegment",
+      "summary": "Get a segment",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/segments/{segmentIdOrSlug}",
+      "id": "updateFlagSegment",
+      "summary": "Update a segment",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/settings",
+      "id": "getFlagSettings",
+      "summary": "Get project flag settings",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/{projectIdOrName}/feature-flags/settings",
+      "id": "updateFlagSettings",
+      "summary": "Update project flag settings",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/deployments/{deploymentId}/runtime-logs",
+      "id": "getRuntimeLogs",
+      "summary": "Get logs for a deployment",
+      "tags": ["logs"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/{projectId}/microfrontends",
+      "id": "updateMicrofrontends",
+      "summary": "Update the microfrontends settings",
+      "tags": ["projects"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/pause",
+      "id": "pauseProject",
+      "summary": "Pause a project",
+      "tags": ["projects"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/promote/aliases",
+      "id": "listPromoteAliases",
+      "summary": "Gets a list of aliases with status for the current promote",
+      "tags": ["projects"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/rollback/{deploymentId}",
+      "id": "requestRollback",
+      "summary": "Point production traffic to a previous production deployment by ID",
+      "tags": ["projects"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/{projectId}/rollback/{deploymentId}/update-description",
+      "id": "updateProjectsByProjectIdRollbackByDeploymentIdUpdateDescription",
+      "summary": "Updates the description for a rollback",
+      "tags": ["projects"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/projects/{projectId}/routes",
+      "id": "deleteRoutes",
+      "summary": "Delete routing rules",
+      "tags": ["project-routes"],
+      "body": [
+        {
+          "name": "routeIds",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/routes",
+      "id": "getRoutes",
+      "summary": "Get project routing rules",
+      "tags": ["project-routes"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/routes",
+      "id": "addRoute",
+      "summary": "Add a routing rule",
+      "tags": ["project-routes"],
+      "body": [
+        {
+          "name": "route",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/projects/{projectId}/routes",
+      "id": "stageRoutes",
+      "summary": "Stage routing rules",
+      "tags": ["project-routes"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/routes/generate",
+      "id": "generateRoute",
+      "summary": "Generate a routing rule from natural language",
+      "tags": ["project-routes"],
+      "body": [
+        {
+          "name": "prompt"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/routes/versions",
+      "id": "getRouteVersions",
+      "summary": "Get routing rule version history",
+      "tags": ["project-routes"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/routes/versions",
+      "id": "updateRouteVersions",
+      "summary": "Promote, restore, or discard a routing rule version",
+      "tags": ["project-routes"],
+      "body": [
+        {
+          "name": "id"
+        },
+        {
+          "name": "action"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/{projectId}/routes/{routeId}",
+      "id": "editRoute",
+      "summary": "Edit a routing rule",
+      "tags": ["project-routes"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/unpause",
+      "id": "unpauseProject",
+      "summary": "Unpause a project",
+      "tags": ["projects"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/query/web-analytics/events/aggregate",
+      "id": "aggregateEvents",
+      "summary": "Aggregates custom events",
+      "tags": ["web-analytics"],
+      "query": ["projectId", "by", "since", "until"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/query/web-analytics/events/count",
+      "id": "countEvents",
+      "summary": "Counts custom events",
+      "tags": ["web-analytics"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/query/web-analytics/visits/aggregate",
+      "id": "aggregatePageviews",
+      "summary": "Aggregates page views",
+      "tags": ["web-analytics"],
+      "query": ["projectId", "by", "since", "until"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/query/web-analytics/visits/count",
+      "id": "countPageviews",
+      "summary": "Counts page views",
+      "tags": ["web-analytics"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/registrar/domains/availability",
+      "id": "getBulkAvailability",
+      "summary": "Get availability for multiple domains",
+      "tags": ["domains-registrar"],
+      "body": [
+        {
+          "name": "domains",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/registrar/domains/buy",
+      "id": "buyDomains",
+      "summary": "Buy multiple domains",
+      "tags": ["domains-registrar"],
+      "body": [
+        {
+          "name": "domains",
+          "type": "json"
+        },
+        {
+          "name": "contactInformation",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/registrar/domains/price",
+      "id": "getBulkPrice",
+      "summary": "Get price data for multiple domains",
+      "tags": ["domains-registrar"],
+      "body": [
+        {
+          "name": "domains",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/registrar/domains/search",
+      "id": "searchDomains",
+      "summary": "Get Domain Availability and Pricing",
+      "tags": ["domains-registrar"],
+      "body": [
+        {
+          "name": "domains",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/registrar/domains/{domain}/auth-code",
+      "id": "getDomainAuthCode",
+      "summary": "Get the auth code for a domain",
+      "tags": ["domains-registrar"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/registrar/domains/{domain}/auto-renew",
+      "id": "updateDomainAutoRenew",
+      "summary": "Update auto-renew for a domain",
+      "tags": ["domains-registrar"],
+      "body": [
+        {
+          "name": "autoRenew",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/registrar/domains/{domain}/availability",
+      "id": "getDomainAvailability",
+      "summary": "Get availability for a domain",
+      "tags": ["domains-registrar"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/registrar/domains/{domain}/buy",
+      "id": "buySingleDomain",
+      "summary": "Buy a domain",
+      "tags": ["domains-registrar"],
+      "body": [
+        {
+          "name": "autoRenew",
+          "type": "boolean"
+        },
+        {
+          "name": "years",
+          "type": "number"
+        },
+        {
+          "name": "expectedPrice",
+          "type": "number"
+        },
+        {
+          "name": "contactInformation",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/registrar/domains/{domain}/contact-info/schema",
+      "id": "getContactInfoSchema",
+      "summary": "Get contact info schema",
+      "tags": ["domains-registrar"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/registrar/domains/{domain}/contact-verification",
+      "id": "getDomainContactVerification",
+      "summary": "Get contact verification status for a domain",
+      "tags": ["domains-registrar"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/registrar/domains/{domain}/nameservers",
+      "id": "updateDomainNameservers",
+      "summary": "Update nameservers for a domain",
+      "tags": ["domains-registrar"],
+      "body": [
+        {
+          "name": "nameservers",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/registrar/domains/{domain}/price",
+      "id": "getDomainPrice",
+      "summary": "Get price data for a domain",
+      "tags": ["domains-registrar"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/registrar/domains/{domain}/renew",
+      "id": "renewDomain",
+      "summary": "Renew a domain",
+      "tags": ["domains-registrar"],
+      "body": [
+        {
+          "name": "years",
+          "type": "number"
+        },
+        {
+          "name": "expectedPrice",
+          "type": "number"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/registrar/domains/{domain}/transfer",
+      "id": "getDomainTransferIn",
+      "summary": "Get a domain's transfer status",
+      "tags": ["domains-registrar"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/registrar/domains/{domain}/transfer",
+      "id": "transferInDomain",
+      "summary": "Transfer-in a domain",
+      "tags": ["domains-registrar"],
+      "body": [
+        {
+          "name": "authCode"
+        },
+        {
+          "name": "autoRenew",
+          "type": "boolean"
+        },
+        {
+          "name": "years",
+          "type": "number"
+        },
+        {
+          "name": "expectedPrice",
+          "type": "number"
+        },
+        {
+          "name": "contactInformation",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/registrar/orders/{orderId}",
+      "id": "getOrder",
+      "summary": "Get a domain order",
+      "tags": ["domains-registrar"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/registrar/tlds/supported",
+      "id": "getSupportedTlds",
+      "summary": "Get supported TLDs",
+      "tags": ["domains-registrar"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/registrar/tlds/{tld}",
+      "id": "getTld",
+      "summary": "Get TLD",
+      "tags": ["domains-registrar"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/registrar/tlds/{tld}/price",
+      "id": "getTldPrice",
+      "summary": "Get TLD price data",
+      "tags": ["domains-registrar"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/security/attack-mode",
+      "id": "updateAttackChallengeMode",
+      "summary": "Update Attack Challenge mode",
+      "tags": ["security"],
+      "body": [
+        {
+          "name": "projectId"
+        },
+        {
+          "name": "attackModeEnabled",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/security/firewall/attack-status",
+      "id": "getActiveAttackStatus",
+      "summary": "Read active attack data",
+      "tags": ["security"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/security/firewall/bypass",
+      "id": "removeBypassIp",
+      "summary": "Remove System Bypass Rule",
+      "tags": ["security"],
+      "query": ["projectId"],
+      "body": [
+        {
+          "name": "domain"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/security/firewall/bypass",
+      "id": "getBypassIp",
+      "summary": "Read System Bypass",
+      "tags": ["security"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/security/firewall/bypass",
+      "id": "addBypassIp",
+      "summary": "Create System Bypass Rule",
+      "tags": ["security"],
+      "query": ["projectId"],
+      "body": [
+        {
+          "name": "domain"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/security/firewall/bypass/rules",
+      "id": "deleteConditionalBypass",
+      "summary": "Delete conditional firewall bypass",
+      "tags": ["security"],
+      "query": ["projectId", "domain"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/security/firewall/bypass/rules",
+      "id": "getConditionalBypass",
+      "summary": "Get conditional firewall bypasses",
+      "tags": ["security"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/security/firewall/bypass/rules",
+      "id": "createConditionalBypass",
+      "summary": "Create conditional firewall bypass",
+      "tags": ["security"],
+      "query": ["projectId"],
+      "body": [
+        {
+          "name": "domain"
+        },
+        {
+          "name": "conditionGroup",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/security/firewall/bypass/rules",
+      "id": "updateConditionalBypass",
+      "summary": "Update conditional firewall bypass",
+      "tags": ["security"],
+      "query": ["projectId"],
+      "body": [
+        {
+          "name": "domain"
+        },
+        {
+          "name": "conditionGroup",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/security/firewall/config",
+      "id": "getSecurityFirewallConfig",
+      "summary": "Returns activated WAF config",
+      "tags": ["security"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/security/firewall/config",
+      "id": "updateFirewallConfig",
+      "summary": "Update Firewall Configuration",
+      "tags": ["security"],
+      "query": ["projectId"],
+      "body": [
+        {
+          "name": "action"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/security/firewall/config",
+      "id": "putFirewallConfig",
+      "summary": "Put Firewall Configuration",
+      "tags": ["security"],
+      "query": ["projectId"],
+      "body": [
+        {
+          "name": "firewallEnabled",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/security/firewall/config/generate-rule",
+      "id": "generateFirewallRule",
+      "summary": "Generate a firewall rule from natural language",
+      "tags": ["security"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/security/firewall/config/{configVersion}",
+      "id": "deleteSecurityFirewallConfigByConfigVersion",
+      "summary": "Returns activated WAF config",
+      "tags": ["security"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/security/firewall/config/{configVersion}",
+      "id": "getFirewallConfig",
+      "summary": "Read Firewall Configuration",
+      "tags": ["security"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/security/firewall/config/{configVersion}/activate",
+      "id": "createSecurityFirewallConfigByConfigVersionActivate",
+      "summary": "Returns activated WAF config",
+      "tags": ["security"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/security/firewall/events",
+      "id": "getSecurityFirewallEvents",
+      "summary": "Read Firewall Actions by Project",
+      "tags": ["security"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/security/firewall/events/summary",
+      "id": "getSecurityFirewallEventsSummary",
+      "summary": "Read Firewall Actions Summary by Project",
+      "tags": ["security"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/storage/stores/integration/direct",
+      "id": "createIntegrationStoreDirect",
+      "summary": "Create integration store (free and paid plans)",
+      "tags": ["integrations"],
+      "body": [
+        {
+          "name": "name"
+        },
+        {
+          "name": "integrationConfigurationId"
+        },
+        {
+          "name": "integrationProductIdOrSlug"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/teams",
+      "id": "createTeam",
+      "summary": "Create a Team",
+      "tags": ["teams"],
+      "body": [
+        {
+          "name": "slug"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/teams/{teamId}",
+      "id": "deleteTeam",
+      "summary": "Delete a Team",
+      "tags": ["teams"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/teams/{teamId}/dsync-roles",
+      "id": "postTeamDsyncRoles",
+      "summary": "Update Team Directory Sync Role Mappings",
+      "tags": ["teams"],
+      "body": [
+        {
+          "name": "roles",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/teams/{teamId}/feature-flags/settings",
+      "id": "listTeamFlagSettings",
+      "summary": "List team project flag settings",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/teams/{teamId}/invites/{inviteId}",
+      "id": "deleteTeamInviteCode",
+      "summary": "Delete a Team invite code",
+      "tags": ["teams"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/teams/{teamId}/members/teams/join",
+      "id": "joinTeam",
+      "summary": "Join a team",
+      "tags": ["teams"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/teams/{teamId}/members/{uid}",
+      "id": "removeTeamMember",
+      "summary": "Remove a Team Member",
+      "tags": ["teams"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/teams/{teamId}/members/{uid}",
+      "id": "updateTeamMember",
+      "summary": "Update a Team Member",
+      "tags": ["teams"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/teams/{teamId}/microfrontends/{groupId}",
+      "id": "deleteMicrofrontendsGroup",
+      "summary": "Delete a microfrontends group",
+      "tags": ["teams"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/teams/{teamId}/microfrontends/{groupId}",
+      "id": "updateMicrofrontendsGroup",
+      "summary": "Update a microfrontends group",
+      "tags": ["teams"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/teams/{teamId}/request",
+      "id": "requestAccessToTeam",
+      "summary": "Request access to a team",
+      "tags": ["teams"],
+      "body": [
+        {
+          "name": "joinedFrom",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/teams/{teamId}/request/{userId}",
+      "id": "getTeamAccessRequest",
+      "summary": "Get access request status",
+      "tags": ["teams"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/user",
+      "id": "requestDelete",
+      "summary": "Delete User Account",
+      "tags": ["user"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vcr/repository",
+      "id": "listRepositories",
+      "summary": "List repositories",
+      "tags": ["vcr"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/vcr/repository",
+      "id": "createRepository",
+      "summary": "Create a repository",
+      "tags": ["vcr"],
+      "body": [
+        {
+          "name": "projectId"
+        },
+        {
+          "name": "name"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/vcr/repository/{idOrName}",
+      "id": "deleteRepository",
+      "summary": "Delete a repository",
+      "tags": ["vcr"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vcr/repository/{idOrName}",
+      "id": "getRepository",
+      "summary": "Get a repository",
+      "tags": ["vcr"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vcr/repository/{idOrName}/images",
+      "id": "listRepositoryImages",
+      "summary": "List repository images",
+      "tags": ["vcr"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vcr/repository/{idOrName}/images/{imageIdOrDigest}",
+      "id": "getRepositoryImage",
+      "summary": "Get a repository image",
+      "tags": ["vcr"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/vcr/repository/{idOrName}/images/{imageId}",
+      "id": "deleteRepositoryImage",
+      "summary": "Delete a repository image",
+      "tags": ["vcr"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/vcr/repository/{idOrName}/permissions",
+      "id": "removeRepositoryPermission",
+      "summary": "Remove a repository permission",
+      "tags": ["vcr"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vcr/repository/{idOrName}/permissions",
+      "id": "listRepositoryPermissions",
+      "summary": "List repository permissions",
+      "tags": ["vcr"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/vcr/repository/{idOrName}/permissions",
+      "id": "addRepositoryPermission",
+      "summary": "Add a repository permission",
+      "tags": ["vcr"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/vcr/repository/{idOrName}/permissions/all",
+      "id": "clearRepositoryPermissions",
+      "summary": "Clear all repository permissions",
+      "tags": ["vcr"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vcr/repository/{idOrName}/tags",
+      "id": "listRepositoryTags",
+      "summary": "List repository tags",
+      "tags": ["vcr"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vcr/repository/{idOrName}/tags/{tag}",
+      "id": "getRepositoryTag",
+      "summary": "Get a repository tag",
+      "tags": ["vcr"],
+      "query": ["projectId"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts",
+      "id": "listVercelCiInvocationAttempts",
+      "summary": "List all attempts for an invocation",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts/{attempt}",
+      "id": "getVercelCiInvocation",
+      "summary": "Get a specific invocation attempt",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts/{attempt}/job-definitions",
+      "id": "listVercelCiJobDefinitions",
+      "summary": "List job definitions for an invocation attempt",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts/{attempt}/job-definitions/{jobDefinitionId}",
+      "id": "getVercelCiJobDefinition",
+      "summary": "Get a specific job definition",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts/{attempt}/job-definitions/{jobDefinitionId}/runs",
+      "id": "listVercelCiJobRuns",
+      "summary": "List all runs for a job definition",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts/{attempt}/job-definitions/{jobDefinitionId}/runs/{runAttempt}",
+      "id": "getVercelCiJobRun",
+      "summary": "Get a specific job run attempt",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts/{attempt}/job-definitions/{jobDefinitionId}/runs/{runAttempt}/logs",
+      "id": "getVercelCiJobRunLogs",
+      "summary": "Get log lines for a specific job run attempt",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts/{attempt}/job-definitions/{jobDefinitionId}/runs/{runAttempt}/task-definitions",
+      "id": "listVercelCiTaskDefinitions",
+      "summary": "List all task definitions for a job run",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts/{attempt}/job-definitions/{jobDefinitionId}/runs/{runAttempt}/task-definitions/{taskDefinitionId}/runs/{taskRunAttempt}/logs",
+      "id": "getVercelCiTaskRunLogs",
+      "summary": "Get log lines for a specific task run attempt",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts/{attempt}/job-definitions/{jobDefinitionId}/runs/{runAttempt}/task-runs",
+      "id": "listVercelCiTaskRuns",
+      "summary": "List task runs for a job run",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts/{attempt}/logs",
+      "id": "getVercelCiInvocationLogs",
+      "summary": "Get log lines for an invocation attempt",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts/{attempt}/retry",
+      "id": "retryVercelCiInvocation",
+      "summary": "Retry a terminal Vercel CI invocation attempt",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/attempts/{attempt}/task-logs",
+      "id": "getVercelCiTaskLogs",
+      "summary": "Get log lines for the tasks of an invocation attempt",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/invocations/{invocationId}/tree",
+      "id": "getVercelCiInvocationTree",
+      "summary": "Get an invocation with its jobs and tasks",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/log-search",
+      "id": "searchVercelCiLogs",
+      "summary": "Search the task logs of several invocation attempts",
+      "tags": ["vercel-ci"],
+      "query": ["invocation", "search"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/repository-settings",
+      "id": "getVercelCiRepositorySettings",
+      "summary": "Get Vercel CI settings for a connected repository",
+      "tags": ["vercel-ci"],
+      "query": ["provider", "organizationId", "repository"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/vercel-ci/repository-settings",
+      "id": "updateVercelCiRepositorySettings",
+      "summary": "Enable or disable Vercel CI for a connected repository",
+      "tags": ["vercel-ci"],
+      "query": ["provider", "organizationId", "repository"],
+      "body": [
+        {
+          "name": "ciEnabled",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/vercel-ci/task-analyses",
+      "id": "createVercelCiTaskAnalysis",
+      "summary": "Start an asynchronous Vercel CI task analysis",
+      "tags": ["vercel-ci"],
+      "body": [
+        {
+          "name": "owner"
+        },
+        {
+          "name": "repo"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/task-analyses/{analysisId}",
+      "id": "getVercelCiTaskAnalysis",
+      "summary": "Get the current status of a Vercel CI task analysis",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/vercel-ci/task-analyses/{analysisId}/pull-request",
+      "id": "createVercelCiTaskConfigurationPullRequest",
+      "summary": "Create a GitHub pull request that adds Vercel CI tags for the completed analysis",
+      "tags": ["vercel-ci"],
+      "body": [
+        {
+          "name": "tasks",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vercel-ci/task-analyses/{analysisId}/tasks",
+      "id": "listVercelCiTaskAnalysisTasks",
+      "summary": "List discovered tasks for a completed Vercel CI task analysis",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/webhooks",
+      "id": "getWebhooks",
+      "summary": "Get a list of webhooks",
+      "tags": ["webhooks"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/webhooks",
+      "id": "createWebhook",
+      "summary": "Creates a webhook",
+      "tags": ["webhooks"],
+      "body": [
+        {
+          "name": "url"
+        },
+        {
+          "name": "events",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/webhooks/{id}",
+      "id": "deleteWebhook",
+      "summary": "Deletes a webhook",
+      "tags": ["webhooks"]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/webhooks/{id}",
+      "id": "getWebhook",
+      "summary": "Get a webhook",
+      "tags": ["webhooks"]
+    },
+    {
+      "method": "GET",
+      "path": "/v10/projects",
+      "id": "getProjects",
+      "summary": "Retrieve a list of projects",
+      "tags": ["projects"]
+    },
+    {
+      "method": "POST",
+      "path": "/v10/projects/{idOrName}/domains",
+      "id": "addProjectDomain",
+      "summary": "Add a domain to a project",
+      "tags": ["projects"],
+      "body": [
+        {
+          "name": "name"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v10/projects/{idOrName}/env",
+      "id": "filterProjectEnvs",
+      "summary": "Retrieve the environment variables of a project by id or name",
+      "tags": ["projects"]
+    },
+    {
+      "method": "POST",
+      "path": "/v10/projects/{idOrName}/env",
+      "id": "createProjectEnv",
+      "summary": "Create one or more environment variables",
+      "tags": ["projects"],
+      "body": [
+        {
+          "name": "key"
+        },
+        {
+          "name": "value"
+        },
+        {
+          "name": "type"
+        },
+        {
+          "name": "target",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v10/projects/{projectId}/promote/{deploymentId}",
+      "id": "requestPromote",
+      "summary": "Point production traffic to a given deployment",
+      "tags": ["projects"]
+    },
+    {
+      "method": "POST",
+      "path": "/v11/projects",
+      "id": "createProject",
+      "summary": "Create a new project",
+      "tags": ["projects"],
+      "body": [
+        {
+          "name": "name"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v12/deployments/{id}/cancel",
+      "id": "cancelDeployment",
+      "summary": "Cancel a deployment",
+      "tags": ["deployments"]
+    },
+    {
+      "method": "POST",
+      "path": "/v13/deployments",
+      "id": "createDeployment",
+      "summary": "Create a new deployment",
+      "tags": ["deployments"],
+      "body": [
+        {
+          "name": "name"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v13/deployments/{idOrUrl}",
+      "id": "getDeployment",
+      "summary": "Get a deployment by ID or URL",
+      "tags": ["deployments"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v13/deployments/{id}",
+      "id": "deleteDeployment",
+      "summary": "Delete a Deployment",
+      "tags": ["deployments"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/",
+      "id": "getRoot",
+      "summary": "Check registry API version support",
+      "tags": ["vcr"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/aliases/{aliasId}",
+      "id": "deleteAlias",
+      "summary": "Delete an Alias",
+      "tags": ["aliases"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/connect/connectors",
+      "id": "listConnectors",
+      "summary": "List connectors",
+      "tags": ["connect"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v2/connect/connectors/{connector}",
+      "id": "updateConnector",
+      "summary": "Update a connector",
+      "tags": ["connect"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/connect/connectors/{connector}/projects",
+      "id": "listConnectorProjectConnections",
+      "summary": "List projects for a connector",
+      "tags": ["connect"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/connect/projects/{projectId}/connectors",
+      "id": "listProjectConnectorConnections",
+      "summary": "List connectors for a project",
+      "tags": ["connect"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/deployments/{deploymentId}/check-runs",
+      "id": "listDeploymentCheckRuns",
+      "summary": "List check runs for a deployment",
+      "tags": ["checks-v2"]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/deployments/{deploymentId}/check-runs",
+      "id": "createDeploymentCheckRun",
+      "summary": "Create a check run",
+      "tags": ["checks-v2"],
+      "body": [
+        {
+          "name": "checkId"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/deployments/{deploymentId}/check-runs/{checkRunId}",
+      "id": "getDeploymentCheckRun",
+      "summary": "Get a check run",
+      "tags": ["checks-v2"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v2/deployments/{deploymentId}/check-runs/{checkRunId}",
+      "id": "updateDeploymentCheckRun",
+      "summary": "Update a check run",
+      "tags": ["checks-v2"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/deployments/{id}/aliases",
+      "id": "listDeploymentAliases",
+      "summary": "List Deployment Aliases",
+      "tags": ["aliases"]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/deployments/{id}/aliases",
+      "id": "assignAlias",
+      "summary": "Assign an Alias",
+      "tags": ["aliases"]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/domains/{domain}/records",
+      "id": "createRecord",
+      "summary": "Create a DNS record",
+      "tags": ["dns"],
+      "body": [
+        {
+          "name": "type",
+          "value": "CNAME"
+        },
+        {
+          "name": "name"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/domains/{domain}/records/{recordId}",
+      "id": "removeRecord",
+      "summary": "Delete a DNS record",
+      "tags": ["dns"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/projects/{projectIdOrName}/checks",
+      "id": "listProjectChecks",
+      "summary": "List all checks for a project",
+      "tags": ["checks-v2"]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/projects/{projectIdOrName}/checks",
+      "id": "createProjectCheck",
+      "summary": "Create a check",
+      "tags": ["checks-v2"],
+      "body": [
+        {
+          "name": "name"
+        },
+        {
+          "name": "requires"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/projects/{projectIdOrName}/checks/{checkId}",
+      "id": "deleteProjectCheck",
+      "summary": "Delete a check",
+      "tags": ["checks-v2"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/projects/{projectIdOrName}/checks/{checkId}",
+      "id": "getProjectCheck",
+      "summary": "Get a check",
+      "tags": ["checks-v2"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v2/projects/{projectIdOrName}/checks/{checkId}",
+      "id": "updateProjectCheck",
+      "summary": "Update a check",
+      "tags": ["checks-v2"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/projects/{projectIdOrName}/checks/{checkId}/runs",
+      "id": "listCheckRuns",
+      "summary": "List runs for a check",
+      "tags": ["checks-v2"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/projects/{projectIdOrName}/feature-flags/flags",
+      "id": "listFlagsV2",
+      "summary": "List flags",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/sandboxes",
+      "id": "listNamedSandboxes",
+      "summary": "List sandboxes",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/sandboxes/sessions",
+      "id": "listSessions",
+      "summary": "List sessions",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/sandboxes/sessions/{sessionId}",
+      "id": "getSession",
+      "summary": "Get a session",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/sandboxes/sessions/{sessionId}/cmd",
+      "id": "listSessionCommands",
+      "summary": "List commands",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/sandboxes/sessions/{sessionId}/cmd",
+      "id": "runSessionCommand",
+      "summary": "Execute a command",
+      "tags": ["sandboxes"],
+      "body": [
+        {
+          "name": "command"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/sandboxes/sessions/{sessionId}/cmd/{cmdId}",
+      "id": "getSessionCommand",
+      "summary": "Get a command",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/sandboxes/sessions/{sessionId}/cmd/{cmdId}/kill",
+      "id": "killSessionCommand",
+      "summary": "Kill a command",
+      "tags": ["sandboxes"],
+      "body": [
+        {
+          "name": "signal",
+          "type": "number"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/sandboxes/sessions/{sessionId}/cmd/{cmdId}/logs",
+      "id": "getSessionCommandLogs",
+      "summary": "Stream command logs",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/sandboxes/sessions/{sessionId}/cmd/{cmdId}/stdin",
+      "id": "writeSessionCommandStdin",
+      "summary": "Write to command stdin",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/sandboxes/sessions/{sessionId}/extend-timeout",
+      "id": "extendSessionTimeout",
+      "summary": "Extend session timeout",
+      "tags": ["sandboxes"],
+      "body": [
+        {
+          "name": "duration",
+          "type": "number"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/sandboxes/sessions/{sessionId}/fs/mkdir",
+      "id": "createSessionDirectory",
+      "summary": "Create a directory",
+      "tags": ["sandboxes"],
+      "body": [
+        {
+          "name": "path"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/sandboxes/sessions/{sessionId}/fs/read",
+      "id": "readSessionFile",
+      "summary": "Read a file",
+      "tags": ["sandboxes"],
+      "body": [
+        {
+          "name": "path"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/sandboxes/sessions/{sessionId}/fs/write",
+      "id": "writeSessionFiles",
+      "summary": "Write files",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/sandboxes/sessions/{sessionId}/network-policy",
+      "id": "updateSessionNetworkPolicy",
+      "summary": "Update network policy",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/sandboxes/sessions/{sessionId}/stop",
+      "id": "stopSession",
+      "summary": "Stop a session",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/sandboxes/snapshots",
+      "id": "listSessionSnapshots",
+      "summary": "List snapshots",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/sandboxes/snapshots/{snapshotId}",
+      "id": "deleteSessionSnapshot",
+      "summary": "Delete a snapshot",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/sandboxes/snapshots/{snapshotId}",
+      "id": "getSessionSnapshot",
+      "summary": "Get a snapshot",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/sandboxes/{name}",
+      "id": "deleteSandbox",
+      "summary": "Delete a sandbox",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/sandboxes/{name}",
+      "id": "getNamedSandbox",
+      "summary": "Get a named sandbox",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v2/sandboxes/{name}",
+      "id": "updateSandbox",
+      "summary": "Update a sandbox",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/teams",
+      "id": "getTeams",
+      "summary": "List all teams",
+      "tags": ["teams"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/teams/{teamId}",
+      "id": "getTeam",
+      "summary": "Get a Team",
+      "tags": ["teams"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v2/teams/{teamId}",
+      "id": "patchTeam",
+      "summary": "Update a Team",
+      "tags": ["teams"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/teams/{teamId}/feature-flags/flags",
+      "id": "listTeamFlagsV2",
+      "summary": "List all flags for a team",
+      "tags": ["feature-flags"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/user",
+      "id": "getAuthUser",
+      "summary": "Get the User",
+      "tags": ["user"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/vercel-ci/branches",
+      "id": "listVercelCiBranches",
+      "summary": "List Vercel CI branch suggestions for a team",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/vercel-ci/invocations",
+      "id": "listVercelCiInvocations",
+      "summary": "List invocations for a team, optionally filtered by repository and invocation metadata",
+      "tags": ["vercel-ci"]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/{teamSlug}/{projectSlug}/{repositoryName}/blobs/uploads/",
+      "id": "createByTeamSlugByProjectSlugByRepositoryNameBlobsUploads",
+      "summary": "Start a blob upload",
+      "tags": ["vcr"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/{teamSlug}/{projectSlug}/{repositoryName}/blobs/uploads/{uuid}",
+      "id": "deleteByTeamSlugByProjectSlugByRepositoryNameBlobsUploadsByUuid",
+      "summary": "Cancel a blob upload",
+      "tags": ["vcr"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/{teamSlug}/{projectSlug}/{repositoryName}/blobs/uploads/{uuid}",
+      "id": "getByTeamSlugByProjectSlugByRepositoryNameBlobsUploadsByUuid",
+      "summary": "Get blob upload status",
+      "tags": ["vcr"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v2/{teamSlug}/{projectSlug}/{repositoryName}/blobs/uploads/{uuid}",
+      "id": "updateByTeamSlugByProjectSlugByRepositoryNameBlobsUploadsByUuid",
+      "summary": "Upload a blob chunk",
+      "tags": ["vcr"]
+    },
+    {
+      "method": "PUT",
+      "path": "/v2/{teamSlug}/{projectSlug}/{repositoryName}/blobs/uploads/{uuid}",
+      "id": "replaceByTeamSlugByProjectSlugByRepositoryNameBlobsUploadsByUuid",
+      "summary": "Complete a blob upload",
+      "tags": ["vcr"],
+      "query": ["digest"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/{teamSlug}/{projectSlug}/{repositoryName}/blobs/{digest}",
+      "id": "deleteByTeamSlugByProjectSlugByRepositoryNameBlobsByDigest",
+      "summary": "Delete a blob",
+      "tags": ["vcr"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/{teamSlug}/{projectSlug}/{repositoryName}/blobs/{digest}",
+      "id": "getByTeamSlugByProjectSlugByRepositoryNameBlobsByDigest",
+      "summary": "Download a blob",
+      "tags": ["vcr"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/{teamSlug}/{projectSlug}/{repositoryName}/manifests/{reference}",
+      "id": "deleteByTeamSlugByProjectSlugByRepositoryNameManifestsByReference",
+      "summary": "Delete an image manifest",
+      "tags": ["vcr"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/{teamSlug}/{projectSlug}/{repositoryName}/manifests/{reference}",
+      "id": "getByTeamSlugByProjectSlugByRepositoryNameManifestsByReference",
+      "summary": "Pull an image manifest",
+      "tags": ["vcr"]
+    },
+    {
+      "method": "PUT",
+      "path": "/v2/{teamSlug}/{projectSlug}/{repositoryName}/manifests/{reference}",
+      "id": "replaceByTeamSlugByProjectSlugByRepositoryNameManifestsByReference",
+      "summary": "Push an image manifest",
+      "tags": ["vcr"]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/{teamSlug}/{projectSlug}/{repositoryName}/tags/list",
+      "id": "getByTeamSlugByProjectSlugByRepositoryNameTagsList",
+      "summary": "List image tags",
+      "tags": ["vcr"]
+    },
+    {
+      "method": "GET",
+      "path": "/v3/deployments/{idOrUrl}/events",
+      "id": "getDeploymentEvents",
+      "summary": "Get deployment events",
+      "tags": ["deployments"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v3/domains/{domain}",
+      "id": "patchDomain",
+      "summary": "Update or move apex domain",
+      "tags": ["domains"]
+    },
+    {
+      "method": "GET",
+      "path": "/v3/events",
+      "id": "listUserEvents",
+      "summary": "List User Events",
+      "tags": ["user"]
+    },
+    {
+      "method": "POST",
+      "path": "/v3/sandboxes/sessions/{sessionId}/snapshot",
+      "id": "createSandboxesSessionsBySessionIdSnapshotV3",
+      "summary": "Create a snapshot",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "POST",
+      "path": "/v3/sandboxes/{name}/fork",
+      "id": "createSandboxesByNameForkV3",
+      "summary": "Fork a named sandbox",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "GET",
+      "path": "/v3/teams/{teamId}/members",
+      "id": "getTeamMembers",
+      "summary": "List team members",
+      "tags": ["teams"]
+    },
+    {
+      "method": "POST",
+      "path": "/v3/user/tokens",
+      "id": "createAuthToken",
+      "summary": "Create an Auth Token",
+      "tags": ["authentication"],
+      "body": [
+        {
+          "name": "name"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v3/user/tokens/{tokenId}",
+      "id": "deleteAuthToken",
+      "summary": "Delete an authentication token",
+      "tags": ["authentication"]
+    },
+    {
+      "method": "GET",
+      "path": "/v4/aliases",
+      "id": "listAliases",
+      "summary": "List aliases",
+      "tags": ["aliases"]
+    },
+    {
+      "method": "GET",
+      "path": "/v4/aliases/{idOrAlias}",
+      "id": "getAlias",
+      "summary": "Get an Alias",
+      "tags": ["aliases"]
+    },
+    {
+      "method": "POST",
+      "path": "/v4/sandboxes",
+      "id": "createSandboxesV4",
+      "summary": "Create a named sandbox",
+      "tags": ["sandboxes"]
+    },
+    {
+      "method": "GET",
+      "path": "/v5/domains",
+      "id": "getDomains",
+      "summary": "List all the domains",
+      "tags": ["domains"]
+    },
+    {
+      "method": "GET",
+      "path": "/v5/domains/{domain}",
+      "id": "getDomain",
+      "summary": "Get Information for a Single Domain",
+      "tags": ["domains"]
+    },
+    {
+      "method": "GET",
+      "path": "/v5/domains/{domain}/records",
+      "id": "getRecords",
+      "summary": "List existing DNS records",
+      "tags": ["dns"]
+    },
+    {
+      "method": "GET",
+      "path": "/v5/user/tokens/{tokenId}",
+      "id": "getAuthToken",
+      "summary": "Get Auth Token Metadata",
+      "tags": ["authentication"]
+    },
+    {
+      "method": "GET",
+      "path": "/v6/deployments/{id}/files",
+      "id": "listDeploymentFiles",
+      "summary": "List Deployment Files",
+      "tags": ["deployments"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v6/domains/{domain}",
+      "id": "deleteDomain",
+      "summary": "Remove a domain by name",
+      "tags": ["domains"]
+    },
+    {
+      "method": "GET",
+      "path": "/v6/domains/{domain}/config",
+      "id": "getDomainConfig",
+      "summary": "Get a Domain's configuration",
+      "tags": ["domains"]
+    },
+    {
+      "method": "GET",
+      "path": "/v6/user/tokens",
+      "id": "listAuthTokens",
+      "summary": "List Auth Tokens",
+      "tags": ["authentication"]
+    },
+    {
+      "method": "GET",
+      "path": "/v7/deployments",
+      "id": "getDeployments",
+      "summary": "List deployments",
+      "tags": ["deployments"]
+    },
+    {
+      "method": "POST",
+      "path": "/v7/domains",
+      "id": "createOrTransferDomain",
+      "summary": "Add an existing domain to the Vercel platform",
+      "tags": ["domains"],
+      "body": [
+        {
+          "name": "name"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v8/artifacts",
+      "id": "deleteAllArtifacts",
+      "summary": "Delete all cache artifacts",
+      "tags": ["artifacts"]
+    },
+    {
+      "method": "POST",
+      "path": "/v8/artifacts",
+      "id": "artifactQuery",
+      "summary": "Query information about an artifact",
+      "tags": ["artifacts"],
+      "body": [
+        {
+          "name": "hashes",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v8/artifacts/status",
+      "id": "status",
+      "summary": "Get status of Remote Caching for this principal",
+      "tags": ["artifacts"]
+    },
+    {
+      "method": "GET",
+      "path": "/v8/artifacts/{hash}",
+      "id": "downloadArtifact",
+      "summary": "Download a cache artifact",
+      "tags": ["artifacts"]
+    },
+    {
+      "method": "GET",
+      "path": "/v8/certs",
+      "id": "getCerts",
+      "summary": "Get certs",
+      "tags": ["certs"]
+    },
+    {
+      "method": "POST",
+      "path": "/v8/certs",
+      "id": "issueCert",
+      "summary": "Issue a new cert",
+      "tags": ["certs"]
+    },
+    {
+      "method": "PUT",
+      "path": "/v8/certs",
+      "id": "uploadCert",
+      "summary": "Upload a cert",
+      "tags": ["certs"],
+      "body": [
+        {
+          "name": "ca"
+        },
+        {
+          "name": "key"
+        },
+        {
+          "name": "cert"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v8/certs/{id}",
+      "id": "removeCert",
+      "summary": "Remove cert",
+      "tags": ["certs"]
+    },
+    {
+      "method": "GET",
+      "path": "/v8/certs/{id}",
+      "id": "getCertById",
+      "summary": "Get cert by id",
+      "tags": ["certs"]
+    },
+    {
+      "method": "GET",
+      "path": "/v8/deployments/{id}/files/{fileId}",
+      "id": "getDeploymentFileContents",
+      "summary": "Get Deployment File Contents",
+      "tags": ["deployments"]
+    },
+    {
+      "method": "POST",
+      "path": "/v9/domains/{domain}/claim",
+      "id": "claimDomainOwnership",
+      "summary": "Claim Domain Ownership",
+      "tags": ["domains"]
+    },
+    {
+      "method": "GET",
+      "path": "/v9/domains/{domain}/verification",
+      "id": "getDomainVerificationRecord",
+      "summary": "Get Domain Verification Record",
+      "tags": ["domains"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v9/projects/{idOrName}",
+      "id": "deleteProject",
+      "summary": "Delete a Project",
+      "tags": ["projects"]
+    },
+    {
+      "method": "GET",
+      "path": "/v9/projects/{idOrName}",
+      "id": "getProject",
+      "summary": "Find a project by id or name",
+      "tags": ["projects"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v9/projects/{idOrName}",
+      "id": "updateProject",
+      "summary": "Update an existing project",
+      "tags": ["projects"]
+    },
+    {
+      "method": "GET",
+      "path": "/v9/projects/{idOrName}/custom-environments",
+      "id": "getProjectsByIdOrNameCustomEnvironments",
+      "summary": "Retrieve custom environments",
+      "tags": ["environment"]
+    },
+    {
+      "method": "POST",
+      "path": "/v9/projects/{idOrName}/custom-environments",
+      "id": "createCustomEnvironment",
+      "summary": "Create a custom environment for the current project",
+      "tags": ["environment"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v9/projects/{idOrName}/custom-environments/{environmentSlugOrId}",
+      "id": "removeCustomEnvironment",
+      "summary": "Remove a custom environment",
+      "tags": ["environment"]
+    },
+    {
+      "method": "GET",
+      "path": "/v9/projects/{idOrName}/custom-environments/{environmentSlugOrId}",
+      "id": "getCustomEnvironment",
+      "summary": "Retrieve a custom environment",
+      "tags": ["environment"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v9/projects/{idOrName}/custom-environments/{environmentSlugOrId}",
+      "id": "updateCustomEnvironment",
+      "summary": "Update a custom environment",
+      "tags": ["environment"]
+    },
+    {
+      "method": "GET",
+      "path": "/v9/projects/{idOrName}/domains",
+      "id": "getProjectDomains",
+      "summary": "Retrieve project domains by project by id or name",
+      "tags": ["projects"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v9/projects/{idOrName}/domains/{domain}",
+      "id": "removeProjectDomain",
+      "summary": "Remove a domain from a project",
+      "tags": ["projects"]
+    },
+    {
+      "method": "GET",
+      "path": "/v9/projects/{idOrName}/domains/{domain}",
+      "id": "getProjectDomain",
+      "summary": "Get a project domain",
+      "tags": ["projects"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v9/projects/{idOrName}/domains/{domain}",
+      "id": "updateProjectDomain",
+      "summary": "Update a project domain",
+      "tags": ["projects"]
+    },
+    {
+      "method": "POST",
+      "path": "/v9/projects/{idOrName}/domains/{domain}/verify",
+      "id": "verifyProjectDomain",
+      "summary": "Verify project domain",
+      "tags": ["projects"]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v9/projects/{idOrName}/env/{id}",
+      "id": "removeProjectEnv",
+      "summary": "Remove an environment variable",
+      "tags": ["projects"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/v9/projects/{idOrName}/env/{id}",
+      "id": "editProjectEnv",
+      "summary": "Edit an environment variable",
+      "tags": ["projects"]
+    }
+  ]
+}

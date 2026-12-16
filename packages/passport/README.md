@@ -5,22 +5,21 @@ Runtime helpers for reading and verifying Passport identity.
 ## Usage
 
 ```ts
-import { getIdentity } from '@vercel/passport';
+import { requireIdentity } from '@vercel/passport';
 
 export async function GET() {
-  const identity = await getIdentity();
-
-  if (!identity) {
-    return Response.json({ authenticated: false }, { status: 401 });
-  }
+  const identity = await requireIdentity();
 
   return Response.json({
-    authenticated: true,
     externalSubject: identity.externalSubject,
     subject: identity.subject,
   });
 }
 ```
+
+`requireIdentity` throws `PassportIdentityError` when the request carries no
+Passport token, so map it to a 401 instead of authenticating on a bare identity
+object.
 
 In local development, tests, or environments without Vercel request context, pass headers and cookies explicitly:
 
@@ -93,6 +92,7 @@ Local development usually does not have a real `_vercel_passport` cookie or
 `x-vercel-oidc-passport-token` header, because those are created by Passport in
 Vercel's edge network. In local development, `getIdentity()` returns a hardcoded
 Passport-shaped test identity and logs a warning the first time it does so.
+Synthetic identities are never produced when `NODE_ENV=production`.
 
 The default test identity uses:
 
@@ -143,7 +143,7 @@ const identity = await getIdentity(undefined, {
 Development identities are ignored on Vercel unless `VERCEL_ENV=development`.
 
 You can also copy a Passport token from a deployed request and pass it directly
-for debugging:
+for debugging. Explicit tokens are verified unless you pass `verify: false`:
 
 ```ts
 const identity = await getIdentity(

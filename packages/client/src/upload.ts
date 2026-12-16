@@ -5,15 +5,17 @@ import retry from 'async-retry';
 import { Sema } from 'async-sema';
 
 import { DeploymentFile, FilesMap } from './utils/hashes';
-import { fetchApi, API_FILES, createDebug } from './utils';
+import { fetchApi, API_FILES, createDebug, needsNewDpopProof } from './utils';
 import { DeploymentError } from './errors';
 import {
   formatNetworkError,
   isRetryableNetworkError,
 } from './utils/network-error';
 import { deploy } from './deploy';
+import { GzipRequestBodies } from './utils/gzip-request-body';
 import type {
   FetchDispatcher,
+  GetAuthHeaders,
   VercelClientOptions,
   DeploymentOptions,
   DeploymentEventType,
@@ -32,10 +34,18 @@ export async function* upload(
   }
 
   let shas: string[] = [];
+  // The first creation request tells whether the API accepts a gzip body.
+  // The request after the upload can then send one.
+  const gzipRequestBodies = new GzipRequestBodies();
 
   debug('Determining necessary files for upload...');
 
-  for await (const event of deploy(files, clientOptions, deploymentOptions)) {
+  for await (const event of deploy(
+    files,
+    clientOptions,
+    deploymentOptions,
+    gzipRequestBodies
+  )) {
     if (event.type === 'error') {
       if (event.payload.code === 'missing_files') {
         shas = event.payload.missing;
@@ -78,6 +88,7 @@ export async function* upload(
     debug: clientOptions.debug,
     teamId: clientOptions.teamId,
     token: clientOptions.token,
+    getAuthHeaders: clientOptions.getAuthHeaders,
     userAgent: clientOptions.userAgent,
     files,
     shas,
@@ -97,7 +108,12 @@ export async function* upload(
 
   try {
     debug('Starting deployment creation');
-    for await (const event of deploy(files, clientOptions, deploymentOptions)) {
+    for await (const event of deploy(
+      files,
+      clientOptions,
+      deploymentOptions,
+      gzipRequestBodies
+    )) {
       if (
         event.type === 'alias-assigned' ||
         event.type === 'checks-v2-failed'
@@ -125,6 +141,7 @@ export async function* uploadFiles(options: {
   shas: string[];
   teamId?: string;
   token: string;
+  getAuthHeaders?: GetAuthHeaders;
   uploads: UploadProgress[];
   userAgent?: string;
 }): AsyncIterableIterator<{ type: DeploymentEventType; payload: any }> {
@@ -229,6 +246,7 @@ export async function* uploadFiles(options: {
               teamId: options.teamId,
               apiUrl: options.apiUrl,
               userAgent: options.userAgent,
+              getAuthHeaders: options.getAuthHeaders,
               signal: abortController.signal,
             },
             options.debug
@@ -244,6 +262,13 @@ export async function* uploadFiles(options: {
               type: 'file-uploaded',
               payload: { sha, file },
             };
+          } else if (needsNewDpopProof(res)) {
+            // `fetchApi` can't send a stream body again, so retry with a new
+            // body, whose proof carries the nonce and time the server sent.
+            retryableServerError = true;
+            throw new Error(
+              'The server rejected the DPoP proof for its nonce or time.'
+            );
           } else if (res.status > 200 && res.status < 500) {
             // If something is wrong with our request, we don't retry
             debug(

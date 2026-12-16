@@ -2,9 +2,10 @@
 
 SDK for obtaining scoped tokens for third-party services on behalf of apps or users. Authenticates the calling Vercel project via [`@vercel/oidc`](https://www.npmjs.com/package/@vercel/oidc) and exchanges the OIDC token for a Vercel Connect-issued credential.
 
-Eight entrypoints, all ESM:
+Entrypoints, all ESM:
 
 - `@vercel/connect` — core token / authorization SDK
+- `@vercel/connect/aws` — AWS credentials and a lazy AWS SDK credentials provider (no AWS SDK runtime dependency)
 - `@vercel/connect/chat` — adapter helpers for the [Chat SDK](https://chat-sdk.dev) (`chat`): `connectSlackAdapter`, `connectDiscordAdapter`, `connectGitHubAdapter`, `connectLinearAdapter`, `connectNotionAdapter`, `connectTelegramAdapter`, `connectSendblueAdapter`, `connectTeamsAdapter` (no Chat SDK dependency — returns structural config)
 - `@vercel/connect/ai-sdk` — [Vercel AI SDK](https://ai-sdk.dev) glue: re-exports `connectAuthProvider` for MCP transports (optional peers: `ai`, `@ai-sdk/mcp`)
 - `@vercel/connect/mcp` — canonical MCP-spec `OAuthClientProvider` for any MCP client (no SDK dependency; returns a self-contained `ConnectOAuthClientProvider` assignable to `@ai-sdk/mcp` and `@modelcontextprotocol/sdk`)
@@ -30,6 +31,49 @@ const token = await getToken(process.env.CONNECTOR_LINEAR!, {
   subject: { type: 'user', id: 'user_123' },
 });
 ```
+
+Connect API options also accept `teamId?: string` and `orgId?: string`,
+including token, authorization, installation, connector metadata, and MCP APIs.
+Each supplied value is sent as a query parameter; when both are supplied, both
+are sent. Token caches are isolated by these values.
+
+```ts
+const token = await getToken(
+  'oauth/linear',
+  { subject: { type: 'app' } },
+  { vercelToken: process.env.VERCEL_TOKEN, teamId: 'team_123' }
+);
+```
+
+For a Vercel credential that is not one fixed token, pass `getAuthHeaders`
+instead of `vercelToken`: a function that builds the auth headers for each
+request to Vercel Connect. It gets the method and the URL of the request, so
+it can also sign a DPoP proof. For code that runs outside Vercel, for example
+on a Kubernetes cluster, `createVercelAppAuthHeaders` from `@vercel/oidc`
+returns such a function. The function swaps the workload's OIDC token for a
+short-lived Vercel App token, and caches and renews that token:
+
+```ts
+import { getToken } from '@vercel/connect';
+import { createVercelAppAuthHeaders, oidcTokenFromFile } from '@vercel/oidc';
+
+const getAuthHeaders = createVercelAppAuthHeaders({
+  clientId: 'cl_abc123', // a Vercel App that trusts the cluster's OIDC issuer
+  teamId: 'team_123',
+  oidcToken: oidcTokenFromFile('/var/run/secrets/tokens/vercel'),
+});
+
+const token = await getToken(
+  'oauth/linear',
+  { subject: { type: 'app' } },
+  { getAuthHeaders, teamId: 'team_123' }
+);
+```
+
+The function is called for each request, and before each lookup in the token
+cache. The token cache keeps the tokens of each credential apart by the headers
+that the function returns, so a cached token is served only while the function
+returns the same credential.
 
 For a Passport-authenticated user, you can pass the identity returned by
 `requireIdentity` from `@vercel/passport` as the subject:
@@ -58,6 +102,42 @@ const { url } = await startAuthorization(
 );
 ```
 
+### AWS SDK
+
+Use an AWS OIDC connector with any AWS SDK client that accepts a credentials
+provider:
+
+```ts
+import { S3Client } from '@aws-sdk/client-s3';
+import { connectAwsCredentialsProvider } from '@vercel/connect/aws';
+
+const s3 = new S3Client({
+  region: 'us-east-1',
+  credentials: connectAwsCredentialsProvider('aws/production', {
+    roleArn: 'arn:aws:iam::123456789012:role/MyRole',
+  }),
+});
+```
+
+Both helpers accept `(connector, params?, options?)` and request app-scoped
+credentials. The optional `params.roleArn` selects the IAM role; omit it to use
+the connector's configured default role.
+
+For a single credential lookup:
+
+```ts
+import { getAwsCredentials } from '@vercel/connect/aws';
+
+const credentials = await getAwsCredentials('aws/production');
+```
+
+`getAwsCredentials` parses the JSON returned by `getToken`. The provider also
+includes the token response's expiration as a `Date`, so long-lived AWS SDK
+clients can refresh credentials. Both use Connect's token cache and accept the
+standard options, including `vercelToken`, `region`, and `forceRefresh`. The
+Connect `region` option controls API routing; configure the AWS region on the
+AWS client separately.
+
 ### Chat SDK
 
 Spread the helper into the matching `create*Adapter` factory. Each helper
@@ -76,8 +156,10 @@ createSlackAdapter({
 
 `connectDiscordAdapter` (`botToken` and `applicationId`),
 `connectGitHubAdapter` (`installationToken`), and `connectLinearAdapter`
-(`accessToken`) follow the same shape. `connectSendblueAdapter` supplies a
-lazy Sendblue `accessToken` and Connect OIDC webhook verifier.
+(`accessToken`) follow the same shape. `connectResendAdapter` supplies a lazy
+Resend `apiKey` and Connect OIDC webhook verifier; pass `fromAddress` yourself.
+`connectSendblueAdapter` supplies a lazy Sendblue `accessToken` and Connect OIDC
+webhook verifier.
 `connectTeamsAdapter` supplies a lazy Microsoft Teams `appId`, a scope-aware
 `token` callback for Bot Framework and Microsoft Graph, and Connect OIDC webhook
 verification. Use it with a Teams adapter release that supports lazy `appId`
@@ -224,6 +306,21 @@ export default teamsChannel({
 });
 ```
 
+For Telegram, `connectTelegramCredentials` resolves the bot token and verifies
+updates that Connect forwards with Vercel OIDC. Connect registers the bot's
+webhook and checks Telegram's secret-token header, so the deployment holds no
+bot token or webhook secret.
+
+```ts
+import { connectTelegramCredentials } from '@vercel/connect/eve';
+import { telegramChannel } from 'eve/channels/telegram';
+
+export default telegramChannel({
+  botUsername: 'my_bot',
+  credentials: connectTelegramCredentials('telegram/my-agent'),
+});
+```
+
 ```ts
 import { defineMcpClientConnection } from 'eve/connections';
 import { connect } from '@vercel/connect/eve';
@@ -237,8 +334,14 @@ export default defineMcpClientConnection({
 By default, `connect()` only uses connectors already linked to the project and
 does not provision or modify connectors at runtime. Pass `autoProvision: true`
 to opt in. When enabled, `connect()` first tries the token or authorization
-request; if the connector is missing or not linked, it provisions or links the
-connector and retries the request once.
+request; if the connector is missing or not linked, it asks Vercel Connect to
+resolve the connector by its project-local UID (`'linear'` above) and retries
+the request once with the returned connector id. Vercel Connect reuses a
+connector already mapped to that UID or linked to the project, or creates one
+linked to the deploying project. It never widens an existing link: when setup
+is required (for example, enabling the connector for another environment), the
+call fails with a non-retryable `connector_setup_required` authorization error.
+Teams without project-local UIDs provision the connector by team UID instead.
 
 ### Better Auth
 

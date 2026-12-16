@@ -1,5 +1,83 @@
 # @vercel/kms
 
+## 1.0.1
+
+### Patch Changes
+
+- Updated dependencies [b4a6492]
+  - @vercel/oidc@6.0.1
+
+## 1.0.0
+
+### Major Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+
+### Patch Changes
+
+- Updated dependencies [9e9c9e6]
+  - @vercel/oidc@6.0.0
+
+## 0.3.16
+
+### Patch Changes
+
+- Updated dependencies [c17a688]
+  - @vercel/oidc@5.1.0
+
+## 0.3.15
+
+### Patch Changes
+
+- Updated dependencies [789ee22]
+  - @vercel/oidc@5.0.2
+
+## 0.3.14
+
+### Patch Changes
+
+- Updated dependencies [c8d09ae]
+  - @vercel/oidc@5.0.1
+
+## 0.3.13
+
+### Patch Changes
+
+- Updated dependencies [73e3c99]
+  - @vercel/oidc@5.0.0
+
+## 0.3.12
+
+### Patch Changes
+
+- @vercel/oidc@4.0.9
+
+## 0.3.11
+
+### Patch Changes
+
+- @vercel/oidc@4.0.8
+
+## 0.3.10
+
+### Patch Changes
+
+- @vercel/oidc@4.0.7
+
+## 0.3.9
+
+### Patch Changes
+
+- @vercel/oidc@4.0.6
+
+## 0.3.8
+
+### Patch Changes
+
+- Updated dependencies [dc2c86d]
+- Updated dependencies [dc2c86d]
+  - @vercel/oidc@4.0.5
+
 ## 0.3.7
 
 ### Patch Changes

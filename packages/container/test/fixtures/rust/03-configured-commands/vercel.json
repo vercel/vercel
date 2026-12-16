@@ -1,0 +1,28 @@
+{
+  "name": "03-rust-configured-commands",
+  "uploadNowJson": true,
+  "projectSettings": {
+    "framework": "services"
+  },
+  "build": {
+    "env": {
+      "VERCEL_EXPERIMENTAL_BUILDPACK_RUST": "1"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "api"
+      }
+    }
+  ],
+  "services": {
+    "api": {
+      "root": "api/",
+      "runtime": "rust",
+      "installCommand": "mkdir -p installed/src && printf '[package]\\nname = \"installed\"\\nversion = \"0.1.0\"\\n' > installed/Cargo.toml && printf 'pub const INSTALLED: &str = \"installed\";\\n' > installed/src/lib.rs",
+      "buildCommand": "BUILT_BY=the-build-command cargo build --release --features server"
+    }
+  }
+}

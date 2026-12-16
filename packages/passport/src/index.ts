@@ -91,8 +91,11 @@ export interface PassportDevelopmentIdentityOptions {
 
 export interface PassportIdentityOptions {
   /**
-   * Verify an explicit local token against Passport JWKS. Request-context,
-   * header, and cookie tokens are always verified.
+   * Whether to verify a local token against Passport JWKS. Request-context,
+   * header, and cookie tokens are always verified. On Vercel outside
+   * `VERCEL_ENV=development`, tokens passed as `{ token }` are verified unless
+   * this is false. Locally, they and the environment token (`localTokenEnv`,
+   * default `VERCEL_PASSPORT_TOKEN`) are verified only when this is true.
    */
   verify?: boolean;
   /**
@@ -101,8 +104,9 @@ export interface PassportIdentityOptions {
   allowUnverified?: boolean;
   /**
    * Local development identity generation used when no Passport header/cookie
-   * exists. Defaults to enabled outside production and outside Vercel. Set to
-   * false to disable.
+   * exists. Defaults to enabled outside production and outside Vercel, and is
+   * never used when `NODE_ENV=production`. Set to false or set
+   * `VERCEL_PASSPORT_DEV=0` to disable.
    */
   development?: boolean | PassportDevelopmentIdentityOptions;
   /**
@@ -116,7 +120,8 @@ export interface PassportIdentityOptions {
   localIdentityEnv?: string;
   /**
    * Environment variable name containing a Passport JWT for local debugging.
-   * Defaults to `VERCEL_PASSPORT_TOKEN`.
+   * Defaults to `VERCEL_PASSPORT_TOKEN`. Ignored on Vercel unless
+   * `VERCEL_ENV=development`.
    */
   localTokenEnv?: string;
   /**
@@ -144,6 +149,12 @@ const PASSPORT_COOKIE_V1_GENERATION_LENGTH = 32;
 // than Proxy's current writer limit so that limit can evolve independently.
 const PASSPORT_COOKIE_READ_MAX_CHUNKS = 100;
 const SYMBOL_FOR_REQ_CONTEXT = Symbol.for('@vercel/request-context');
+const PASSPORT_INPUT_KEYS = new Set([
+  'cookieHeader',
+  'cookies',
+  'headers',
+  'token',
+]);
 let hasWarnedAboutDevelopmentIdentity = false;
 
 type RequestContext = {
@@ -191,8 +202,13 @@ export async function getIdentity(
         : 'local';
 
   if (token) {
+    // Deployed code verifies a `{ token }` input by default. Local development
+    // keeps decoding it, since a token copied from a deployment can't verify
+    // locally. The environment token is only read locally.
     const shouldVerify =
-      tokenSource === 'local' ? (options.verify ?? false) : true;
+      tokenSource !== 'local' ||
+      (options.verify ??
+        (Boolean(tokenFromInput) && !isLocalDevelopmentEnvironment()));
     if (shouldVerify) {
       const payload = await verifyPassportToken(token, options.verifyOptions);
       return createIdentity(token, tokenSource, true, payload);
@@ -326,7 +342,13 @@ function isPassportIdentityInput(
     return false;
   }
 
-  return 'token' in input || 'cookies' in input || 'cookieHeader' in input;
+  // A header record such as `req.headers` can carry a `token` header, so only
+  // treat an object as options when every own key is an option key.
+  const keys = Object.keys(input);
+  return (
+    keys.some(key => key !== 'headers' && PASSPORT_INPUT_KEYS.has(key)) &&
+    keys.every(key => PASSPORT_INPUT_KEYS.has(key))
+  );
 }
 
 function isRequestLike(input: unknown): input is RequestLike {
@@ -488,6 +510,9 @@ function getCookieValue(
 }
 
 function getEnvToken(options: PassportIdentityOptions): string | undefined {
+  if (!isLocalDevelopmentEnvironment()) {
+    return undefined;
+  }
   const envName = options.localTokenEnv ?? 'VERCEL_PASSPORT_TOKEN';
   return process.env[envName] || undefined;
 }
@@ -587,6 +612,10 @@ function getDevelopmentIdentity(
 }
 
 function isLocalDevelopmentEnvironment(): boolean {
+  if (process.env.NODE_ENV === 'production') {
+    return false;
+  }
+
   if (process.env.VERCEL === '1' && process.env.VERCEL_ENV !== 'development') {
     return false;
   }

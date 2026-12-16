@@ -13,6 +13,9 @@ minimumReleaseAgeExclude:
   - '@next-community/adapter-vercel'
   - '@turbo/*'
   - '@vercel/*'
+  # internals/storm-suite and internals/cli-core take a storm SDK release
+  # before it is two days old.
+  - '@cnc-tools/storm-sdk'
   - 'next'
   - 'sandbox'
   - 'turbo'

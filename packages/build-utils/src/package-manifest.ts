@@ -19,8 +19,9 @@ export interface PackageManifestDependency {
  * - `'app'`        — full application build
  * - `'api-dir'`    — api/ directory build
  * - `'middleware'` — middleware build
+ * - `'daemon'`     — daemon build
  */
-export type BuildType = 'app' | 'api-dir' | 'middleware';
+export type BuildType = 'app' | 'api-dir' | 'middleware' | 'daemon';
 
 export interface PackageManifest {
   version?: string;

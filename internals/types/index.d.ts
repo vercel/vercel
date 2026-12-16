@@ -33,17 +33,46 @@ export type GlobalConfig = import('@vercel/cli-config').GlobalConfig;
 type Billing = {
   addons: string[];
   cancelation?: number;
+  currency?: string;
+  /**
+   * The invoice details (`email` through `language`) are omitted when the
+   * caller's role can't read them or the record lacks them, so an omitted
+   * field is unknown, not empty.
+   */
   email?: string;
+  name?: string | null;
+  address?: {
+    line1?: string;
+    line2?: string;
+    city?: string;
+    state?: string;
+    postalCode?: string;
+    country?: string;
+  } | null;
+  tax?: { type: string; id: string } | null;
+  purchaseOrder?: string | null;
+  language?: string | null;
+  /** Per-item prices in minor units (cents for USD). */
+  invoiceItems?: { securityPlus?: { price?: number } };
   period: { start: number; end: number };
   plan: string;
   planIteration?: string;
   platform: string;
-  status: 'active' | 'trialing' | 'overdue' | 'canceled' | 'expired';
+  status?: 'active' | 'trialing' | 'overdue' | 'canceled' | 'expired';
   subscriptions?: {
     period: { start: number; end: number };
     frequency: { interval: string; intervalCount: number };
   }[];
   trial: { start: number; end: number };
+  /**
+   * Temporary Hobby limit increases, newest first. Only returned to roles that
+   * can read billing information.
+   */
+  hobbyBlockThresholdModifier?: {
+    multiplier: number;
+    startsAt: number;
+    expiresAt: number;
+  }[];
 };
 
 export type User = {
@@ -57,6 +86,8 @@ export type User = {
   limited?: boolean;
   version?: 'northstar';
   defaultTeamId?: string;
+  /** Only present when 2FA is on. */
+  mfa?: { enabled: boolean; hasTotp: boolean };
 };
 
 export interface Team {
@@ -65,7 +96,12 @@ export interface Team {
   billing: Billing;
   created: string;
   creatorId: string;
-  membership: { uid: string; role: 'MEMBER' | 'OWNER'; created: number };
+  /**
+   * The caller's membership. The API sends none to a token that acts as an
+   * app, with no user. `role` is the primary team role, for example `OWNER`,
+   * `MEMBER`, `DEVELOPER`, or `VIEWER`.
+   */
+  membership?: { uid: string; role: string; created: number };
   name: string;
   slug: string;
   limited?: boolean;
@@ -193,7 +229,12 @@ export type Deployment = {
   checksConclusion?: 'canceled' | 'failed' | 'skipped' | 'succeeded';
   createdAt: number;
   createdIn?: string;
-  creator: { uid: string; username?: string };
+  creator: {
+    uid: string;
+    username?: string;
+    type?: 'user' | 'app' | 'integration' | 'project' | 'system';
+    name?: string;
+  };
   customEnvironment?: CustomEnvironment;
   env?: string[];
   errorCode?: string;
@@ -253,6 +294,17 @@ export type Deployment = {
     | 'CANCELED'
     | 'BLOCKED';
   readyStateReason?: string;
+  /** Set when the deployment will never build, such as a `BLOCKED` one. */
+  alwaysRefuseToBuild?: boolean;
+  /** Set when the commit author's team access blocked the deployment. */
+  seatBlock?: {
+    blockCode:
+      | 'TEAM_ACCESS_REQUIRED'
+      | 'COMMIT_AUTHOR_REQUIRED'
+      | (string & {});
+    userId?: string;
+    isVerified?: boolean;
+  };
   regions: string[];
   resourceConfig?: {
     buildMachine?: {
@@ -449,6 +501,8 @@ export interface ProjectTracing {
 
 export interface Project extends ProjectSettings {
   id: string;
+  /** Absent when the project is on no tier. */
+  tier?: 'priority' | 'critical';
   analytics?: {
     id: string;
     enabledAt?: number;
@@ -472,6 +526,11 @@ export interface Project extends ProjectSettings {
   tracing?: ProjectTracing | null;
   /** Whether production traffic for the project is paused. */
   paused?: boolean;
+  expiration?: { expiresAt: number } | { lockedAt: number; lockedBy: string };
+  security?: {
+    /** The flag the proxy reads to decide whether Page Integrity runs. */
+    pageIntegrityEnabled?: boolean;
+  };
 }
 
 export interface Org {

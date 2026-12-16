@@ -193,9 +193,17 @@ export const build: BuildV3 = async ({
   const gemfileContents = gemfilePath
     ? await readFile(gemfilePath, 'utf8')
     : '';
-  const { gemHome, bundlerPath, vendorPath, runtime, rubyPath, major } =
-    await installBundler(meta, gemfileContents);
+  const {
+    gemHome,
+    bundlerPath,
+    vendorPath,
+    runtime,
+    rubyPath,
+    major,
+    temporaryGemHome,
+  } = await installBundler(meta, gemfileContents);
 
+  const previousGemHome = process.env.GEM_HOME;
   process.env.GEM_HOME = gemHome;
 
   // Add webrick to Gemfile if it's not included and patch the Gemfile if necessary.
@@ -239,7 +247,18 @@ export const build: BuildV3 = async ({
   // If gems are pre-vendored and already included in the vendor directory, Bundler keeps them when they
   // match the lockfile and platform; otherwise it only installs/replaces what's
   // missing or mismatched (e.g. add webrick or correct platform builds).
-  await bundleInstall(bundlerPath, bundleDir, gemfilePath, rubyPath);
+  try {
+    await bundleInstall(bundlerPath, bundleDir, gemfilePath, rubyPath);
+  } finally {
+    if (temporaryGemHome) {
+      await remove(gemHome).catch(() => {});
+      if (previousGemHome === undefined) {
+        delete process.env.GEM_HOME;
+      } else {
+        process.env.GEM_HOME = previousGemHome;
+      }
+    }
+  }
 
   // try to remove gem cache to slim bundle size
   try {

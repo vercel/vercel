@@ -1,0 +1,15 @@
+{
+  "uploadNowJson": true,
+  "build": {
+    "env": {
+      "VERCEL_EXPERIMENTAL_PYTHON_SCHEDULES": "1"
+    }
+  },
+  "schedules": {
+    "jobs": {
+      "root": "jobs",
+      "runtime": "python",
+      "entrypoint": "tasks"
+    }
+  }
+}

@@ -2,8 +2,39 @@ import { Task } from './types';
 
 type PackageManifest = {
   dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
+  builders?: Record<string, string>;
 };
+
+/**
+ * Point a preview package's workspace dependencies at their preview tarballs
+ * on the same deployment, so it installs this commit's packages instead of
+ * the npm versions. That includes optionalDependencies: `vercel` lists
+ * @vercel/cli-support there, and a preview `vercel` needs this commit's JS
+ * CLI. `builders` are pinned too, so importBuilders installs the PR build
+ * (pin-builders prepack leaves non-workspace entries alone).
+ */
+export function pinWorkspaceDependencyTarballs(
+  packageObj: PackageManifest,
+  names: Iterable<string>,
+  tarballUrl: (name: string) => string
+): void {
+  for (const name of names) {
+    for (const field of [
+      'dependencies',
+      'devDependencies',
+      'optionalDependencies',
+      'builders',
+    ] as const) {
+      const deps = packageObj[field];
+      if (deps && name in deps) {
+        deps[name] = tarballUrl(name);
+      }
+    }
+  }
+}
 
 function isRemoteTarballPin(spec: string): boolean {
   return /^https?:\/\//i.test(spec);

@@ -38,6 +38,12 @@ await Promise.all([
     // make sure the `// @preserve ...` comments we use for code injection stay in the same place
     legalComments: 'inline',
   }),
+  esbuild({
+    entryPoints: ['src/go-runtime/packager.ts'],
+    outdir: join(process.cwd(), 'dist/go-runtime'),
+    bundle: true,
+    external: ['@vercel/container'],
+  }),
   buildEdgeFunctionTemplate(),
 ]);
 
@@ -55,7 +61,16 @@ await copy(
   join(process.cwd(), 'dist/adapter')
 );
 
+// Bundle the Go toolchain helpers from source rather than their prebuilt entry
+// so they share dependencies with this bundle. Releases of @vercel/go also
+// release @vercel/next through `utils/expand-internal-changesets.mjs`.
+const goToolchainSource = join(
+  dirname(require.resolve('@vercel/go/package.json')),
+  'src/toolchain.ts'
+);
+
 await esbuild({
   bundle: true,
   external: ['@vercel/build-utils', ...externals],
+  alias: { '@vercel/go/dist/toolchain': goToolchainSource },
 });

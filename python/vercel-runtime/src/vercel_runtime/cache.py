@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import contextlib
 import json
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
+from vercel_runtime import _sdk
 from vercel_runtime.headers import decode_header_bytes
 
 if TYPE_CHECKING:
@@ -15,11 +15,25 @@ class _HeadersLike(Protocol):
     def items(self) -> Iterable[tuple[object, object]]: ...
 
 
+class _CacheFactory(Protocol):
+    def __call__(
+        self, *, endpoint: str, headers: Mapping[str, str]
+    ) -> object: ...
+
+
+class _CacheBuildModule(Protocol):
+    BuildCache: _CacheFactory
+    AsyncBuildCache: _CacheFactory
+
+
 _SC_HEADERS_NAME = "x-vercel-sc-headers"
 _SC_HOST_NAME = "x-vercel-sc-host"
 _SC_BASEPATH_NAME = "x-vercel-sc-basepath"
 _SC_PROTOCOL_NAME = "x-vercel-sc-protocol"
 _SC_RUNTIME_CACHE_NAME = "x-vercel-sc-runtime-cache"
+# Anything other than a bare scheme would be interpolated into the URL and
+# could redirect the Authorization header to another host (VULN-16686).
+_SC_ALLOWED_PROTOCOLS: frozenset[str] = frozenset({"http", "https"})
 
 # If this header is set, then we should strip some extra headers
 # before passing them to the client code
@@ -159,13 +173,18 @@ def clear_runtime_cache_context() -> None:
 # We don't depend on `vercel` package directly, so
 # use an optional import here. If we can import the modules -
 # we'll configure caches, otherwise we skip the behaviour
-def _load_vercel_cache_modules() -> Any | None:
-    with contextlib.suppress(ImportError):
-        import vercel.cache.cache_build as cache_build  # noqa: PLC0415  # pyright: ignore[reportMissingTypeStubs]
-        import vercel.cache.context as context  # noqa: PLC0415  # pyright: ignore[reportMissingTypeStubs]
+def _load_vercel_cache_modules() -> (
+    tuple[_CacheBuildModule, _sdk.CacheContextModule] | None
+):
+    cache_build = _sdk.import_cached_module("vercel.cache.cache_build")
+    context = _sdk.import_cached_module("vercel.cache.context")
+    if cache_build is None or context is None:
+        return None
 
-        return cache_build, context
-    return None
+    return (
+        cast("_CacheBuildModule", cache_build),
+        cast("_sdk.CacheContextModule", context),
+    )
 
 
 def _build_endpoint(
@@ -174,5 +193,5 @@ def _build_endpoint(
     basepath: str | None,
     protocol: str | None,
 ) -> str:
-    proto = protocol or "https"
+    proto = protocol if protocol in _SC_ALLOWED_PROTOCOLS else "https"
     return f"{proto}://{host}{basepath or ''}/v1/suspense-cache/"

@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { type Files, glob, type BuildOptions } from '@vercel/build-utils';
+import { type BackendAdapter, nodeAdapter } from './adapters/index.js';
+import { DEFAULT_PREBUILT_OUTPUT_DIRECTORIES } from './adapters/node.js';
 import { findEntrypoint } from './find-entrypoint.js';
 import {
   maybeExecBuildCommand,
@@ -13,6 +15,10 @@ import {
  * find a known server entry file under that folder; otherwise we bundle from
  * source with rolldown. Errors here are swallowed so static-only output trees do
  * not fail the build.
+ *
+ * The entrypoint rules here come from the output directory's own
+ * `package.json` (usually absent, so the default Node adapter's), not from
+ * the project's adapter.
  */
 async function findEntrypointInOutputDir(
   dir: string
@@ -40,7 +46,8 @@ export const getOutputDirectorySetting = (
 
 export const maybeDoBuildCommand = async (
   args: BuildOptions,
-  downloadResult: Awaited<ReturnType<typeof downloadInstallAndBundle>>
+  downloadResult: Awaited<ReturnType<typeof downloadInstallAndBundle>>,
+  adapter: BackendAdapter = nodeAdapter
 ) => {
   const buildCommandResult = await maybeExecBuildCommand(args, downloadResult);
   const outputSetting = getOutputDirectorySetting(args.config);
@@ -61,8 +68,10 @@ export const maybeDoBuildCommand = async (
         }
       }
     } else {
-      const commonOutputDirectories = ['dist', 'build', 'output'];
-      for (const outputDirectory of commonOutputDirectories) {
+      const outputDirectories =
+        adapter.prebuilt?.outputDirectories ??
+        DEFAULT_PREBUILT_OUTPUT_DIRECTORIES;
+      for (const outputDirectory of outputDirectories) {
         const _outputDir = join(args.workPath, outputDirectory);
         if (existsSync(_outputDir)) {
           const _entrypoint = await findEntrypointInOutputDir(_outputDir);

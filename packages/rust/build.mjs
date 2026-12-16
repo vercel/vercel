@@ -1,5 +1,5 @@
 import { buildBuilder } from '../../utils/build-builder.mjs';
-import { cpSync, mkdirSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -16,5 +16,13 @@ const ipcProxyDir = dirname(
 // Ship the prebuilt proxy binaries at ../bin relative to dist/, where the
 // bundled getProxyBinaryPath() resolves them.
 const binDest = join(__dirname, 'bin');
+rmSync(binDest, { recursive: true, force: true });
 mkdirSync(binDest, { recursive: true });
-cpSync(join(ipcProxyDir, 'bin'), binDest, { recursive: true });
+for (const arch of ['amd64', 'arm64']) {
+  const binary = `proxy-linux-${arch}`;
+  cpSync(join(ipcProxyDir, 'bin', binary), join(binDest, binary));
+}
+cpSync(
+  join(ipcProxyDir, 'bootstrap', 'LICENSE.nextjs'),
+  join(binDest, 'LICENSE.nextjs')
+);

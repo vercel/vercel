@@ -95,6 +95,14 @@ interface LocalVercelPackage {
  */
 type PathLocalBinCandidate = { directory: string } | { reason: string } | null;
 
+/**
+ * A PATH entry that is not searched because the checkout could supply it.
+ */
+interface SkippedPathEntry {
+  directory: string;
+  reason: string;
+}
+
 // Cache misses too so repeated calls do not keep rescanning PATH in long-lived
 // processes. Callers can clear the cache to force re-resolution after installs.
 const cliInvocationCache = new Map<string, Promise<VercelCliResolution>>();
@@ -110,7 +118,8 @@ export async function findVercelCli(
 ): Promise<VercelCliInvocation | null> {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const pathValue = options.path ?? getEnvPath(process.env);
-  const resolution = await resolveCachedCliInvocation(cwd, pathValue);
+  const localBin = options.localBin !== false;
+  const resolution = await resolveCachedCliInvocation(cwd, pathValue, localBin);
 
   return resolution.found ? toVercelCliInvocation(resolution) : null;
 }
@@ -120,7 +129,8 @@ export async function findVercelCli(
  */
 export function resolveCachedCliInvocation(
   cwd: string,
-  pathValue: string
+  pathValue: string,
+  localBin = true
 ): Promise<
   | ResolvedVercelCliInvocation
   | {
@@ -128,16 +138,18 @@ export function resolveCachedCliInvocation(
       diagnostics: ResolutionDiagnostics;
     }
 > {
-  const cacheKey = getCliInvocationCacheKey(cwd, pathValue);
+  const cacheKey = getCliInvocationCacheKey(cwd, pathValue, localBin);
 
   if (cliInvocationCache.has(cacheKey)) {
     return cliInvocationCache.get(cacheKey)!;
   }
 
-  const resolution = resolveCliInvocation(cwd, pathValue).catch(error => {
-    cliInvocationCache.delete(cacheKey);
-    throw error;
-  });
+  const resolution = resolveCliInvocation(cwd, pathValue, localBin).catch(
+    error => {
+      cliInvocationCache.delete(cacheKey);
+      throw error;
+    }
+  );
 
   cliInvocationCache.set(cacheKey, resolution);
   return resolution;
@@ -169,33 +181,56 @@ export function clearVercelCliLookupCache() {
 /**
  * Clears one cached CLI resolution for retry after a stale executable failed.
  */
-export function clearCachedCliInvocation(cwd: string, pathValue: string) {
-  cliInvocationCache.delete(getCliInvocationCacheKey(cwd, pathValue));
+export function clearCachedCliInvocation(
+  cwd: string,
+  pathValue: string,
+  localBin = true
+) {
+  cliInvocationCache.delete(getCliInvocationCacheKey(cwd, pathValue, localBin));
 }
 
 /**
  * Resolves the CLI invocation from local bins first, then the provided PATH.
+ * Without local bins, PATH entries the checkout could supply are not searched
+ * either.
  */
 async function resolveCliInvocation(
   cwd: string,
-  pathValue: string
+  pathValue: string,
+  localBin: boolean
 ): Promise<VercelCliResolution> {
   const localBinSearch = await getLocalBinSearch(cwd);
+  const trustedLocalBins: LocalBinSearch = localBin
+    ? localBinSearch
+    : { directories: [], diagnostics: localBinSearch.diagnostics };
   const diagnostics: ResolutionDiagnostics = {
     localBinSearch: localBinSearch.diagnostics,
     skippedLocalBins: [],
   };
-  const resolvedPath = prependPathEntries(
+  let resolvedPath = prependPathEntries(
     pathValue,
-    localBinSearch.directories
+    trustedLocalBins.directories
   );
+
+  if (!localBin) {
+    const stripped = await stripCheckoutPathEntries(
+      cwd,
+      pathValue,
+      localBinSearch.diagnostics
+    );
+
+    resolvedPath = stripped.pathValue;
+    for (const skipped of stripped.skippedEntries) {
+      recordSkippedLocalBin(diagnostics, skipped.directory, skipped.reason);
+    }
+  }
 
   for (const command of getVercelCommandNames()) {
     const resolvedCommand = await findCommandInPath(
       command,
       resolvedPath,
       cwd,
-      localBinSearch,
+      trustedLocalBins,
       diagnostics
     );
     if (!resolvedCommand) {
@@ -454,6 +489,81 @@ export async function getLocalBinSearch(cwd: string): Promise<LocalBinSearch> {
       skippedNodeModules,
     },
   };
+}
+
+/**
+ * Drops the PATH entries a checkout could supply, so it cannot provide
+ * executables, neither as the resolved CLI nor on the child process PATH:
+ * entries inside the checkout, any `node_modules/.bin` directory, and relative
+ * entries. Only the first kind depends on where the checkout ends.
+ */
+export async function stripCheckoutPathEntries(
+  cwd: string,
+  pathValue: string,
+  diagnostics: LocalBinSearchDiagnostics
+): Promise<{ pathValue: string; skippedEntries: SkippedPathEntry[] }> {
+  // The whole checkout stays excluded, even when it contains the home
+  // directory or the running Node executable. Neither makes a directory in
+  // it trusted: a file next to them can still come from the checkout.
+  const checkoutRoot =
+    diagnostics.stopReason === 'project-root-marker'
+      ? diagnostics.stoppedAt
+      : diagnostics.searchRoot;
+  const entries: string[] = [];
+  const skippedEntries: SkippedPathEntry[] = [];
+
+  for (const entry of splitPath(pathValue)) {
+    const directory = path.resolve(cwd, entry);
+    const canonicalDirectory = await getCanonicalPath(directory);
+    const reason = getSkippedPathEntryReason(
+      entry,
+      directory,
+      canonicalDirectory,
+      checkoutRoot
+    );
+
+    if (reason) {
+      skippedEntries.push({ directory, reason });
+    } else {
+      entries.push(entry);
+    }
+  }
+
+  return { pathValue: entries.join(path.delimiter), skippedEntries };
+}
+
+/**
+ * Returns why a PATH entry is not trusted without local bins, if it is not.
+ */
+function getSkippedPathEntryReason(
+  entry: string,
+  directory: string,
+  canonicalDirectory: string,
+  checkoutRoot: string
+): string | null {
+  if (isSubpath(checkoutRoot, canonicalDirectory)) {
+    return 'PATH entry is inside the project';
+  }
+
+  if (isNodeModulesBin(directory) || isNodeModulesBin(canonicalDirectory)) {
+    return 'PATH entry is a node_modules/.bin directory';
+  }
+
+  if (!path.isAbsolute(entry)) {
+    return 'PATH entry is relative';
+  }
+
+  return null;
+}
+
+/**
+ * Returns whether `directory` is a `node_modules/.bin` directory.
+ */
+function isNodeModulesBin(directory: string): boolean {
+  return (
+    path.basename(directory) === '.bin' &&
+    path.basename(path.dirname(directory)) === 'node_modules'
+  );
 }
 
 /**
@@ -793,6 +903,10 @@ function getPackageBinTarget(
 /**
  * Builds the cache key for a lookup rooted at `cwd` and a PATH value.
  */
-function getCliInvocationCacheKey(cwd: string, pathValue: string): string {
-  return `${cwd}\0${pathValue}`;
+function getCliInvocationCacheKey(
+  cwd: string,
+  pathValue: string,
+  localBin: boolean
+): string {
+  return `${cwd}\0${pathValue}\0${localBin ? 'local-bin' : 'path-only'}`;
 }

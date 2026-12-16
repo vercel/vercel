@@ -35,27 +35,55 @@ export function selectStorageDriver(): Promise<string | undefined> {
   return cachedStorageDriver;
 }
 
+export const DOCKER_HUB_MIRROR_FLAG = 'VERCEL_BUILDAH_DOCKER_HUB_MIRROR';
+
 // The build image defaults to enforcing short names, but builds have no TTY.
-const BUILDAH_REGISTRIES_CONF = `unqualified-search-registries = ["docker.io"]
+const SHORT_NAME_REGISTRIES_CONF = `unqualified-search-registries = ["docker.io"]
 short-name-mode = "permissive"
 `;
 
+// Docker Hub pulls are anonymous and every build on a host shares its pull
+// quota. mirror.gcr.io doesn't count against that quota, and Buildah falls back
+// to docker.io when the mirror doesn't have the image or fails.
+const DOCKER_HUB_MIRROR_REGISTRIES_CONF = `
+[[registry]]
+prefix = "docker.io"
+location = "docker.io"
+
+[[registry.mirror]]
+location = "mirror.gcr.io"
+`;
+
+function buildahRegistriesConf(): string {
+  if (process.env[DOCKER_HUB_MIRROR_FLAG] === '0') {
+    return SHORT_NAME_REGISTRIES_CONF;
+  }
+  return SHORT_NAME_REGISTRIES_CONF + DOCKER_HUB_MIRROR_REGISTRIES_CONF;
+}
+
 let cachedRegistriesConfPath: string | undefined;
+
+/** Test-only: forget the written registries.conf so env changes take effect. */
+export function __resetRegistriesConfCache(): void {
+  cachedRegistriesConfPath = undefined;
+}
 
 function buildahRegistriesConfPath(): string {
   if (!cachedRegistriesConfPath) {
     const dir = mkdtempSync(join(tmpdir(), 'vercel-container-registries-'));
     cachedRegistriesConfPath = join(dir, 'registries.conf');
-    writeFileSync(cachedRegistriesConfPath, BUILDAH_REGISTRIES_CONF);
+    writeFileSync(cachedRegistriesConfPath, buildahRegistriesConf());
   }
   return cachedRegistriesConfPath;
 }
 
-/** Global Buildah flags for native storage and short-name resolution. */
-export async function buildahStorageArgs(): Promise<string[]> {
+/** Global Buildah flags for native storage and registry resolution. */
+export async function buildahStorageArgs(
+  graphRoot = BUILDAH_GRAPH_ROOT
+): Promise<string[]> {
   const driver = await selectStorageDriver();
   const rootArgs = isBuildContainer()
-    ? ['--root', BUILDAH_GRAPH_ROOT, '--runroot', BUILDAH_RUN_ROOT]
+    ? ['--root', graphRoot, '--runroot', BUILDAH_RUN_ROOT]
     : [];
   const registriesArgs = [
     '--registries-conf',

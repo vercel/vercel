@@ -1,12 +1,13 @@
 {
   "name": "@vercel/python",
-  "version": "29.0.0",
+  "version": "42.0.0",
   "main": "./dist/index.js",
   "license": "Apache-2.0",
   "homepage": "https://vercel.com/docs/runtimes#official-runtimes/python",
   "files": [
     "dist",
-    "templates"
+    "templates",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
@@ -18,7 +19,7 @@
     "type-check": "tsc --noEmit",
     "test": "cross-env VERCEL_FORCE_PYTHON_STREAMING=1 NODE_OPTIONS=--experimental-vm-modules vitest run --config ../../vitest.config.mts",
     "test-unit": "cross-env VERCEL_FORCE_PYTHON_STREAMING=1 NODE_OPTIONS=--experimental-vm-modules vitest run --config ../../vitest.config.mts test/unit",
-    "test-e2e": "cross-env VERCEL_FORCE_PYTHON_STREAMING=1 NODE_OPTIONS=--experimental-vm-modules vitest run --config ../../vitest.config.mts test/integration-",
+    "test-e2e": "cross-env VERCEL_FORCE_PYTHON_STREAMING=1 NODE_OPTIONS=--experimental-vm-modules vitest run --config ../../vitest.e2e.config.mts test/integration-",
     "test-e2e-builder": "pnpm run test-e2e"
   },
   "dependencies": {
@@ -32,7 +33,7 @@
     "@renovatebot/pep440": "4.2.1",
     "@types/execa": "^0.9.0",
     "@types/fs-extra": "11.0.2",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "@types/semver": "6.0.0",
     "@types/which": "3.0.0",
     "@vercel/error-utils": "workspace:*",

@@ -10,6 +10,7 @@ import {
   isDone,
   isReady,
   isFailed,
+  isBlocked,
   isAliasAssigned,
   isAliasError,
 } from './utils/ready-state';
@@ -22,10 +23,15 @@ import {
   DeploymentEventType,
 } from './types';
 
-interface DeploymentStatus {
-  type: DeploymentEventType;
-  payload: Deployment | DeploymentBuild[];
-}
+type DeploymentStatus =
+  | {
+      type: 'error';
+      payload: any;
+    }
+  | {
+      type: Exclude<DeploymentEventType, 'error'>;
+      payload: Deployment | DeploymentBuild[];
+    };
 
 // If an error occurs, how should our retries behave?
 const RETRY_COUNT = 5;
@@ -173,7 +179,9 @@ export async function* checkDeploymentStatus(
     let deploymentResponse: any;
     let deploymentUpdate: any;
     let retriesLeft = RETRY_COUNT;
+    let isRateLimitOrRetryAfter = false;
     while (true) {
+      isRateLimitOrRetryAfter = false;
       try {
         deploymentResponse = await fetchApi(
           `${apiDeployments}/${deploymentId}${
@@ -184,15 +192,34 @@ export async function* checkDeploymentStatus(
             apiUrl,
             userAgent,
             dispatcher: clientOptions.dispatcher,
+            getAuthHeaders: clientOptions.getAuthHeaders,
             signal: aliasAssignedSignal,
           },
           clientOptions.debug
         );
+        isRateLimitOrRetryAfter =
+          deploymentResponse.status === 429 ||
+          (deploymentResponse.status === 503 &&
+            deploymentResponse.headers.get('Retry-After') != null);
+        const failFastOnRateLimit =
+          Boolean(clientOptions.noRetry) && isRateLimitOrRetryAfter;
         if (
+          failFastOnRateLimit ||
           parseRetryAfterMs(deploymentResponse) == null ||
           retriesLeft === 1
         ) {
-          deploymentUpdate = await deploymentResponse.json();
+          try {
+            deploymentUpdate = await deploymentResponse.json();
+          } catch (jsonError) {
+            if (deploymentResponse.status >= 400) {
+              deploymentUpdate = undefined;
+            } else {
+              throw jsonError;
+            }
+          }
+        }
+        if (failFastOnRateLimit) {
+          break;
         }
       } catch (error) {
         if (getAliasAssignedEvent(aliasAssignedSignal, deploymentId)) {
@@ -213,6 +240,7 @@ export async function* checkDeploymentStatus(
           throw Object.assign(
             new DeploymentError({
               code: 'deployment_status_unavailable',
+              deploymentId,
               message: `Could not confirm the status of deployment ${deploymentId}. The deployment may still complete. Run 'vercel inspect ${deploymentId}' to check its status.`,
             }),
             { cause: error }
@@ -243,14 +271,24 @@ export async function* checkDeploymentStatus(
         // available at that time. Add a random skew to prevent creating a
         // thundering herd.
         const randomSkewMs = Math.floor(RETRY_DELAY_SKEW_MS * Math.random());
+        const waitMs = retryAfterMs + randomSkewMs;
         debug(
           'Received a transient error or rate limit ' +
             `(HTTP ${deploymentResponse.status}) while querying deployment ` +
-            `status, retrying after ${retryAfterMs + randomSkewMs}ms ` +
+            `status, retrying after ${waitMs}ms ` +
             `(${retryAfterMs} + ${randomSkewMs}ms of random skew)`
         );
+        if (isRateLimitOrRetryAfter) {
+          clientOptions.onRetryAfterWait?.({
+            status: deploymentResponse.status,
+            waitMs,
+            retryAfterMs,
+            attempt: RETRY_COUNT - retriesLeft,
+            maxRetries: RETRY_COUNT - 1,
+          });
+        }
         await sleepUntilAliasAssigned(
-          retryAfterMs + randomSkewMs,
+          waitMs,
           aliasAssignedSignal,
           deploymentId
         );
@@ -264,9 +302,40 @@ export async function* checkDeploymentStatus(
     }
     if (getAliasAssignedEvent(aliasAssignedSignal, deploymentId)) continue;
 
-    if (deploymentUpdate.error) {
+    if (isRateLimitOrRetryAfter) {
+      debug(
+        `Deployment status check was rate-limited or deferred (HTTP ${deploymentResponse.status})`
+      );
+      return yield {
+        type: 'error',
+        payload: new DeploymentError({
+          code: 'deployment_status_unavailable',
+          deploymentId,
+          message:
+            deploymentResponse.status === 429
+              ? `Could not confirm the status of deployment ${deploymentId} because the Vercel API rate-limited the request. The deployment may still complete. Run 'vercel inspect ${deploymentId}' to check its status.`
+              : `Could not confirm the status of deployment ${deploymentId} (HTTP ${deploymentResponse.status}). The deployment may still complete. Run 'vercel inspect ${deploymentId}' to check its status.`,
+        }),
+      };
+    }
+
+    if (deploymentUpdate?.error) {
       debug('Deployment status check has errorred');
       return yield { type: 'error', payload: deploymentUpdate.error };
+    }
+
+    if (deploymentResponse.status >= 400) {
+      debug(
+        `Deployment status check failed with HTTP ${deploymentResponse.status}`
+      );
+      return yield {
+        type: 'error',
+        payload: new DeploymentError({
+          code: 'deployment_status_unavailable',
+          deploymentId,
+          message: `Could not confirm the status of deployment ${deploymentId} (HTTP ${deploymentResponse.status}). The deployment may still complete. Run 'vercel inspect ${deploymentId}' to check its status.`,
+        }),
+      };
     }
 
     deploymentState = deploymentUpdate;
@@ -287,6 +356,12 @@ export async function* checkDeploymentStatus(
       debug('Deployment state changed to CANCELED');
       finishedEvents.add('canceled');
       yield { type: 'canceled', payload: deploymentUpdate };
+    }
+
+    // A blocked deployment never builds, so stop polling.
+    if (isBlocked(deploymentUpdate)) {
+      debug('Deployment state changed to BLOCKED');
+      return yield { type: 'blocked', payload: deploymentUpdate };
     }
 
     if (isReady(deploymentUpdate) && !finishedEvents.has('ready')) {

@@ -6,7 +6,7 @@ const { commentCliTarball } = require('./comment-cli-tarball');
 
 const sha = 'a'.repeat(40);
 const origin = 'https://vercel-preview.vercel.sh';
-const creator = { id: 35613825, login: 'vercel[bot]', type: 'Bot' };
+const deploymentId = 'dpl_FfLki1T4Sxpa2mwjcnw32GhNKTYu';
 const pull = {
   number: 17,
   state: 'open',
@@ -14,8 +14,27 @@ const pull = {
   head: { sha },
   base: { repo: { full_name: 'vercel/vercel-internal' } },
 };
-const deployment = { id: 123, sha, creator };
-const status = { state: 'success', creator, environment_url: origin };
+const deployment = {
+  id: deploymentId,
+  url: 'vercel-preview.vercel.sh',
+  projectId: 'QmcQ2AGNAWeR6ZJCWAhqhbixxvWbgvsR2LMT4fzmTfY9SK',
+  ownerId: 'team_nLlpyC6REAqxydlFKbrMDlud',
+  readyState: 'READY',
+  target: null,
+  source: 'git',
+  gitSource: {
+    type: 'github',
+    repoId: 1300946831,
+    ref: 'fix-something',
+    sha,
+    prId: null,
+  },
+  meta: {
+    githubCommitOrg: 'vercel',
+    githubCommitRepo: 'vercel-internal',
+    githubCommitSha: sha,
+  },
+};
 const pkg = {
   packageDir: 'vercel-runtime',
   packageName: 'vercel-runtime',
@@ -29,8 +48,8 @@ function harness(options = {}) {
     fetch: [],
     writes: [],
     packages: 0,
-    deploymentCalls: 0,
-    statusCalls: 0,
+    vercel: [],
+    info: [],
   };
   const context = {
     eventName: 'repository_dispatch',
@@ -49,8 +68,6 @@ function harness(options = {}) {
     rest: {
       repos: {
         listPullRequestsAssociatedWithCommit: 'pulls',
-        listDeployments: 'deployments',
-        listDeploymentStatuses: 'statuses',
       },
       issues: {
         listComments: 'comments',
@@ -71,16 +88,6 @@ function harness(options = {}) {
       switch (method) {
         case 'pulls':
           return options.pulls ?? [pull];
-        case 'deployments':
-          calls.deploymentCalls++;
-          return typeof options.deployments === 'function'
-            ? options.deployments(calls.deploymentCalls)
-            : (options.deployments ?? [deployment]);
-        case 'statuses':
-          calls.statusCalls++;
-          return typeof options.statuses === 'function'
-            ? options.statuses(calls.statusCalls)
-            : (options.statuses ?? [status]);
         case 'comments':
           return options.comments ?? [];
         default:
@@ -94,7 +101,7 @@ function harness(options = {}) {
       commentCliTarball({
         github,
         context,
-        core: { info() {} },
+        core: { info: message => calls.info.push(message) },
         getPackages: () => {
           calls.packages++;
           return options.packages ?? [pkg];
@@ -107,13 +114,24 @@ function harness(options = {}) {
           if (options.fetchError) throw new Error('network error');
           return options.response ?? new Response(JSON.stringify({ filename }));
         },
-        // Keep the deployment-verification loop fast in tests by default: a
-        // small deadline still exercises the same bounded-retry code path as
-        // production without slowing the suite down. Tests that want to
-        // exercise the retry/backoff behavior directly pass their own
-        // deploymentTimeoutMs/deploymentPollIntervalMs.
-        deploymentTimeoutMs: options.deploymentTimeoutMs ?? 5,
-        deploymentPollIntervalMs: options.deploymentPollIntervalMs ?? 1,
+        vercelToken: 'vercelToken' in options ? options.vercelToken : 'token',
+        resolvedDeploymentId:
+          'resolvedDeploymentId' in options
+            ? options.resolvedDeploymentId
+            : deploymentId,
+        vercelFetchImpl: async (url, init) => {
+          calls.vercel.push({ url: String(url), init });
+          const result =
+            typeof options.vercel === 'function'
+              ? options.vercel(calls.vercel.length)
+              : 'vercel' in options
+                ? options.vercel
+                : deployment;
+          if (result instanceof Error) throw result;
+          if (result instanceof Response) return result;
+          return new Response(JSON.stringify(result));
+        },
+        sleep: async () => {},
       }),
   };
 }
@@ -126,7 +144,8 @@ test('posts CLI instructions and validated Python wheel links', async () => {
   assert.equal(comment.method, 'create');
   assert.equal(comment.issue_number, 17);
   assert.equal(comment.repo, 'vercel-internal');
-  assert.ok(comment.body.includes(`npx ${origin}/tarballs/vercel.tgz --help`));
+  assert.ok(comment.body.includes('vercel version use pr/17'));
+  assert.ok(!comment.body.includes('npx '));
   assert.ok(
     comment.body.includes(
       `"VERCEL_CLI_VERSION": "vercel@${origin}/tarballs/vercel.tgz"`
@@ -193,6 +212,7 @@ for (const current of [
     await run();
     assert.equal(calls.writes.length, 0);
     assert.equal(calls.fetch.length, 0);
+    assert.equal(calls.vercel.length, 0);
     assert.equal(calls.packages, 0);
   });
 }
@@ -257,27 +277,61 @@ for (const payload of [
     const { run, calls } = harness({ payload });
     await assert.rejects(run());
     assert.equal(calls.api.length, 0);
+    assert.equal(calls.vercel.length, 0);
     assert.equal(calls.fetch.length, 0);
     assert.equal(calls.writes.length, 0);
   });
 }
 
-for (const options of [
-  { deployments: [] },
-  { deployments: [{ ...deployment, sha: 'b'.repeat(40) }] },
-  { deployments: [{ ...deployment, creator: { ...creator, id: 999 } }] },
-  { deployments: [{ ...deployment, id: '../evil' }] },
-  { statuses: [{ ...status, state: 'pending' }] },
-  { statuses: [{ ...status, creator: { ...creator, id: 999 } }] },
+test("looks up the dispatched URL's deployment with the Vercel token", async () => {
+  const { run, calls } = harness();
+  await run();
+  assert.equal(calls.vercel.length, 1);
+  const [{ url, init }] = calls.vercel;
+  assert.equal(
+    url,
+    'https://api.vercel.com/v13/deployments/vercel-preview.vercel.sh?teamId=team_nLlpyC6REAqxydlFKbrMDlud'
+  );
+  assert.deepEqual(init.headers, { authorization: 'Bearer token' });
+  assert.equal(init.redirect, 'error');
+  assert.ok(init.signal instanceof AbortSignal);
+});
+
+for (const vercel of [
+  { ...deployment, id: undefined },
+  { ...deployment, id: 'other' },
+  { ...deployment, projectId: 'prj_other' },
+  { ...deployment, ownerId: 'team_other' },
+  { ...deployment, readyState: 'BUILDING' },
+  { ...deployment, readyState: 'ERROR' },
+  { ...deployment, target: 'production' },
+  { ...deployment, source: 'cli' },
+  // A redeploy of a CLI upload keeps the upload's CLI-supplied commit meta.
+  { ...deployment, source: 'redeploy', gitSource: undefined },
+  { ...deployment, source: 'redeploy' },
+  { ...deployment, source: 'api-trigger-git-deploy' },
+  { ...deployment, source: undefined },
+  { ...deployment, gitSource: undefined },
+  { ...deployment, gitSource: null },
+  { ...deployment, gitSource: { ...deployment.gitSource, type: 'gitlab' } },
+  { ...deployment, gitSource: { ...deployment.gitSource, repoId: 1 } },
+  { ...deployment, gitSource: { ...deployment.gitSource, repoId: undefined } },
   {
-    statuses: [
-      { ...status, environment_url: 'https://unrelated.example.test' },
-    ],
+    ...deployment,
+    gitSource: { ...deployment.gitSource, sha: 'b'.repeat(40) },
   },
-  { statuses: [{ ...status, environment_url: `${origin}\n` }] },
+  {
+    ...deployment,
+    meta: { ...deployment.meta, githubCommitSha: 'b'.repeat(40) },
+  },
+  { ...deployment, meta: undefined },
+  { ...deployment, url: 'unrelated.example.test' },
+  { ...deployment, url: 'vercel-preview.vercel.sh/tarballs' },
+  { ...deployment, url: undefined },
+  null,
 ]) {
-  test(`requires trusted matching deployment and status: ${JSON.stringify(options)}`, async () => {
-    const { run, calls } = harness(options);
+  test(`requires a matching ready Git preview of the commit: ${JSON.stringify(vercel)}`, async () => {
+    const { run, calls } = harness({ vercel });
     await assert.rejects(run(), /not a verified Vercel deployment/);
     assert.equal(calls.fetch.length, 0);
     assert.equal(calls.packages, 0);
@@ -285,49 +339,88 @@ for (const options of [
   });
 }
 
-test('retries verifyDeployment while GitHub catches up, then succeeds once the status appears', async () => {
-  // Simulate the observed race: the deployment status isn't recorded as
-  // "success" on the first couple of reads, then shows up shortly after -
-  // this is what happened for the real commit where 1 of 5 dispatch runs
-  // failed while the other 4 succeeded within the same ~6 minute window.
+test('rejects a CLI upload that claims the commit with forged meta', async () => {
+  // What `vercel deploy` records: CLI-supplied commit meta, no `gitSource`.
   const { run, calls } = harness({
-    statuses: callCount =>
-      callCount < 3 ? [{ ...status, state: 'pending' }] : [status],
-    deploymentTimeoutMs: 500,
-    deploymentPollIntervalMs: 1,
+    vercel: {
+      ...deployment,
+      source: 'cli',
+      gitSource: undefined,
+      meta: { ...deployment.meta, githubCommitRef: 'fix-something' },
+    },
   });
-  await run();
-  assert.equal(calls.writes.length, 1);
-  assert.ok(
-    calls.statusCalls >= 3,
-    `expected verifyDeployment to poll until the status appeared, saw ${calls.statusCalls} calls`
-  );
+  await assert.rejects(run(), /not a verified Vercel deployment/);
+  assert.equal(calls.writes.length, 0);
 });
 
-test('still fails within the bounded deadline when the deployment status never appears', async () => {
-  // A permanently missing/failed deployment must not retry forever: it
-  // should still throw the original assertion error, but only after the
-  // configured deadline has actually elapsed (proving the wait is bounded,
-  // not skipped and not infinite).
-  const deploymentTimeoutMs = 30;
+test('accepts the dispatched deployment when the resolve step returned another', async () => {
+  for (const resolvedDeploymentId of ['dpl_newerRedeploy', '', undefined]) {
+    const { run, calls } = harness({ resolvedDeploymentId });
+    await run();
+    assert.equal(calls.vercel.length, 1);
+    assert.ok(calls.vercel[0].url.includes('/vercel-preview.vercel.sh?'));
+    assert.equal(calls.writes.length, 1);
+    assert.equal(
+      calls.info.some(message => message.includes('dpl_newerRedeploy')),
+      resolvedDeploymentId === 'dpl_newerRedeploy'
+    );
+  }
+});
+
+test('retries rate limits, server errors and network errors', async () => {
   const { run, calls } = harness({
-    statuses: () => [{ ...status, state: 'pending' }],
-    deploymentTimeoutMs,
-    deploymentPollIntervalMs: 5,
+    vercel: call =>
+      [
+        new Response('', { status: 429 }),
+        new Error('socket hang up'),
+        deployment,
+      ][call - 1],
   });
-  const start = Date.now();
-  await assert.rejects(run(), /not a verified Vercel deployment/);
-  const elapsed = Date.now() - start;
-  assert.ok(
-    elapsed >= deploymentTimeoutMs,
-    `expected verifyDeployment to wait out the deadline (${deploymentTimeoutMs}ms), took ${elapsed}ms`
-  );
-  assert.ok(
-    elapsed < deploymentTimeoutMs + 2000,
-    `expected verifyDeployment to give up promptly after the deadline, took ${elapsed}ms`
-  );
-  assert.ok(calls.statusCalls > 1, 'expected more than one poll attempt');
-  assert.equal(calls.writes.length, 0);
+  await run();
+  assert.equal(calls.vercel.length, 3);
+  assert.equal(calls.writes.length, 1);
+});
+
+for (const status of [503, 404, 403]) {
+  test(`fails without posting when the lookup keeps failing: ${status}`, async () => {
+    const { run, calls } = harness({
+      vercel: () => new Response('', { status }),
+    });
+    await assert.rejects(
+      run(),
+      new RegExp(`lookup failed \\(HTTP ${status}\\)`)
+    );
+    assert.equal(calls.vercel.length, status >= 500 ? 3 : 1);
+    assert.equal(calls.writes.length, 0);
+  });
+}
+
+for (const [name, vercelToken] of [
+  ['undefined', undefined],
+  ['empty', ''],
+  ['non-string', 42],
+]) {
+  test(`rejects a missing Vercel token before API calls: ${name}`, async () => {
+    const { run, calls } = harness({ vercelToken });
+    await assert.rejects(run());
+    assert.equal(calls.api.length, 0);
+    assert.equal(calls.vercel.length, 0);
+    assert.equal(calls.writes.length, 0);
+  });
+}
+
+test('never falls back to VERCEL_TOKEN from the environment', async () => {
+  // CI runs these tests with a VERCEL_TOKEN set.
+  const previous = process.env.VERCEL_TOKEN;
+  process.env.VERCEL_TOKEN = 'ambient-token';
+  try {
+    const { run, calls } = harness({ vercelToken: undefined });
+    await assert.rejects(run(), /Missing Vercel token/);
+    assert.equal(calls.vercel.length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.VERCEL_TOKEN;
+    else process.env.VERCEL_TOKEN = previous;
+  }
 });
 
 for (const filename of [
@@ -404,7 +497,48 @@ test('workflow grants only the permissions needed to comment on PRs', () => {
   // comments on issues.
   assert.deepEqual(granted, {
     contents: 'read',
-    deployments: 'read',
+    'id-token': 'write',
     'pull-requests': 'write',
   });
+});
+
+test('workflow resolves the deployment with a pinned action and revokes the token', () => {
+  const workflow = readWorkflow();
+  assert.match(
+    workflow,
+    /uses: vercel\/workflow\/\.github\/actions\/resolve-vercel-deployment@[0-9a-f]{40}\n/
+  );
+  assert.ok(
+    workflow.includes(
+      'project-id: QmcQ2AGNAWeR6ZJCWAhqhbixxvWbgvsR2LMT4fzmTfY9SK'
+    )
+  );
+  assert.match(
+    workflow,
+    /sha: \$\{\{ github\.event\.client_payload\.git\.sha \}\}/
+  );
+  assert.match(
+    workflow,
+    /branch: \$\{\{ github\.event\.client_payload\.git\.ref \}\}/
+  );
+  assert.ok(workflow.includes('environment: preview'));
+  // The action picks the newest deployment of the commit, which can differ
+  // from the dispatched one, so it must not block the comment step.
+  const resolve = workflow.slice(
+    workflow.indexOf('name: Resolve Vercel deployment'),
+    workflow.indexOf('uses: vercel/workflow/')
+  );
+  assert.ok(resolve.includes('continue-on-error: true'));
+  assert.match(
+    workflow,
+    /RESOLVED_DEPLOYMENT_ID: \$\{\{ steps\.deployment\.outputs\.deployment-id \}\}/
+  );
+  assert.ok(workflow.includes('vercelToken: process.env.VERCEL_TOKEN,'));
+  const revoke = workflow.indexOf('name: Revoke Vercel token');
+  assert.ok(revoke > workflow.indexOf('name: Comment PR'));
+  assert.ok(
+    workflow
+      .slice(revoke)
+      .includes("if: always() && steps.vercel-token.outputs.token != ''")
+  );
 });

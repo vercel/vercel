@@ -66,7 +66,10 @@ export async function refreshToken(
   ) {
     const configDir = getGlobalPathConfig();
 
-    if (getLikelyEffectiveCredStorage(configDir) === 'keyring') {
+    if (
+      getLikelyEffectiveCredStorage(configDir) === 'keyring' ||
+      isDpopLoginEnabled()
+    ) {
       maybeToken = await getVercelOidcTokenFromCli(projectId, teamId);
     } else {
       const authToken = await getVercelToken({
@@ -83,4 +86,13 @@ export async function refreshToken(
   }
   process.env.VERCEL_OIDC_TOKEN = maybeToken.token;
   return;
+}
+
+/**
+ * With `__VERCEL_FF_DPOP=1` the CLI uses its DPoP login, whose token is bound
+ * to a key only the CLI holds and is rejected when sent as `Bearer`. So the
+ * CLI is asked for the OIDC token, and it signs the request.
+ */
+function isDpopLoginEnabled(): boolean {
+  return process.env.__VERCEL_FF_DPOP === '1';
 }

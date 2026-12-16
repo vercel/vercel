@@ -1,3 +1,4 @@
+import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import fs from 'fs-extra';
 import {
@@ -116,6 +117,38 @@ describe('buildFileTree()', () => {
     expect(normalizeWindowsPaths(expectedIgnoreList).sort()).toEqual(
       normalizeWindowsPaths(ignoreList).sort()
     );
+  });
+
+  it('should upload container ignore files, which container builds read', async () => {
+    const cwd = await fs.realpath(
+      await fs.mkdtemp(join(tmpdir(), 'build-file-tree-dockerignore-'))
+    );
+    try {
+      await fs.outputFile(join(cwd, 'Dockerfile'), 'FROM alpine\n');
+      await fs.outputFile(join(cwd, '.dockerignore'), 'target\n');
+      await fs.outputFile(join(cwd, '.containerignore'), 'target\n');
+      await fs.outputFile(join(cwd, 'api/.dockerignore'), 'target\n');
+      await fs.outputFile(join(cwd, '.gitignore'), 'target\n');
+
+      const { fileList, ignoreList } = await buildFileTree(
+        cwd,
+        { isDirectory: true },
+        noop
+      );
+
+      const expectedFileList = toAbsolutePaths(cwd, [
+        '.containerignore',
+        '.dockerignore',
+        'Dockerfile',
+        'api/.dockerignore',
+      ]);
+      expect(normalizeWindowsPaths(fileList).sort()).toEqual(
+        normalizeWindowsPaths(expectedFileList).sort()
+      );
+      expect(normalizeWindowsPaths(ignoreList)).toEqual(['.gitignore']);
+    } finally {
+      await fs.remove(cwd);
+    }
   });
 
   it('should include symlinked files and directories', async () => {
@@ -754,6 +787,69 @@ describe('buildFileTree()', () => {
     }
   });
 
+  describe('Yarn cache of a project in a subdirectory', () => {
+    let cwd: string;
+
+    beforeEach(async () => {
+      cwd = await fs.mkdtemp(join(tmpdir(), 'yarn-service-cache-'));
+      await fs.outputFile(join(cwd, 'services/web/package.json'), '{}');
+      await fs.outputFile(join(cwd, 'services/web/.yarnrc.yml'), '');
+      await fs.outputFile(join(cwd, 'services/web/.yarn/cache/dep.zip'), 'x');
+      await fs.outputFile(
+        join(cwd, 'services/web/.yarn/releases/yarn.cjs'),
+        ''
+      );
+    });
+
+    afterEach(async () => {
+      await fs.remove(cwd);
+    });
+
+    it('should exclude the nested `.yarn/cache` directory', async () => {
+      const { fileList } = await buildFileTree(
+        cwd,
+        { isDirectory: true },
+        noop
+      );
+
+      expect(normalizeWindowsPaths(fileList).sort()).toEqual(
+        normalizeWindowsPaths(
+          toAbsolutePaths(cwd, [
+            'services/web/.yarn/releases/yarn.cjs',
+            'services/web/.yarnrc.yml',
+            'services/web/package.json',
+          ])
+        ).sort()
+      );
+    });
+
+    it('should keep `filePathMap` entries in the nested `.yarn/cache` when prebuilt=true', async () => {
+      const outputDir = join(cwd, '.vercel/output');
+      await fs.outputJson(
+        join(outputDir, 'functions/web.func/.vc-config.json'),
+        {
+          runtime: 'nodejs22.x',
+          handler: 'index.js',
+          filePathMap: { 'dep.zip': 'services/web/.yarn/cache/dep.zip' },
+        }
+      );
+      await fs.writeFile(join(cwd, '.vercelignore'), '.yarn\n');
+
+      const { fileList, warning } = await buildFileTree(
+        cwd,
+        { isDirectory: true, prebuilt: true, vercelOutputDir: outputDir },
+        noop
+      );
+
+      expect(normalizeWindowsPaths(fileList)).toContain(
+        normalizeWindowsPaths([
+          join(cwd, 'services/web/.yarn/cache/dep.zip'),
+        ])[0]
+      );
+      expect(warning).toBeUndefined();
+    });
+  });
+
   describe('Rust `target/` directory', () => {
     // The `target/` directory is `.gitignore`d repo-wide, so it can't be
     // committed as a fixture. Create it at runtime instead.
@@ -807,6 +903,96 @@ describe('buildFileTree()', () => {
         toAbsolutePaths(cwd, ['target/debug/binary'])
       )[0];
       expect(normalized).toContain(expected);
+    });
+
+    describe('Cargo crate in a subdirectory', () => {
+      let cwd: string;
+
+      beforeEach(async () => {
+        cwd = await fs.mkdtemp(join(tmpdir(), 'rust-service-target-'));
+        await fs.outputFile(join(cwd, 'vercel.json'), '{}');
+        await fs.outputFile(join(cwd, 'services/api/Cargo.toml'), '');
+        await fs.outputFile(join(cwd, 'services/api/src/main.rs'), '');
+        await fs.outputFile(join(cwd, 'services/api/target/debug/api'), 'x');
+        // A `target` directory with no `Cargo.toml` next to it is not Rust
+        // build output.
+        await fs.outputFile(join(cwd, 'web/target/index.html'), '');
+      });
+
+      afterEach(async () => {
+        await fs.remove(cwd);
+      });
+
+      it('should exclude the crate `target/` directory', async () => {
+        const { fileList, ignoreList } = await buildFileTree(
+          cwd,
+          { isDirectory: true },
+          noop
+        );
+
+        expect(normalizeWindowsPaths(fileList).sort()).toEqual(
+          normalizeWindowsPaths(
+            toAbsolutePaths(cwd, [
+              'services/api/Cargo.toml',
+              'services/api/src/main.rs',
+              'vercel.json',
+              'web/target/index.html',
+            ])
+          ).sort()
+        );
+        expect(normalizeWindowsPaths(ignoreList)).toContain(
+          'services/api/target'
+        );
+      });
+
+      it('should keep `filePathMap` entries in the crate `target/` directory when prebuilt=true', async () => {
+        const outputDir = join(cwd, '.vercel/output');
+        await fs.outputJson(
+          join(outputDir, 'functions/api.func/.vc-config.json'),
+          {
+            runtime: 'provided.al2023',
+            handler: 'bootstrap',
+            filePathMap: {
+              bootstrap: 'services/api/target/debug/api',
+              'index.html': 'web/target/index.html',
+            },
+          }
+        );
+        await fs.writeFile(join(cwd, '.vercelignore'), 'target\n');
+
+        const { fileList, warning } = await buildFileTree(
+          cwd,
+          { isDirectory: true, prebuilt: true, vercelOutputDir: outputDir },
+          noop
+        );
+
+        const normalized = normalizeWindowsPaths(fileList);
+        const included = (rel: string) =>
+          normalizeWindowsPaths([join(cwd, rel)])[0];
+        expect(normalized).toContain(included('services/api/target/debug/api'));
+        // No `Cargo.toml` next to `web/target`, so the user rule applies.
+        expect(normalized).not.toContain(included('web/target/index.html'));
+        expect(warning).toContain('web/target/index.html');
+        expect(warning).not.toContain('services/api/target');
+      });
+
+      it('should allow re-including it via `.vercelignore`', async () => {
+        await fs.writeFile(
+          join(cwd, '.vercelignore'),
+          '!/services/api/target\n'
+        );
+        const { fileList } = await buildFileTree(
+          cwd,
+          { isDirectory: true },
+          noop
+        );
+
+        expect(normalizeWindowsPaths(fileList)).toContain(
+          normalizeWindowsPaths(
+            toAbsolutePaths(cwd, ['services/api/target/debug/api'])
+          )[0]
+        );
+      });
     });
   });
 });

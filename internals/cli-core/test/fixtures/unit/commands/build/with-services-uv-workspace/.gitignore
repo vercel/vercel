@@ -1,0 +1,4 @@
+node_modules
+.vercel/output
+.vercel/python
+.barrier

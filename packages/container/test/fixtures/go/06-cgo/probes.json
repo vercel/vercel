@@ -1,0 +1,21 @@
+{
+  "probes": [
+    {
+      "path": "/",
+      "status": 200,
+      "bodyMustBe": "cgo libpq ready RANDOMNESS_PLACEHOLDER\n",
+      "responseHeaders": {
+        "content-type": "/text\\/plain/",
+        "x-libpq-version": "/^[1-9][0-9]*$/"
+      }
+    },
+    {
+      "path": "/does-not-exist",
+      "status": 404,
+      "mustContain": "404 page not found"
+    },
+    {
+      "logMustContain": "Vercel Go buildpack"
+    }
+  ]
+}

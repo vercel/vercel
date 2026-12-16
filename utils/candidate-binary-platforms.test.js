@@ -7,7 +7,7 @@ const test = globalThis.test || require('node:test').test;
 const read = file => readFileSync(join(__dirname, '..', file), 'utf8');
 const candidate = read('.github/workflows/candidate-binaries.yml');
 const release = read('.github/workflows/native-binaries.yml');
-const muslScript = read('packages/cli/scripts/build-binary-musl.sh');
+const muslScript = read('internals/cli-core/scripts/build-binary-musl.sh');
 
 // Bounded to the named job's matrix; no installed YAML parser is needed.
 function matrixRows(source, job) {
@@ -98,7 +98,7 @@ test('all platforms retain native setup and Windows toolchain workarounds', () =
   assert.equal(rows.filter(row => row.architecture === 'arm64').length, 4);
   assert.equal(rows.filter(row => row.architecture === 'x64').length, 4);
   assert.match(candidate, /architecture: \$\{\{ matrix.architecture \}\}/);
-  assert.match(candidate, /node-version: 24\.22\.1/);
+  assert.match(candidate, /node-version: 24$/m);
   assert.equal(
     rows.find(row => row.asset === 'vercel-windows-arm64')['install-args'],
     '--ignore-scripts'
@@ -114,14 +114,14 @@ test('only musl uses the existing Alpine build and smoke script', () => {
   const host = step('Build binary');
   const musl = step('Build and smoke test musl binary in Alpine');
   assert.equal(field(host, 'if'), "matrix.libc != 'musl'");
-  assert.equal(field(host, 'working-directory'), 'packages/cli');
+  assert.equal(field(host, 'working-directory'), 'internals/cli-core');
   assert.equal(
     field(host, 'run'),
     'node scripts/build-binary.mjs --target ${{ matrix.target }} --output ./dist-bin/${{ matrix.asset }}${{ matrix.ext }}'
   );
   assert.equal(field(musl, 'if'), "matrix.libc == 'musl'");
   assert.equal(field(musl, 'shell'), 'bash');
-  assert.equal(field(musl, 'working-directory'), 'packages/cli');
+  assert.equal(field(musl, 'working-directory'), 'internals/cli-core');
   assert.equal(
     field(musl, 'run'),
     'bash scripts/build-binary-musl.sh ${{ matrix.architecture }} ./dist-bin/${{ matrix.asset }}${{ matrix.ext }}'
@@ -160,6 +160,11 @@ test('musl never runs host glibc checks or host smoke tests', () => {
     steps.indexOf(smoke) <
       steps.indexOf(step('Archive binary with checksum and build metadata'))
   );
+  // Builds, Windows signing and packaging all fail hard; nothing continues on
+  // error, so no binary ships unsigned.
+  const signing = candidate.indexOf('\n  sign-windows:\n');
+  const packaging = candidate.indexOf('\n  package-windows:\n');
+  assert.ok(signing !== -1 && packaging > signing);
   assert.doesNotMatch(candidate, /continue-on-error:/);
 });
 
@@ -168,10 +173,14 @@ test('every row archives its libc with the exact target and preserves asset name
   const upload = step('Upload candidate artifact');
   assert.equal(field(archive, 'LIBC', 10), '${{ matrix.libc }}');
   assert.equal(field(archive, 'TARGET', 10), '${{ matrix.target }}');
-  assert.equal(field(archive, 'SOURCE_SHA', 10), '${{ inputs.ref }}');
+  // H, or its deterministic snapshot commit for snapshot builds.
+  assert.equal(
+    field(archive, 'SOURCE_SHA', 10),
+    '${{ steps.source.outputs.sha }}'
+  );
   assert.equal(
     field(archive, 'BINARY', 10),
-    'packages/cli/dist-bin/${{ matrix.asset }}${{ matrix.ext }}'
+    'internals/cli-core/dist-bin/${{ matrix.asset }}${{ matrix.ext }}'
   );
   assert.equal(
     field(archive, 'run'),
@@ -183,8 +192,10 @@ test('every row archives its libc with the exact target and preserves asset name
   );
   assert.equal(
     field(upload, 'name', 10),
-    'candidate-binary-${{ inputs.ref }}-${{ matrix.asset }}-attempt-${{ github.run_attempt }}'
+    "${{ inputs.snapshot && 'snapshot-' || '' }}candidate-binary-${{ inputs.ref }}-${{ matrix.asset }}-attempt-${{ github.run_attempt }}"
   );
-  assert.doesNotMatch(archive + upload, /^ {8}if:/m);
+  // Windows rows are archived and uploaded by sign-windows after signing.
+  assert.equal(field(archive, 'if'), "runner.os != 'Windows'");
+  assert.equal(field(upload, 'if'), "runner.os != 'Windows'");
   assert.ok(steps.indexOf(archive) < steps.indexOf(upload));
 });

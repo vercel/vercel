@@ -190,8 +190,8 @@ to pin its help, and add side-by-side cases in `e2e/`.
 
 `vercelcmd.Run` is a fixed list of steps (`startup.go`), each returning an
 error instead of printing: parse the command line once; read the local
-`vercel.json`; banner, `--version`, root help; detect agent, CI and
-interactivity; select the command; command help; validate the input (ending
+`vercel.json`; detect agent, CI and interactivity; banner, `--version`, root
+help; select the command; command help; validate the input (ending
 with the command's `Validate` and `Pagination`); load
 `config.json`; load the credentials; build the API client with the saved
 team; log in first when the need does; the explicit scope; build the
@@ -267,6 +267,11 @@ acme`. Today it is always `vercel teams ls ...`, without `--scope`,
 - **Unported commands** print `Error: The "<name>" subcommand does not
 exist`, including `vercel` with no command, paths, extensions and
   `NotPorted` subcommands. Root help lists only ported commands.
+- **A non-interactive run prints no version line** (`NoBanner`): with
+  `--non-interactive`, or for an agent without a terminal on stdin, there is
+  no `Vercel CLI <version>` line on stderr. `vercel --version` always prints
+  it. The reference version prints it in these runs too; the TypeScript CLI
+  has this rule in later versions.
 - **Errors suggest recovery commands** (`Recovery`): `teams switch` with an
   unknown slug suggests `vercel teams list`. Today's error ends at the
   message.

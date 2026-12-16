@@ -2,7 +2,9 @@ import path from 'path';
 import os from 'os';
 import {
   chmod,
+  copy,
   mkdtemp,
+  realpath,
   remove,
   writeFile,
   outputFile,
@@ -12,6 +14,25 @@ import {
 import { build } from '../src';
 
 vi.setConfig({ testTimeout: 2 * 60 * 1000, hookTimeout: 2 * 60 * 1000 });
+
+// Copies a fixture to a temporary directory outside the repository.
+// A build in the repository finds the `pnpm-lock.yaml` of the monorepo above
+// the fixture and runs `pnpm install` for all workspace projects. That install
+// writes each `node_modules/.bin` shim again. On Windows, a task that runs
+// through a shim at that time fails, for example with "The batch file cannot
+// be found." or "is not recognized as an internal or external command".
+const fixtureCopies: string[] = [];
+async function copyFixture(name: string): Promise<string> {
+  const dir = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), `static-build-${name}-`))
+  );
+  fixtureCopies.push(dir);
+  await copy(path.join(__dirname, 'build-fixtures', name), dir);
+  return dir;
+}
+afterEach(async () => {
+  await Promise.all(fixtureCopies.splice(0).map(dir => remove(dir)));
+});
 
 describe('build()', () => {
   describe('automatic static publishing with daemons', () => {
@@ -185,43 +206,123 @@ describe('build()', () => {
     });
   });
 
+  describe('automatic static publishing with other services', () => {
+    let project: string;
+    beforeEach(async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      project = await mkdtemp(path.join(os.tmpdir(), 'static-build-services-'));
+      for (const file of [
+        'index.html',
+        'server/index.ts',
+        'pysvc/main.py',
+        'public/index.html',
+      ]) {
+        await outputFile(path.join(project, file), file);
+      }
+      await outputJSON(path.join(project, 'package.json'), {
+        name: 'services-static-test',
+        private: true,
+      });
+    });
+    afterEach(async () => {
+      vi.restoreAllMocks();
+      await remove(project);
+    });
+
+    async function run(
+      services: Record<string, string>,
+      outputDirectory = '.'
+    ) {
+      const result = await build({
+        files: {},
+        entrypoint: 'package.json',
+        workPath: project,
+        repoRootPath: project,
+        config: {
+          zeroConfig: true,
+          framework: null,
+          installCommand: '',
+          buildCommand: 'node -e ""',
+          outputDirectory,
+        },
+        service: { name: 'web' } as any,
+        meta: {
+          skipDownload: true,
+          cliVersion: '0.0.0',
+          servicesContext: {
+            projectRoot: project,
+            services: Object.entries(services).map(([name, root]) => ({
+              name,
+              root,
+            })),
+          },
+        },
+      });
+      if (!('output' in result)) throw new Error('Expected a file map');
+      return Object.keys(result.output).sort();
+    }
+
+    it('a root static service does not publish other services (BE-563)', async () => {
+      expect(await run({ web: '.', server: 'server', pysvc: 'pysvc' })).toEqual(
+        ['index.html', path.join('public', 'index.html')]
+      );
+      expect(console.warn).toHaveBeenCalledWith(
+        'Warning: Service "web" skipped static files in "." that are under the roots of other services: "server" (server), "pysvc" (pysvc). To publish them, copy them into a separate output directory.'
+      );
+    });
+
+    it("does not walk other services' roots", async () => {
+      // The per-file check fails on a dangling symlink, so this only passes
+      // when the glob skips the directory.
+      await symlink(
+        path.join(project, 'missing'),
+        path.join(project, 'server/dangling')
+      );
+      expect(await run({ web: '.', server: 'server', pysvc: 'pysvc' })).toEqual(
+        ['index.html', path.join('public', 'index.html')]
+      );
+    });
+
+    it('rejects a publish directory shared with another service', async () => {
+      await expect(run({ web: '.', api: '.' })).rejects.toMatchObject({
+        code: 'INVALID_SERVICE_ROOT',
+      });
+    });
+
+    it('publishes an output directory inside a shared root', async () => {
+      expect(await run({ web: '.', api: '.' }, 'public')).toEqual([
+        'index.html',
+      ]);
+    });
+  });
+
   describe('Build Output API v1', () => {
     it('should detect the output format', async () => {
-      const workPath = path.join(
-        __dirname,
-        'build-fixtures',
-        '11-build-output-v1'
-      );
+      const workPath = await copyFixture('11-build-output-v1');
 
-      try {
-        const buildResult = await build({
-          files: {},
-          entrypoint: 'package.json',
-          repoRootPath: workPath,
-          workPath,
-          config: {},
-          meta: {
-            skipDownload: true,
-            cliVersion: '0.0.0',
-          },
-        });
-        if ('buildOutputVersion' in buildResult) {
-          throw new Error('Unexpected `buildOutputVersion` in build result');
-        }
-
-        expect(buildResult.output['index.html']).toBeTruthy();
-        const about =
-          buildResult.output[
-            path.join('.vercel', 'functions', 'about', 'index')
-          ];
-        expect(about.type).toBe('Lambda');
-        if (about.type !== 'Lambda') {
-          throw new Error('Expected the about output to be a Lambda');
-        }
-        expect(about.maxConcurrency).toBe(8);
-      } finally {
-        remove(path.join(workPath, '.vercel_build_output'));
+      const buildResult = await build({
+        files: {},
+        entrypoint: 'package.json',
+        repoRootPath: workPath,
+        workPath,
+        config: {},
+        meta: {
+          skipDownload: true,
+          cliVersion: '0.0.0',
+        },
+      });
+      if ('buildOutputVersion' in buildResult) {
+        throw new Error('Unexpected `buildOutputVersion` in build result');
       }
+
+      expect(buildResult.output['index.html']).toBeTruthy();
+      const about =
+        buildResult.output[path.join('.vercel', 'functions', 'about', 'index')];
+      expect(about.type).toBe('Lambda');
+      if (about.type !== 'Lambda') {
+        throw new Error('Expected the about output to be a Lambda');
+      }
+      expect(about.maxConcurrency).toBe(8);
     });
 
     it('should detect the v1 output format when .output exists', async () => {
@@ -257,43 +358,31 @@ describe('build()', () => {
 
   describe('Build Output API v2', () => {
     it('should detect the output format', async () => {
-      const workPath = path.join(
-        __dirname,
-        'build-fixtures',
-        '10-build-output-v2'
-      );
+      const workPath = await copyFixture('10-build-output-v2');
 
-      try {
-        const buildResult = await build({
-          files: {},
-          entrypoint: 'package.json',
-          repoRootPath: workPath,
-          workPath,
-          config: {},
-          meta: {
-            skipDownload: true,
-            cliVersion: '0.0.0',
-          },
-        });
-        if ('buildOutputVersion' in buildResult) {
-          throw new Error('Unexpected `buildOutputVersion` in build result');
-        }
-
-        expect(buildResult.output['index.html']).toBeTruthy();
-        expect(buildResult.output['middleware']).toBeTruthy();
-      } finally {
-        remove(path.join(workPath, '.output'));
+      const buildResult = await build({
+        files: {},
+        entrypoint: 'package.json',
+        repoRootPath: workPath,
+        workPath,
+        config: {},
+        meta: {
+          skipDownload: true,
+          cliVersion: '0.0.0',
+        },
+      });
+      if ('buildOutputVersion' in buildResult) {
+        throw new Error('Unexpected `buildOutputVersion` in build result');
       }
+
+      expect(buildResult.output['index.html']).toBeTruthy();
+      expect(buildResult.output['middleware']).toBeTruthy();
     });
   });
 
   describe('Build Output API v3', () => {
     it('should detect the output format with `vercel build`', async () => {
-      const workPath = path.join(
-        __dirname,
-        'build-fixtures',
-        '09-build-output-v3'
-      );
+      const workPath = await copyFixture('09-build-output-v3');
       const buildResult = await build({
         files: {},
         entrypoint: 'package.json',
@@ -315,11 +404,7 @@ describe('build()', () => {
     });
 
     it('should detect the output format without `vercel build`', async () => {
-      const workPath = path.join(
-        __dirname,
-        'build-fixtures',
-        '09-build-output-v3'
-      );
+      const workPath = await copyFixture('09-build-output-v3');
       const buildResult = await build({
         files: {},
         entrypoint: 'package.json',
@@ -436,6 +521,185 @@ describe('build()', () => {
       } finally {
         await remove(workPath);
       }
+    });
+  });
+
+  describe('published static files', () => {
+    // Regular assets plus the project files static builders treat specially.
+    const PROJECT_FILES = [
+      'index.html',
+      'assets/app.css',
+      '.env',
+      '.env.production',
+      '.envrc',
+      '.git/config',
+      'node_modules/x/index.js',
+      '.vercel/project.json',
+      '.vercel_build_output/notes.txt',
+      'package-lock.json',
+      'yarn.lock',
+      'bun.lock',
+      '.gitignore',
+      '.dockerignore',
+      '.containerignore',
+      'app/.dockerignore',
+      'assets/.containerignore',
+      'README.md',
+      'vercel.json',
+      'vercel.ts',
+      'now.json',
+      '.vercelignore',
+      'api/hello.js',
+      'middleware.ts',
+      'mw/proxy.ts',
+      'app/README.md',
+      'dist/index.html',
+      'dist/secret.txt',
+      'dist/.dockerignore',
+      'dist/assets/.containerignore',
+    ];
+
+    let workPath: string;
+    beforeEach(async () => {
+      workPath = await mkdtemp(path.join(os.tmpdir(), 'static-build-publish-'));
+      for (const file of PROJECT_FILES) {
+        await outputFile(path.join(workPath, file), file);
+      }
+      await outputJSON(path.join(workPath, 'package.json'), {
+        name: 'published-static-files-test',
+        private: true,
+      });
+      await writeFile(path.join(workPath, 'build.sh'), '#!/bin/sh\n');
+      await chmod(path.join(workPath, 'build.sh'), 0o755);
+    });
+    afterEach(async () => {
+      await remove(workPath);
+    });
+
+    async function publish(
+      entrypoint: string,
+      config: Record<string, unknown>
+    ): Promise<string[]> {
+      const result = await build({
+        files: {},
+        entrypoint,
+        workPath,
+        repoRootPath: workPath,
+        config:
+          path.basename(entrypoint) === 'package.json'
+            ? {
+                zeroConfig: true,
+                framework: null,
+                installCommand: '',
+                buildCommand: 'node -e ""',
+                ...config,
+              }
+            : config,
+        meta: { skipDownload: true, cliVersion: '0.0.0' },
+      });
+      if (!('output' in result)) throw new Error('Expected a file map');
+      return Object.keys(result.output)
+        .map(name => name.split(path.sep).join('/'))
+        .sort();
+    }
+
+    it('publishes the project root with outputDirectory "."', async () => {
+      expect(await publish('package.json', { outputDirectory: '.' })).toEqual([
+        'api/hello.js',
+        'app/README.md',
+        'assets/app.css',
+        'build.sh',
+        'dist/index.html',
+        'dist/secret.txt',
+        'index.html',
+        'middleware.ts',
+        'mw/proxy.ts',
+      ]);
+    });
+
+    it('publishes the project root with outputDirectory "./"', async () => {
+      expect(await publish('package.json', { outputDirectory: './' })).toEqual([
+        'api/hello.js',
+        'app/README.md',
+        'assets/app.css',
+        'build.sh',
+        'dist/index.html',
+        'dist/secret.txt',
+        'index.html',
+        'middleware.ts',
+        'mw/proxy.ts',
+      ]);
+    });
+
+    it('applies excludeFiles when publishing the project root', async () => {
+      expect(
+        await publish('package.json', {
+          outputDirectory: '.',
+          excludeFiles: ['mw/proxy.ts', 'dist/**'],
+        })
+      ).toEqual([
+        'api/hello.js',
+        'app/README.md',
+        'assets/app.css',
+        'build.sh',
+        'index.html',
+        'middleware.ts',
+      ]);
+    });
+
+    it('leaves container ignore files out of outputDirectory "dist"', async () => {
+      expect(
+        await publish('package.json', { outputDirectory: 'dist' })
+      ).toEqual(['index.html', 'secret.txt']);
+    });
+
+    it('applies excludeFiles relative to workPath with outputDirectory "dist"', async () => {
+      expect(
+        await publish('package.json', {
+          outputDirectory: 'dist',
+          excludeFiles: 'dist/secret.txt',
+        })
+      ).toEqual(['index.html']);
+    });
+
+    it('publishes the project root from build.sh with distDir "."', async () => {
+      expect(await publish('build.sh', { distDir: '.' })).toEqual([
+        'api/hello.js',
+        'app/README.md',
+        'assets/app.css',
+        'dist/index.html',
+        'dist/secret.txt',
+        'index.html',
+        'middleware.ts',
+        'mw/proxy.ts',
+      ]);
+    });
+
+    it('applies excludeFiles from build.sh', async () => {
+      expect(
+        await publish('build.sh', { excludeFiles: 'dist/secret.txt' })
+      ).toEqual(['index.html']);
+    });
+
+    it('excludes project root files when a nested entrypoint publishes workPath', async () => {
+      await outputJSON(path.join(workPath, 'sub', 'package.json'), {
+        name: 'nested-root-publish-test',
+        private: true,
+      });
+      expect(
+        await publish('sub/package.json', { outputDirectory: '..' })
+      ).toEqual([
+        'sub/api/hello.js',
+        'sub/app/README.md',
+        'sub/assets/app.css',
+        'sub/build.sh',
+        'sub/dist/index.html',
+        'sub/dist/secret.txt',
+        'sub/index.html',
+        'sub/middleware.ts',
+        'sub/mw/proxy.ts',
+        'sub/sub/package.json',
+      ]);
     });
   });
 });

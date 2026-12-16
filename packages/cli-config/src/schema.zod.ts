@@ -20,6 +20,33 @@ export const credStorageSchema = z.union([
   z.literal('keyring'),
 ]);
 
+export const dpopPublicKeySchema = z.object({
+  kty: z.literal('EC'),
+  crv: z.literal('P-256'),
+  x: z.string(),
+  y: z.string(),
+});
+
+export const dpopPrivateKeySchema = dpopPublicKeySchema.and(
+  z.union([
+    z.object({
+      d: z.string(),
+    }),
+    z.object({
+      secureEnclave: z.string(),
+      sealed: z.string(),
+    }),
+    z.object({
+      tpm: z.string(),
+      sealed: z.string(),
+    }),
+    z.object({
+      tpmPublic: z.string(),
+      sealed: z.string(),
+    }),
+  ])
+);
+
 export const authConfigSchema = z.object({
   '// Note': z.string().optional(),
   '// Docs': z.string().optional(),
@@ -35,6 +62,11 @@ export const authConfigSchema = z.object({
   refreshToken: z.string().optional(),
   expiresAt: z.number().optional(),
   tokenSource: z.union([z.literal('flag'), z.literal('env')]).optional(),
+  dpop: z
+    .object({
+      key: dpopPrivateKeySchema,
+    })
+    .optional(),
 });
 
 export const authFileConfigSchema = authConfigSchema.omit({
@@ -53,4 +85,10 @@ export const globalConfigSchema = z.object({
   useNativeBinary: z.boolean().optional(),
   nativeBinaryAutoOptIn: z.boolean().optional(),
   usedBefore: z.boolean().optional(),
+  agentOnboardingSeen: z.boolean().optional(),
+  loginWelcomeSeen: z.boolean().optional(),
+  loginIntroductionSeen: z.boolean().optional(),
+  mfaReminderCheckedAt: z.number().optional(),
+  deployWithoutCommand: z.boolean().optional(),
+  dpopLogin: z.boolean().optional(),
 });

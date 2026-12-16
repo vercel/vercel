@@ -38,29 +38,13 @@ export interface ExtendedBodyData {
   suffix: string;
 }
 
-export interface ScheduleFunctionEntrypoint {
-  /** Runtime-specific entrypoint locator from `vercel.json`. */
-  entrypoint: string;
-  /** Project-relative source file that contains the entrypoint. */
-  sourceFile: string;
-  /** Names of the schedules that dispatch to this entrypoint, in config order. */
-  scheduleNames: string[];
-}
-
-/**
- * One function built from schedule entrypoints. Runtimes that pack several
- * entrypoints into a single function receive them all here and dispatch on
- * the schedule name at runtime; runtimes that build one function per
- * entrypoint receive exactly one.
- */
-export interface ScheduleFunctionBuildConfig {
-  /** Function output path every schedule in this build targets. */
-  outputPath: string;
-  entrypoints: [ScheduleFunctionEntrypoint, ...ScheduleFunctionEntrypoint[]];
-}
-
 export interface Config {
   bunVersion?: string;
+  /**
+   * When `true`, also pushes Dockerfile images to Vercel Container Registry
+   * when the deployment uses Build Output OCI layouts.
+   */
+  publishContainerImages?: boolean;
   maxLambdaSize?: string;
   includeFiles?: string | string[];
   excludeFiles?: string | string[];
@@ -88,10 +72,23 @@ export interface Config {
   serviceName?: string;
   /** Buildpack runtime slug (e.g. "ruby"). */
   buildpack?: string;
-  /** Set when this build produces a function for schedule entrypoints. */
-  scheduleFunction?: ScheduleFunctionBuildConfig;
+  /**
+   * Set when this build serves a Python schedule's module: the `@schedule`
+   * handlers that importing `module` registers.
+   */
+  schedulesModule?: { module: string };
+  /**
+   * Set when this build serves JavaScript or TypeScript schedules: the
+   * `files` its entrypoint names, relative to its root. A file's default
+   * export runs its firings, and its `export const config` sets its schedule.
+   */
+  schedulesEntrypoint?: { files: string[] };
   /** Set when this build produces the named daemon. */
-  daemon?: DaemonConfig & { name: string };
+  daemon?: DaemonConfig & {
+    name: string;
+    /** Dockerfile stage from an `entrypoint` like `Dockerfile#worker`. */
+    buildTarget?: string;
+  };
   [key: string]: unknown;
 }
 
@@ -101,6 +98,21 @@ export interface Meta {
   daemonContext?: {
     projectRoot: string;
     daemons: Record<string, DaemonConfig>;
+  };
+  /**
+   * Services whose sources static publishing must not include: every service
+   * of a multi-service project and command schedule services. Static
+   * publishing skips files under the roots of services other than the one
+   * being built.
+   */
+  servicesContext?: {
+    projectRoot: string;
+    /**
+     * Roots are relative to `projectRoot`, entrypoints to their root. An
+     * entrypoint stays private even inside a publish directory in its root.
+     * A service with several entrypoints is listed once for each.
+     */
+    services: Array<{ name: string; root: string; entrypoint?: string }>;
   };
   isDev?: boolean;
   devCacheDir?: string;
@@ -549,8 +561,11 @@ export interface BuilderFunctions {
      * string skips the install. Only honored by `@vercel/node`.
      */
     installCommand?: string;
+    triggers?: TriggerEventInput[];
+    /** Deprecated alias of `triggers`. */
     experimentalTriggers?: TriggerEventInput[];
     supportsCancellation?: boolean;
+    perimeter?: string;
   };
 }
 
@@ -892,6 +907,8 @@ export interface ExperimentalServiceV2 {
   runtime?: string;
   /** Resolved entrypoint, relative to the service root. */
   entrypoint?: string;
+  /** Prebuilt image the service runs instead of building one. */
+  image?: string;
   /** Command override for `runtime: "container"` services. */
   command?: string[];
   /** Builder selected by the resolver. */
@@ -905,6 +922,8 @@ export interface ExperimentalServiceV2 {
   bindings?: ExperimentalServiceV2Binding[];
   /** Function configuration scoped to this service. */
   functions?: BuilderFunctions;
+  /** Routing Middleware for this service. */
+  proxy?: ProxyConfig;
   /* Per-service route table. Applied only after top-level routing. */
   headers?: Header[];
   redirects?: Redirect[];
@@ -1056,6 +1075,8 @@ export interface BuildResultV2Typical {
    */
   deploymentId?: string;
   crons?: Cron[];
+  /** Schedules keyed by name, using the Build Output API schema. */
+  schedules?: Schedules;
   /** Daemon descriptors, written to `daemons/<name>/.vc-config.json`. */
   daemons?: Record<string, DaemonOutput>;
 }
@@ -1185,6 +1206,11 @@ export interface ScheduleTriggerEventInputV1 {
   type: 'schedule/v1beta';
 }
 
+export interface QueueMarkerTriggerEvent {
+  /** Event type - must be "queue/v1" (REQUIRED) */
+  type: 'queue/v1';
+}
+
 /**
  * Queue or Schedule trigger input event from vercel.json config.
  * v1beta requires explicit consumer, v2beta derives consumer from function path.
@@ -1192,7 +1218,8 @@ export interface ScheduleTriggerEventInputV1 {
 export type TriggerEventInput =
   | QueueTriggerEventInputV1
   | QueueTriggerEventInputV2
-  | ScheduleTriggerEventInputV1;
+  | ScheduleTriggerEventInputV1
+  | QueueMarkerTriggerEvent;
 
 /**
  * Processed queue trigger event for Lambda.
@@ -1206,12 +1233,24 @@ export interface QueueTriggerEvent extends QueueTriggerEventBase {
   consumer: string;
 }
 
+export interface CompiledQueueTriggerEvent {
+  type: 'queue/v1';
+  topic: string;
+  consumer: string;
+  maxDeliveries?: number;
+  maxConcurrency?: number;
+}
+
 /**
  * Schedule trigger event is the same as the input event.
  */
 export type ScheduleTriggerEvent = ScheduleTriggerEventInputV1;
 
-export type TriggerEvent = QueueTriggerEvent | ScheduleTriggerEvent;
+export type TriggerEvent =
+  | QueueTriggerEvent
+  | ScheduleTriggerEvent
+  | QueueMarkerTriggerEvent
+  | CompiledQueueTriggerEvent;
 
 export type ServiceRuntime =
   | 'node'
@@ -1323,10 +1362,25 @@ export interface ServiceBinding {
   env: string;
 }
 
+/**
+ * Routing Middleware configured with the `proxy` property, either at the top
+ * level of `vercel.json` or on a service.
+ */
+export interface ProxyConfig {
+  /**
+   * A `.js` or `.ts` file path, or a Python `module:attr` entrypoint.
+   * Relative to the project root for the top-level `proxy`, and to the
+   * service's `root` for a service's `proxy`.
+   */
+  entrypoint: string;
+  /** Path matcher or matchers that select requests for the proxy. */
+  matcher?: string | string[];
+}
+
 /** Configuration for a service in `vercel.json#services`. */
 export interface ServiceConfig {
-  /** Path to the service root, relative to `vercel.json`. */
-  root: string;
+  /** Path to the service root, relative to `vercel.json`. Required unless `image` is set. */
+  root?: string;
   /** Framework for this service. */
   framework?: string;
   /** Runtime for this service. */
@@ -1334,12 +1388,22 @@ export interface ServiceConfig {
   /**
    * Service entrypoint, relative to the service root directory.
    * Can be a file path or a module specification (for Python).
-   * For `runtime: "container"`, a Dockerfile path (built & pushed) or a
-   * prebuilt OCI image reference.
+   * For `runtime: "container"`, a Dockerfile path (built & pushed).
    */
   entrypoint?: string;
+  /**
+   * Prebuilt Vercel Container Registry image to run instead of building one.
+   * Implies `runtime: "container"`.
+   */
+  image?: string;
   /** Command override for `runtime: "container"` services. */
   command?: string | string[];
+  /**
+   * When `true`, also pushes this service's Dockerfile image to Vercel
+   * Container Registry when the deployment uses a Build Output OCI layout.
+   * Overrides the top-level `publishContainerImages`.
+   */
+  publishContainerImages?: boolean;
 
   /* Service-level build setting overrides. */
   installCommand?: string;
@@ -1353,6 +1417,11 @@ export interface ServiceConfig {
 
   /** Function configuration scoped to this service root. */
   functions?: BuilderFunctions;
+
+  /**
+   * Routing Middleware for this service.
+   */
+  proxy?: ProxyConfig;
 
   /* Service's route table. Applied only after top-level routing. */
   headers?: Header[];

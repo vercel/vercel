@@ -1,6 +1,6 @@
 {
   "name": "@vercel/nestjs",
-  "version": "23.0.0",
+  "version": "36.0.0",
   "license": "Apache-2.0",
   "main": "./dist/index.js",
   "homepage": "https://vercel.com/docs",
@@ -20,7 +20,8 @@
   },
   "files": [
     "dist",
-    "edge-entry.js"
+    "edge-entry.js",
+    "CHANGELOG.md"
   ],
   "dependencies": {
     "@vercel/static-config": "workspace:*",
@@ -31,7 +32,7 @@
   },
   "devDependencies": {
     "@vercel/build-utils": "workspace:*",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "execa": "3.2.0",
     "fs-extra": "11.1.0",
     "vite": "^6.4.3",

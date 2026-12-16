@@ -140,11 +140,10 @@ export async function determineAgent(): Promise<AgentResult> {
     return { isAgent: true, agent: { name: REPLIT } };
   }
 
-  if (
-    process.env.COPILOT_MODEL ||
-    process.env.COPILOT_ALLOW_ALL ||
-    process.env.COPILOT_GITHUB_TOKEN
-  ) {
+  // Copilot CLI sets these on the commands it runs. COPILOT_MODEL,
+  // COPILOT_ALLOW_ALL and COPILOT_GITHUB_TOKEN are settings people export in
+  // their shell profile, so they don't mean Copilot is running.
+  if (process.env.COPILOT_CLI || process.env.COPILOT_AGENT_SESSION_ID) {
     return { isAgent: true, agent: { name: GITHUB_COPILOT } };
   }
 

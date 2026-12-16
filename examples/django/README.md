@@ -22,25 +22,31 @@ Or, if using [uv](https://docs.astral.sh/uv/):
 uv sync
 ```
 
-
 ## Running Locally
 
-Start the development server on http://0.0.0.0:5001
+Start the development server at `http://127.0.0.1:8000`:
 
 ```bash
-python run.py
+python manage.py runserver
 # using uv:
-uv run run.py
+uv run python manage.py runserver
 ```
 
 When you make changes to your project, the server will automatically reload.
 
 ## Deploying to Vercel
 
-Deploy your project to Vercel with the following command:
+On macOS or Linux (x64 or arm64), install the standalone [Vercel CLI](https://vercel.com/docs/cli#installing-vercel-cli) with Bash, curl, and tar.
 
 ```bash
-npm install -g vercel
+curl -fsSL https://vercel.com/setup.sh | bash
+```
+
+On Windows, use `npm i -g vercel@latest` with Node.js 22 or later instead.
+
+Open a new terminal and deploy your project to production.
+
+```bash
 vercel --prod
 ```
 

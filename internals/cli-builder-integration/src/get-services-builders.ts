@@ -1,6 +1,11 @@
+import { posix } from 'path';
 import type { Rewrite, Route } from '@vercel/routing-utils';
 import type { Builder, Services } from '@vercel/build-utils';
-import { LocalFileSystemDetector } from '@vercel/fs-detectors';
+import {
+  LocalFileSystemDetector,
+  getProxyBuilder,
+  isExperimentalServiceV2,
+} from '@vercel/fs-detectors';
 import {
   detectServices,
   type ConfiguredServices,
@@ -156,8 +161,11 @@ export async function getServicesBuilders(
     };
   }
 
-  // Extract builders from services
-  const builders: Builder[] = result.services.map(service => service.builder);
+  // Extract builders from services, each followed by its proxy's build.
+  const builders: Builder[] = result.services.flatMap(service => {
+    const proxyBuilder = getServiceProxyBuilder(service);
+    return proxyBuilder ? [service.builder, proxyBuilder] : [service.builder];
+  });
 
   return {
     builders: builders.length > 0 ? builders : null,
@@ -185,6 +193,27 @@ export async function getServicesBuilders(
     experimentalServicesV2: result.experimentalServicesV2,
     services: result.services,
     useImplicitEnvInjection: result.useImplicitEnvInjection,
+  };
+}
+
+/**
+ * Returns the build for a service's proxy, or undefined if it has none.
+ * serviceName indicates the service it is built for.
+ */
+export function getServiceProxyBuilder(service: Service): Builder | undefined {
+  if (!isExperimentalServiceV2(service) || !service.proxy) {
+    return undefined;
+  }
+  const builder = getProxyBuilder(service.proxy, undefined, service.functions);
+  const isRoot = service.root === '.';
+  return {
+    ...builder,
+    src: isRoot ? builder.src : posix.join(service.root, builder.src!),
+    config: {
+      ...builder.config,
+      ...(isRoot ? {} : { workspace: service.root }),
+      serviceName: service.name,
+    },
   };
 }
 

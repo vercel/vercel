@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { execFileSync } from 'child_process';
-import { join } from 'path';
+import { basename, join } from 'path';
 import { delimiter as pathDelimiter } from 'path';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
@@ -10,7 +10,7 @@ import os from 'os';
 import which from 'which';
 import semver from 'semver';
 import { debug, NowBuildError } from '@vercel/build-utils';
-import { getVenvPythonBin } from './utils';
+import { getVenvPythonBin, readVenvPythonVersion } from './utils';
 
 export const UV_VERSION = '0.13.5';
 // Minimum uv version we require at runtime. We currently require
@@ -18,6 +18,7 @@ export const UV_VERSION = '0.13.5';
 // <pkg>=false`.
 export const MIN_UV_VERSION = '0.9.25';
 export const UV_PYTHON_PATH_PREFIX = '/uv/python/';
+// Keep exact patch pins working even when the build image disables downloads.
 export const UV_PYTHON_DOWNLOADS_MODE = 'automatic';
 export const UV_CACHE_DIR_SUBPATH = ['.vercel', 'python', 'cache', 'uv'];
 
@@ -61,6 +62,7 @@ export function getUvCacheDir(workPath: string): string {
 export class UvRunner {
   private uvPath: string;
   private uvCacheDir?: string;
+  private warnedAboutPythonSwitch = false;
 
   constructor(uvPath: string, uvCacheDir?: string) {
     this.uvPath = uvPath;
@@ -137,6 +139,8 @@ export class UvRunner {
     noInstallProject?: boolean;
     onlyGroup?: string;
     pythonPlatform?: string;
+    /** Workspace member to sync, instead of the project in `projectDir`. */
+    workspacePackage?: string;
   }): Promise<void> {
     const {
       venvPath,
@@ -147,6 +151,7 @@ export class UvRunner {
       noInstallProject,
       onlyGroup,
       pythonPlatform,
+      workspacePackage,
     } = options;
     const args = ['sync', '--active', '--no-dev', '--link-mode', 'hardlink'];
     if (frozen) {
@@ -166,8 +171,32 @@ export class UvRunner {
     if (pythonPlatform) {
       args.push('--python-platform', pythonPlatform);
     }
+    if (workspacePackage) {
+      args.push('--package', workspacePackage);
+    }
     args.push('--no-editable');
+
+    const previousVersion = this.warnedAboutPythonSwitch
+      ? null
+      : await readVenvPythonVersion(venvPath);
     await this.runUvCmd(args, projectDir, venvPath);
+
+    if (previousVersion) {
+      const version = await readVenvPythonVersion(venvPath);
+      if (
+        version &&
+        version !== previousVersion &&
+        !this.warnedAboutPythonSwitch
+      ) {
+        this.warnedAboutPythonSwitch = true;
+        console.warn(
+          `Warning: uv switched from Python ${previousVersion} to ${version} during dependency installation. ` +
+            'Vercel will use preinstalled Python by default in a future release. ' +
+            'Use a major.minor version in `.python-version` and a `requires-python` range that accepts the installed patch. ' +
+            'https://vercel.link/python-version'
+        );
+      }
+    }
   }
 
   async lock(options: {
@@ -318,7 +347,7 @@ export class UvRunner {
       });
       return { stdout: result.stdout, stderr: result.stderr };
     } catch (err) {
-      const error: Error & { code?: unknown } = new Error(
+      const error: Error & { code?: unknown; stderr?: string } = new Error(
         `Failed to run "${pretty}": ${err instanceof Error ? err.message : String(err)}`
       );
       if (err && typeof err === 'object') {
@@ -326,6 +355,9 @@ export class UvRunner {
           error.code = (err as { code: number | string }).code;
         } else if ('signal' in err) {
           error.code = (err as { signal: string }).signal;
+        }
+        if ('stderr' in err && typeof err.stderr === 'string') {
+          error.stderr = err.stderr;
         }
       }
 
@@ -571,18 +603,15 @@ export async function downloadUvBinaryForTarget(
   cacheDir: string
 ): Promise<string> {
   const destDir = join(cacheDir, `uv-${UV_VERSION}-${UV_LINUX_TARGET}`);
-  const destBinary = join(destDir, 'uv');
+  const tarballName = `uv-${UV_LINUX_TARGET}.tar.gz`;
+  const tarballPath = join(destDir, tarballName);
 
-  // Return cached binary if it exists and is executable.
-  try {
-    await fs.promises.access(destBinary, fs.constants.X_OK);
-    debug(`Using cached uv binary at ${destBinary}`);
-    return destBinary;
-  } catch {
-    // Not cached -- continue to download.
+  // The binary beside the archive may have changed since it was extracted.
+  if (await matchesUvChecksum(tarballPath)) {
+    debug(`Extracting cached uv binary from ${tarballPath}`);
+    return extractUvTarball(tarballPath, destDir);
   }
 
-  const tarballName = `uv-${UV_LINUX_TARGET}.tar.gz`;
   const url = `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${tarballName}`;
 
   debug(`Downloading uv ${UV_VERSION} from ${url}`);
@@ -591,7 +620,6 @@ export async function downloadUvBinaryForTarget(
   );
 
   await fs.promises.mkdir(destDir, { recursive: true });
-  const tarballPath = join(destDir, tarballName);
 
   await downloadUvTarball(url, tarballPath);
 
@@ -606,29 +634,60 @@ export async function downloadUvBinaryForTarget(
     });
   }
 
-  // Archive contains `uv-{target}/uv` (and uvx).
+  const destBinary = await extractUvTarball(tarballPath, destDir);
+
+  debug(`Downloaded uv binary to ${destBinary}`);
+  return destBinary;
+}
+
+/** Whether the cached archive is there and matches the pinned uv release. */
+async function matchesUvChecksum(tarballPath: string): Promise<boolean> {
   try {
+    return (await sha256File(tarballPath)) === UV_BINARY_CHECKSUM;
+  } catch {
+    return false;
+  }
+}
+
+/** Extracts `uv` from an archive verified against {@link UV_BINARY_CHECKSUM}. */
+async function extractUvTarball(
+  tarballPath: string,
+  destDir: string
+): Promise<string> {
+  const destBinary = join(destDir, 'uv');
+  const stagingDir = `${destDir}.${process.pid}.${Date.now()}.tmp`;
+  await fs.promises.mkdir(stagingDir, { recursive: true });
+  try {
+    // Archive contains `uv-{target}/uv` (and uvx).
     await execa('tar', [
       'xzf',
       tarballPath,
       '--strip-components=1',
       '-C',
-      destDir,
+      stagingDir,
     ]);
+    const stagedBinary = join(stagingDir, 'uv');
+    await fs.promises.chmod(stagedBinary, 0o755);
+    try {
+      await fs.promises.rename(stagedBinary, destBinary);
+    } catch {
+      // Rename cannot replace the cached binary on Windows.
+      await fs.promises.rm(destBinary, { force: true });
+      await fs.promises.rename(stagedBinary, destBinary);
+    }
+    return destBinary;
   } catch (err) {
     throw new NowBuildError({
       code: 'RUNTIME_DEPENDENCY_INSTALLATION_FAILED',
-      message: `could not extract ${tarballName}: ${
+      message: `could not extract ${basename(tarballPath)}: ${
         err instanceof Error ? err.message : String(err)
       }`,
     });
+  } finally {
+    await fs.promises
+      .rm(stagingDir, { recursive: true, force: true })
+      .catch(() => {});
   }
-
-  await fs.promises.chmod(destBinary, 0o755);
-  await fs.promises.unlink(tarballPath).catch(() => {});
-
-  debug(`Downloaded uv binary to ${destBinary}`);
-  return destBinary;
 }
 
 async function downloadUvTarball(url: string, dest: string): Promise<void> {

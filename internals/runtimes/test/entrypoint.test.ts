@@ -1,47 +1,60 @@
 import { describe, expect, test } from 'vitest';
-import { parseScheduleEntrypoint } from '../src/entrypoint';
+import {
+  isNodeScheduleEntrypoint,
+  parsePythonScheduleModule,
+} from '../src/entrypoint';
 
-describe('parseScheduleEntrypoint', () => {
+describe('parsePythonScheduleModule', () => {
   test.each([
-    'js',
-    'mjs',
-    'cjs',
-    'ts',
-    'mts',
-    'cts',
-  ])('parses a .%s Node.js file entrypoint', extension => {
-    expect(parseScheduleEntrypoint(`jobs/nightly.${extension}`)).toEqual({
-      runtime: 'node',
-      filePath: `jobs/nightly.${extension}`,
+    ['jobs', ['jobs/__init__.py', 'jobs.py']],
+    ['jobs.tasks', ['jobs/tasks/__init__.py', 'jobs/tasks.py']],
+    [
+      '_jobs.nightly_v2',
+      ['_jobs/nightly_v2/__init__.py', '_jobs/nightly_v2.py'],
+    ],
+  ])('parses module %s', (entrypoint, sourceFiles) => {
+    expect(parsePythonScheduleModule(entrypoint)).toEqual({
+      moduleName: entrypoint,
+      sourceFiles,
     });
   });
 
   test.each([
-    'jobs/nightly',
-    'jobs/nightly.ts:run',
-    '/jobs/nightly.ts',
-    '../jobs/nightly.ts',
-    'jobs/../nightly.ts',
-    'jobs/nightly.tsx',
-    'jobs/nightly.d.ts',
-    'jobs/nightly.d.mts',
-    'jobs/nightly.d.cts',
-  ])('rejects unsupported Node.js entrypoint %s', entrypoint => {
-    expect(parseScheduleEntrypoint(entrypoint)).toBeNull();
+    'jobs/tasks',
+    'jobs/tasks.py',
+    'jobs.py',
+    'jobs.ts',
+    'jobs.mjs',
+    'jobs.tasks:run',
+    '1jobs',
+    'jobs..tasks',
+    '.jobs',
+  ])('rejects %s', entrypoint => {
+    expect(parsePythonScheduleModule(entrypoint)).toBeNull();
   });
+});
 
-  test('parses a Python script entrypoint', () => {
-    expect(parseScheduleEntrypoint('jobs/nightly.py')).toEqual({
-      runtime: 'python',
-      filePath: 'jobs/nightly.py',
-    });
+describe('isNodeScheduleEntrypoint', () => {
+  test.each([
+    'cleanup.js',
+    'cleanup.mjs',
+    'jobs/cleanup.ts',
+    'cleanup.mts',
+    'cleanup.cts',
+  ])('accepts %s', entrypoint => {
+    expect(isNodeScheduleEntrypoint(entrypoint)).toBe(true);
   });
 
   test.each([
-    'jobs.nightly:run',
-    '../jobs/nightly.py',
-    '/jobs/nightly.py',
-  ])('rejects unsupported Python entrypoint %s', entrypoint => {
-    expect(parseScheduleEntrypoint(entrypoint)).toBeNull();
+    'cleanup.cjs',
+    'jobs/cleanup.tsx',
+    'jobs/cleanup.jsx',
+    'jobs.tasks',
+    'jobs/tasks.py',
+    // Only JavaScript and TypeScript entrypoints can be patterns.
+    'jobs.*',
+    'jobs/*.py',
+  ])('rejects %s', entrypoint => {
+    expect(isNodeScheduleEntrypoint(entrypoint)).toBe(false);
   });
 });

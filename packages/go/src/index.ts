@@ -8,20 +8,12 @@ import { basename, dirname, join, normalize, posix, relative } from 'path';
 import {
   readFile,
   writeFile,
-  chmod,
-  lstat,
   pathExists,
   mkdirp,
-  mkdtemp,
   move,
-  readlink,
-  realpath,
   remove,
-  rename,
   rmdir,
   readdir,
-  symlink,
-  unlink,
   copy,
 } from 'fs-extra';
 import {
@@ -55,6 +47,7 @@ import {
 } from './go-helpers';
 
 import { GO_CANDIDATE_ENTRYPOINTS, detectGoEntrypoint } from './entrypoint';
+import { materializeGoCacheDirectory } from './go-cache';
 
 export { detectEntrypoint, detectGoEntrypoint } from './entrypoint';
 
@@ -1118,55 +1111,6 @@ async function waitForPortFile_(opts: {
 
 const pendingGoCacheCopies = new Map<string, Promise<void>>();
 
-async function removeStagedGoCache(path: string): Promise<void> {
-  const stat = await lstat(path);
-  if (stat.isDirectory()) {
-    // Go's module cache contains read-only directories; don't follow symlinks.
-    await chmod(path, stat.mode | 0o700);
-    for (const entry of await readdir(path)) {
-      await removeStagedGoCache(join(path, entry));
-    }
-  }
-  await remove(path);
-}
-
-// The cache uploader requires physical files inside the repo, not symlinked trees.
-async function materializeGoCache(goCacheDir: string): Promise<void> {
-  let source: string;
-  let target: string;
-  try {
-    if (!(await lstat(goCacheDir)).isSymbolicLink()) return;
-    target = await readlink(goCacheDir);
-    source = await realpath(goCacheDir);
-  } catch (err: any) {
-    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return;
-    throw err;
-  }
-
-  const stagingDir = await mkdtemp(`${goCacheDir}.tmp-`);
-  try {
-    debug(`Preparing cache by copying ${source} -> ${goCacheDir}`);
-    await copy(source, stagingDir);
-    // Keep the link usable until the full copy is ready; never move the source.
-    await unlink(goCacheDir);
-    try {
-      await rename(stagingDir, goCacheDir);
-    } catch (err) {
-      await symlink(target, goCacheDir).catch(
-        (linkErr: NodeJS.ErrnoException) => {
-          if (linkErr.code !== 'EEXIST') throw linkErr;
-        }
-      );
-      throw err;
-    }
-  } catch (err) {
-    await removeStagedGoCache(stagingDir).catch(cleanupErr => {
-      debug(`Failed to remove Go cache staging directory: ${cleanupErr}`);
-    });
-    throw err;
-  }
-}
-
 /** Returns the service-local cache with repo-relative paths for restoration. */
 export async function prepareCache({
   workPath,
@@ -1176,7 +1120,7 @@ export async function prepareCache({
   const goCacheDir = join(workPath, localCacheDir);
   let copying = pendingGoCacheCopies.get(goCacheDir);
   if (!copying) {
-    copying = materializeGoCache(goCacheDir);
+    copying = materializeGoCacheDirectory(goCacheDir);
     pendingGoCacheCopies.set(goCacheDir, copying);
   }
   try {
