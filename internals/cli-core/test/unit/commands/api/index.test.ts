@@ -436,7 +436,9 @@ describe('api', () => {
       client.setArgv('api', '/v1/test-stream');
       const result = api(client);
       try {
-        await vi.waitFor(() => expect(client.stdout.getFullOutput()).toBe(jsonl));
+        await vi.waitFor(() =>
+          expect(client.stdout.getFullOutput()).toBe(jsonl)
+        );
       } finally {
         release();
       }
