@@ -422,6 +422,28 @@ describe('api', () => {
   describe('response content types', () => {
     const jsonl = '{"id":"line_1"}\n{"id":"line_2"}\n';
 
+    it('writes NDJSON before the response ends', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      client.scenario.get('/v1/test-stream', async (_req, res) => {
+        res.type('application/x-ndjson').write(jsonl);
+        await gate;
+        res.end(jsonl);
+      });
+
+      client.setArgv('api', '/v1/test-stream');
+      const result = api(client);
+      try {
+        await vi.waitFor(() => expect(client.stdout.getFullOutput()).toBe(jsonl));
+      } finally {
+        release();
+      }
+      expect(await result).toBe(0);
+      expect(client.stdout.getFullOutput()).toBe(jsonl + jsonl);
+    });
+
     it('prints a JSON Lines body as text by default', async () => {
       client.scenario.get('/v1/test-jsonl', (_req, res) => {
         res.type('application/jsonl').send(jsonl);
