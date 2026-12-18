@@ -422,6 +422,96 @@ describe('api', () => {
   describe('response content types', () => {
     const jsonl = '{"id":"line_1"}\n{"id":"line_2"}\n';
 
+    it('writes NDJSON before the response ends', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      client.scenario.get('/v1/test-stream', async (_req, res) => {
+        res.type('application/x-ndjson').write(jsonl);
+        await gate;
+        res.end(jsonl);
+      });
+
+      client.setArgv('api', '/v1/test-stream');
+      const result = api(client);
+      try {
+        await vi.waitFor(() =>
+          expect(client.stdout.getFullOutput()).toBe(jsonl)
+        );
+      } finally {
+        release();
+      }
+      expect(await result).toBe(0);
+      expect(client.stdout.getFullOutput()).toBe(jsonl + jsonl);
+    });
+
+    it('waits for drain when stdout applies backpressure', async () => {
+      let releaseSecondChunk!: () => void;
+      const gate = new Promise<void>(resolve => {
+        releaseSecondChunk = resolve;
+      });
+      client.scenario.get('/v1/test-stream-backpressure', async (_req, res) => {
+        res.type('application/x-ndjson').write(jsonl);
+        await gate;
+        res.end(jsonl);
+      });
+
+      const originalWrite = client.stdout.write.bind(client.stdout);
+      let paused = false;
+      const writeSpy = vi.spyOn(client.stdout, 'write').mockImplementation(((
+        ...args: Parameters<typeof originalWrite>
+      ) => {
+        originalWrite(...args);
+        if (!paused) {
+          paused = true;
+          setImmediate(() => {
+            client.stdout.emit('drain');
+            releaseSecondChunk();
+          });
+          return false;
+        }
+        return true;
+      }) as typeof client.stdout.write);
+
+      try {
+        client.setArgv('api', '/v1/test-stream-backpressure');
+        const exitCode = await api(client);
+
+        expect(exitCode).toBe(0);
+        expect(paused).toBe(true);
+        expect(client.stdout.getFullOutput()).toBe(jsonl + jsonl);
+      } finally {
+        writeSpy.mockRestore();
+      }
+    });
+
+    it('returns exit code 1 and prints an error when the stream disconnects mid-response', async () => {
+      let destroyConnection!: () => void;
+      const gate = new Promise<void>(resolve => {
+        destroyConnection = resolve;
+      });
+      client.scenario.get('/v1/test-stream-disconnect', async (_req, res) => {
+        res.type('application/jsonl').write(jsonl);
+        await gate;
+        res.destroy();
+      });
+
+      client.setArgv('api', '/v1/test-stream-disconnect');
+      const result = api(client);
+      try {
+        await vi.waitFor(() =>
+          expect(client.stdout.getFullOutput()).toBe(jsonl)
+        );
+      } finally {
+        destroyConnection();
+      }
+
+      expect(await result).toBe(1);
+      expect(client.stdout.getFullOutput()).toBe(jsonl);
+      expect(client.stderr.getFullOutput()).toContain('Error:');
+    });
+
     it('prints a JSON Lines body as text by default', async () => {
       client.scenario.get('/v1/test-jsonl', (_req, res) => {
         res.type('application/jsonl').send(jsonl);

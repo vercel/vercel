@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import type Client from '../../util/client';
-import type { Response } from '../../util/fetch';
+import { once } from 'node:events';
+import { toNodeReadable, type Response } from '../../util/fetch';
 import { parseArguments } from '../../util/get-args';
 import { getFlagsSpecification } from '../../util/get-flags-specification';
 import { printError } from '../../util/error';
@@ -798,7 +799,7 @@ async function executeSingleRequest(
       redactQuery: config.redactedUrl !== undefined,
     });
 
-    return handleResponse(
+    return await handleResponse(
       client,
       response,
       flags,
@@ -938,6 +939,21 @@ async function handleResponse(
     }
 
     return outputResults(client, json, flags);
+  }
+
+  const mediaType = contentType.split(';')[0].trim().toLowerCase();
+  if (
+    response.ok &&
+    response.body &&
+    (!isMutation || raw) &&
+    (mediaType === 'application/jsonl' || mediaType === 'application/x-ndjson')
+  ) {
+    for await (const chunk of toNodeReadable(response.body)) {
+      if (!client.stdout.write(chunk)) {
+        await once(client.stdout, 'drain');
+      }
+    }
+    return 0;
   }
 
   const text = await response.text();
