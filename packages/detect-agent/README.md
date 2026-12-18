@@ -38,6 +38,7 @@ This package can detect the following AI agents and development environments:
 - **v0** (Vercel's AI assistant, via `AI_AGENT=v0`)
 - **fx** (Vercel's agent harness, via `AI_AGENT=fx`)
 - **eve** (Vercel's agent framework, via `AI_AGENT=eve`)
+- **pi** (coding agent, via `AI_AGENT=pi`)
 
 ## The AI_AGENT Standard
 
