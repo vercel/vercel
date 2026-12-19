@@ -1,6 +1,9 @@
+import { Readable } from 'stream';
 import path from 'path';
 import os from 'os';
+import fs from 'fs-extra';
 import {
+  createPseudoLayer,
   excludeFiles,
   validateEntrypoint,
   normalizePackageJson,
@@ -16,7 +19,7 @@ import {
   type LambdaGroup,
   type PseudoFile,
 } from '../../src/utils';
-import { FileFsRef, FileRef, type Config } from '@vercel/build-utils';
+import { FileBlob, FileFsRef, FileRef, type Config } from '@vercel/build-utils';
 import { genDir } from '../utils';
 
 describe('getNextConfig', () => {
@@ -509,7 +512,6 @@ function makePseudoFile(uncompressedSize: number): PseudoFile {
   return {
     file: undefined as unknown as FileFsRef,
     isSymlink: false,
-    crc32: 0,
     uncompressedSize,
   };
 }
@@ -895,5 +897,136 @@ describe('detectLambdaLimitExceeding with large functions', () => {
     expect(output).toContain('Serverless function size info');
     expect(output).toContain("Serverless Function's page: big.js");
     expect(output).not.toContain('size was exceeded');
+  });
+});
+
+describe('createPseudoLayer', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vercel-next-pseudo-'));
+  });
+
+  afterEach(async () => {
+    await fs.remove(tmpDir);
+  });
+
+  it('computes sizes for FileFsRef without calling toStream', async () => {
+    const regularPath = path.join(tmpDir, 'chunk.js');
+    const emptyPath = path.join(tmpDir, 'empty.js');
+    const regularContent = Buffer.from('console.log("hello 🚀");\n');
+    await fs.writeFile(regularPath, regularContent);
+    await fs.writeFile(emptyPath, '');
+
+    const regularRef = await FileFsRef.fromFsPath({ fsPath: regularPath });
+    const emptyRef = await FileFsRef.fromFsPath({ fsPath: emptyPath });
+    const regularSpy = vi.spyOn(regularRef, 'toStream');
+    const emptySpy = vi.spyOn(emptyRef, 'toStream');
+
+    const result = await createPseudoLayer({
+      'chunk.js': regularRef,
+      'empty.js': emptyRef,
+    });
+
+    expect(regularSpy).not.toHaveBeenCalled();
+    expect(emptySpy).not.toHaveBeenCalled();
+    expect(result.pseudoLayerBytes).toBe(regularContent.byteLength);
+    expect(result.pseudoLayer['chunk.js']).toEqual({
+      file: regularRef,
+      isSymlink: false,
+      uncompressedSize: regularContent.byteLength,
+    });
+    expect(result.pseudoLayer['empty.js']).toEqual({
+      file: emptyRef,
+      isSymlink: false,
+      uncompressedSize: 0,
+    });
+  });
+
+  it('follows symlinks via stat when FileFsRef has a non-symlink mode', async () => {
+    const targetPath = path.join(tmpDir, 'target.txt');
+    const linkPath = path.join(tmpDir, 'link-as-file.txt');
+    const content = Buffer.from('target payload bytes');
+    await fs.writeFile(targetPath, content);
+    await fs.symlink(targetPath, linkPath);
+
+    // Default mode is 0o100644 (not S_IFLNK), matching callers that pass fsPath only.
+    const ref = new FileFsRef({ fsPath: linkPath });
+    const toStreamSpy = vi.spyOn(ref, 'toStream');
+
+    const result = await createPseudoLayer({ 'link-as-file.txt': ref });
+
+    expect(toStreamSpy).not.toHaveBeenCalled();
+    expect(result.pseudoLayerBytes).toBe(content.byteLength);
+    expect(result.pseudoLayer['link-as-file.txt']).toEqual({
+      file: ref,
+      isSymlink: false,
+      uncompressedSize: content.byteLength,
+    });
+  });
+
+  it('handles symlinks and FileBlob entries without calling toStream', async () => {
+    const targetPath = path.join(tmpDir, 'target.js');
+    const linkPath = path.join(tmpDir, 'link.js');
+    await fs.writeFile(targetPath, 'export default 1;\n');
+    await fs.symlink('./target.js', linkPath);
+
+    const symlinkRef = new FileFsRef({
+      fsPath: linkPath,
+      mode: (await fs.lstat(linkPath)).mode,
+    });
+    const stringBlob = new FileBlob({ data: 'hello 🚀' });
+    const bufferBlob = new FileBlob({ data: Buffer.from([1, 2, 3, 4, 5]) });
+
+    const symlinkSpy = vi.spyOn(symlinkRef, 'toStream');
+    const stringBlobSpy = vi.spyOn(stringBlob, 'toStream');
+    const bufferBlobSpy = vi.spyOn(bufferBlob, 'toStream');
+
+    const result = await createPseudoLayer({
+      'link.js': symlinkRef,
+      'string.txt': stringBlob,
+      'buffer.bin': bufferBlob,
+    });
+
+    expect(symlinkSpy).not.toHaveBeenCalled();
+    expect(stringBlobSpy).not.toHaveBeenCalled();
+    expect(bufferBlobSpy).not.toHaveBeenCalled();
+
+    const expectedStringBytes = Buffer.byteLength('hello 🚀', 'utf8');
+    expect(expectedStringBytes).toBe(10);
+    expect(result.pseudoLayerBytes).toBe(expectedStringBytes + 5);
+    expect(result.pseudoLayer['link.js']).toEqual({
+      file: symlinkRef,
+      isSymlink: true,
+      symlinkTarget: './target.js',
+    });
+    expect(result.pseudoLayer['string.txt']).toEqual({
+      file: stringBlob,
+      isSymlink: false,
+      uncompressedSize: expectedStringBytes,
+    });
+    expect(result.pseudoLayer['buffer.bin']).toEqual({
+      file: bufferBlob,
+      isSymlink: false,
+      uncompressedSize: 5,
+    });
+  });
+
+  it('falls back to streaming for FileRef entries', async () => {
+    const payload = Buffer.from('remote file bytes');
+    const fileRef = new FileRef({ digest: 'sha:deadbeef' });
+    const toStreamSpy = vi
+      .spyOn(fileRef, 'toStream')
+      .mockReturnValue(Readable.from([payload]));
+
+    const result = await createPseudoLayer({ 'remote.bin': fileRef });
+
+    expect(toStreamSpy).toHaveBeenCalledTimes(1);
+    expect(result.pseudoLayerBytes).toBe(payload.byteLength);
+    expect(result.pseudoLayer['remote.bin']).toEqual({
+      file: fileRef,
+      isSymlink: false,
+      uncompressedSize: payload.byteLength,
+    });
   });
 });

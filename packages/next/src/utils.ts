@@ -30,7 +30,6 @@ import type {
   RouteWithSrc,
 } from '@vercel/routing-utils';
 import { Sema } from 'async-sema';
-import crc32 from 'buffer-crc32';
 import fs, { lstat, stat } from 'fs-extra';
 import path from 'path';
 import semver from 'semver';
@@ -1032,9 +1031,8 @@ export type PseudoLayer = {
 };
 
 export type PseudoFile = {
-  file: FileFsRef;
+  file: File;
   isSymlink: false;
-  crc32: number;
   uncompressedSize: number;
 };
 
@@ -1049,16 +1047,16 @@ export type PseudoLayerResult = {
   pseudoLayerBytes: number;
 };
 
-export async function createPseudoLayer(files: {
-  [fileName: string]: FileFsRef;
-}): Promise<PseudoLayerResult> {
+export async function createPseudoLayer(
+  files: Files
+): Promise<PseudoLayerResult> {
   const pseudoLayer: PseudoLayer = {};
   let pseudoLayerBytes = 0;
 
   for (const fileName of Object.keys(files)) {
     const file = files[fileName];
 
-    if (isSymbolicLink(file.mode)) {
+    if (file.type === 'FileFsRef' && isSymbolicLink(file.mode)) {
       const symlinkTarget = await fs.readlink(file.fsPath);
       pseudoLayer[fileName] = {
         file,
@@ -1066,13 +1064,20 @@ export async function createPseudoLayer(files: {
         symlinkTarget,
       };
     } else {
-      const origBuffer = await streamToBuffer(file.toStream());
-      pseudoLayerBytes += origBuffer.byteLength;
+      let uncompressedSize: number;
+      if (file.type === 'FileFsRef') {
+        uncompressedSize = (await fs.stat(file.fsPath)).size;
+      } else if (file.type === 'FileBlob') {
+        uncompressedSize = Buffer.byteLength(file.data);
+      } else {
+        const origBuffer = await streamToBuffer(file.toStream());
+        uncompressedSize = origBuffer.byteLength;
+      }
+      pseudoLayerBytes += uncompressedSize;
       pseudoLayer[fileName] = {
         file,
         isSymlink: false,
-        crc32: crc32.unsigned(origBuffer),
-        uncompressedSize: origBuffer.byteLength,
+        uncompressedSize,
       };
     }
   }
