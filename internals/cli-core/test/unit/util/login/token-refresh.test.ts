@@ -9,6 +9,10 @@ import { Chance } from 'chance';
 import { performDeviceCodeFlow } from '../../../../src/commands/login/future';
 import { setupTmpDir } from '../../../helpers/setup-unit-fixture';
 
+// CI runs skip the login flow, so pretend this isn't one unless a test opts in.
+const ciInfoMock = vi.hoisted(() => ({ isCI: false }));
+vi.mock('ci-info', () => ({ default: ciInfoMock }));
+
 const fetch = vi.mocked(_fetch);
 vi.mock('../../../../src/util/fetch', async () => ({
   ...(await vi.importActual('../../../../src/util/fetch')),
@@ -19,6 +23,7 @@ vi.mock('../../../../src/commands/login/future', () => ({
 }));
 
 beforeEach(() => {
+  ciInfoMock.isCI = false;
   vi.mocked(performDeviceCodeFlow).mockReset();
   client.cwd = setupTmpDir();
   delete client.config.currentTeam;
@@ -200,6 +205,12 @@ describe('OAuth Token Refresh', () => {
         client.stdin.isTTY = false;
       },
     ],
+    [
+      'CI environment',
+      () => {
+        ciInfoMock.isCI = true;
+      },
+    ],
   ])('should not start a clean device login in %s', async (_name, setup) => {
     client.authConfig = {
       token: 'vca_expired',
@@ -252,6 +263,59 @@ describe('OAuth Token Refresh', () => {
     await expect(whoami(client)).resolves.toBe(0);
 
     await expect(client.stderr).toOutput('unauthenticated-user');
+    expect(performDeviceCodeFlow).not.toHaveBeenCalled();
+    expect(client.authConfig.token).toBeUndefined();
+    expect(client.authConfig.refreshToken).toBeUndefined();
+  });
+
+  it.each([
+    ['--yes flag', ['env', 'pull', '--yes']],
+    ['-y flag', ['env', 'pull', '-y']],
+    ['--non-interactive flag', ['env', 'pull', '--non-interactive']],
+    ['--json flag', ['env', 'ls', '--json']],
+  ])('should not start a clean device login during ensureAuthorized with %s', async (_name, argv) => {
+    client.authConfig = {
+      token: 'vca_expired',
+      expiresAt: 0,
+      refreshToken: 'vcr_stale',
+    };
+    client.stdin.isTTY = true;
+    client.setArgv(argv);
+
+    const discovery = {
+      issuer: 'https://vercel.com/',
+      device_authorization_endpoint: 'https://device/',
+      token_endpoint: 'https://token/',
+      revocation_endpoint: 'https://revoke/',
+      jwks_uri: 'https://jwks/',
+      introspection_endpoint: 'https://introspection/',
+    };
+    fetch.mockImplementation(init => {
+      const url = init instanceof Request ? init.url : init.toString();
+
+      if (url.endsWith('.well-known/openid-configuration')) {
+        return json(discovery);
+      }
+      if (url === discovery.token_endpoint) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: 'invalid_grant',
+              error_description: 'Refresh token is invalid.',
+            }),
+            {
+              status: 400,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          )
+        );
+      }
+
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    await client.ensureAuthorized();
+
     expect(performDeviceCodeFlow).not.toHaveBeenCalled();
     expect(client.authConfig.token).toBeUndefined();
     expect(client.authConfig.refreshToken).toBeUndefined();

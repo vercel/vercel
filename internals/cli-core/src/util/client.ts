@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import ciInfo from 'ci-info';
 import { bold, gray, red, yellow, bgRed, white } from 'chalk';
 import type checkbox from '@inquirer/checkbox';
 import type expand from '@inquirer/expand';
@@ -91,6 +92,11 @@ import {
   PromptBackError,
   PromptCanceledError,
 } from './input/prompt-cancellation';
+import {
+  argvHasYes,
+  argvRequestsNonInteractive,
+} from './agent/resolve-non-interactive';
+import { wantsMachineReadableOutput } from './output-format';
 
 /**
  * `config.currentTeam` while an agent run has no team yet. It's empty, so code
@@ -755,8 +761,12 @@ export default class Client extends EventEmitter implements Stdio {
       if (refused) {
         if (
           !authConfig.tokenSource &&
-          this.stdin.isTTY &&
-          !this.nonInteractive
+          !ciInfo.isCI &&
+          this.stdin.isTTY === true &&
+          !this.nonInteractive &&
+          !argvRequestsNonInteractive(this.argv) &&
+          !argvHasYes(this.argv) &&
+          !wantsMachineReadableOutput(undefined, this.argv)
         ) {
           return refused;
         }

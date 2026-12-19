@@ -16,6 +16,9 @@ import { LoginRefreshError } from '../../../../src/util/login/refresh-error';
 import sleep from '../../../../src/util/sleep';
 import { client } from '../../../mocks/client';
 
+// CI runs skip the login flow, so pretend this isn't one.
+vi.mock('ci-info', () => ({ default: { isCI: false } }));
+
 const fetch = vi.mocked(_fetch);
 vi.mock('../../../../src/util/fetch', async () => ({
   ...(await vi.importActual('../../../../src/util/fetch')),

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { resolveNonInteractive } from '../../../src/util/agent/resolve-non-interactive';
+import {
+  argvHasYes,
+  argvRequestsNonInteractive,
+  resolveNonInteractive,
+} from '../../../src/util/agent/resolve-non-interactive';
 import { parseArguments } from '../../../src/util/get-args';
 
 // Reads `--non-interactive` as the entry points do, with the real parser.
@@ -74,5 +78,74 @@ describe('resolveNonInteractive', () => {
     expect(
       resolve(['list', '--non-interactive', '--non-interactive', 'false'])
     ).toEqual({ nonInteractive: true, explicitNonInteractiveFalse: false });
+  });
+});
+
+describe('argvRequestsNonInteractive', () => {
+  it('returns true for --non-interactive forms before --', () => {
+    expect(
+      argvRequestsNonInteractive([
+        'node',
+        'vc',
+        'env',
+        'pull',
+        '--non-interactive',
+      ])
+    ).toBe(true);
+    expect(
+      argvRequestsNonInteractive([
+        'node',
+        'vc',
+        'env',
+        'pull',
+        '--non-interactive=true',
+      ])
+    ).toBe(true);
+  });
+
+  it('returns false for explicit false or flags after --', () => {
+    expect(
+      argvRequestsNonInteractive([
+        'node',
+        'vc',
+        'env',
+        'pull',
+        '--non-interactive=false',
+      ])
+    ).toBe(false);
+    expect(
+      argvRequestsNonInteractive([
+        'node',
+        'vc',
+        'env',
+        'pull',
+        '--no-non-interactive',
+      ])
+    ).toBe(false);
+    expect(
+      argvRequestsNonInteractive([
+        'node',
+        'vc',
+        'env',
+        'pull',
+        '--',
+        '--non-interactive',
+      ])
+    ).toBe(false);
+  });
+});
+
+describe('argvHasYes', () => {
+  it('returns true for --yes and -y before --', () => {
+    expect(argvHasYes(['node', 'vc', 'env', 'pull', '--yes'])).toBe(true);
+    expect(argvHasYes(['node', 'vc', 'env', 'pull', '-y'])).toBe(true);
+  });
+
+  it('returns false when absent or after --', () => {
+    expect(argvHasYes(['node', 'vc', 'env', 'pull'])).toBe(false);
+    expect(argvHasYes(['node', 'vc', 'env', 'pull', '--', '--yes'])).toBe(
+      false
+    );
+    expect(argvHasYes(['node', 'vc', 'env', 'pull', '--', '-y'])).toBe(false);
   });
 });
