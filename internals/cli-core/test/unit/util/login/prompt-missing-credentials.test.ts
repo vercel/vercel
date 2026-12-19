@@ -5,11 +5,13 @@ import promptMissingCredentials from '../../../../src/util/login/prompt-missing-
 
 vi.mock('../../../../src/commands/login');
 const mockLogin = vi.mocked(login);
-// CI runs skip the login flow, so pretend this isn't one.
-vi.mock('ci-info', () => ({ default: { isCI: false } }));
+// CI runs skip the login flow, so pretend this isn't one unless a test opts in.
+const ciInfoMock = vi.hoisted(() => ({ isCI: false }));
+vi.mock('ci-info', () => ({ default: ciInfoMock }));
 
 describe('promptMissingCredentials', () => {
   beforeEach(() => {
+    ciInfoMock.isCI = false;
     mockLogin.mockReset();
     mockLogin.mockResolvedValue(0);
   });
@@ -42,8 +44,10 @@ describe('promptMissingCredentials', () => {
     expect(error).not.toHaveProperty('feedback');
   });
 
-  it('still starts login for an agent without --json', async () => {
+  it('still starts login for an agent with an interactive TTY without --json', async () => {
     client.isAgent = true;
+    client.stdin.isTTY = true;
+    client.nonInteractive = false;
     client.setArgv('env', 'ls');
 
     expect(await promptMissingCredentials(client)).toEqual(0);
@@ -51,11 +55,46 @@ describe('promptMissingCredentials', () => {
     expect(mockLogin).toHaveBeenCalledTimes(1);
   });
 
+  it('fails fast for an agent with non-TTY stdin (e.g. < /dev/null)', async () => {
+    client.isAgent = true;
+    client.stdin.isTTY = false;
+    client.nonInteractive = true;
+    client.setArgv(
+      'env',
+      'pull',
+      '.env.test',
+      '--environment=production',
+      '--yes'
+    );
+
+    expect(await promptMissingCredentials(client)).toEqual(1);
+
+    expect(mockLogin).not.toHaveBeenCalled();
+    const stderr = client.stderr.getFullOutput();
+    expect(stderr).toContain('No existing credentials found. Please run');
+    expect(stderr).toContain('--token');
+    expect(stderr).toContain('VERCEL_TOKEN');
+  });
+
+  it('fails fast for an agent with non-TTY stdin even when client.nonInteractive is false', async () => {
+    client.isAgent = true;
+    client.stdin.isTTY = false;
+    client.nonInteractive = false;
+    client.setArgv('env', 'ls');
+
+    expect(await promptMissingCredentials(client)).toEqual(1);
+
+    expect(mockLogin).not.toHaveBeenCalled();
+    expect(client.stderr.getFullOutput()).toContain('VERCEL_TOKEN');
+  });
+
   describe('on a terminal', () => {
     const stdoutIsTTY = process.stdout.isTTY;
     beforeEach(() => {
       process.stdout.isTTY = true;
       client.isAgent = false;
+      client.nonInteractive = false;
+      client.stdin.isTTY = true;
       client.setArgv('env', 'add', 'KEY', 'production');
     });
     afterEach(() => {
@@ -76,9 +115,38 @@ describe('promptMissingCredentials', () => {
       expect(await promptMissingCredentials(client)).toEqual(1);
 
       expect(mockLogin).not.toHaveBeenCalled();
-      expect(client.stderr.getFullOutput()).toContain(
-        'No existing credentials found. Please run'
-      );
+      const stderr = client.stderr.getFullOutput();
+      expect(stderr).toContain('No existing credentials found. Please run');
+      expect(stderr).toContain('VERCEL_TOKEN');
+    });
+
+    it.each([
+      ['client.nonInteractive', () => (client.nonInteractive = true)],
+      [
+        '--non-interactive flag',
+        () => client.setArgv('env', 'pull', '--non-interactive'),
+      ],
+      ['--yes flag', () => client.setArgv('env', 'pull', '--yes')],
+      ['-y flag', () => client.setArgv('env', 'pull', '-y')],
+      ['CI environment', () => (ciInfoMock.isCI = true)],
+    ])('does not start login on a TTY with %s', async (_label, setup) => {
+      setup();
+
+      expect(await promptMissingCredentials(client)).toEqual(1);
+
+      expect(mockLogin).not.toHaveBeenCalled();
+      const stderr = client.stderr.getFullOutput();
+      expect(stderr).toContain('No existing credentials found. Please run');
+      expect(stderr).toContain('--token');
+      expect(stderr).toContain('VERCEL_TOKEN');
+    });
+
+    it('ignores --yes and --non-interactive after --', async () => {
+      client.setArgv('env', 'pull', '--', '--yes', '--non-interactive');
+
+      expect(await promptMissingCredentials(client)).toEqual(0);
+
+      expect(mockLogin).toHaveBeenCalledTimes(1);
     });
   });
 });

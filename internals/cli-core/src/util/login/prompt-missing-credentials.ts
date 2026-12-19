@@ -11,6 +11,10 @@ import { wantsMachineReadableOutput } from '../output-format';
 import { writeJsonError } from '../observability/jsonl';
 import { AGENT_REASON } from '../agent-output-constants';
 import { withGlobalFlags } from '../agent-output';
+import {
+  argvHasYes,
+  argvRequestsNonInteractive,
+} from '../agent/resolve-non-interactive';
 import { TOKENS_URL } from '../error-recovery';
 
 export default async function promptMissingCredentials(
@@ -38,10 +42,21 @@ export default async function promptMissingCredentials(
   }
 
   const isTTY = process.stdout.isTTY;
+  const isNonInteractive =
+    client.nonInteractive ||
+    argvRequestsNonInteractive(client.argv) ||
+    argvHasYes(client.argv);
   // Piped stdin belongs to the requested command (a key for `kms import-key`,
-  // a value for `env add`). Starting login on a terminal would read and echo it.
-  const canPromptInTerminal = isTTY && client.stdin.isTTY === true;
-  if (!ciInfo.isCI && (canPromptInTerminal || client.isAgent)) {
+  // a value for `env add`). Non-interactive runs (`--non-interactive`, `--yes`,
+  // CI, or non-TTY stdin even for agents) must fail fast instead of hanging in
+  // device OAuth polling.
+  const hasInteractiveStdin = client.stdin.isTTY === true;
+  if (
+    !ciInfo.isCI &&
+    !isNonInteractive &&
+    hasInteractiveStdin &&
+    (isTTY || client.isAgent)
+  ) {
     output.log(
       isTTY
         ? 'No existing credentials found. Please log in:'
@@ -63,7 +78,7 @@ export default async function promptMissingCredentials(
   output.prettyError({
     message:
       'No existing credentials found. Please run ' +
-      `${getCommandName('login')} or pass ${param('--token')}`,
+      `${getCommandName('login')} or pass ${param('--token')} (or set VERCEL_TOKEN)`,
     link: 'https://err.sh/vercel/no-credentials-found',
   });
   return 1;
