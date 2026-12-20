@@ -289,7 +289,7 @@ async function traceAndTypecheckSchedules(
     files: bundle.files,
     ignoreNodeModules: false,
     ignore: args.config.excludeFiles,
-    conditions: isBunVersion(nodeVersion) ? ['bun'] : undefined,
+    conditions: isBunVersion(nodeVersion) ? ['bun', 'node'] : undefined,
     traceFiles: true,
     span,
   });

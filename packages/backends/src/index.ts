@@ -273,7 +273,7 @@ export const build: BuildV2 = async args => {
       files,
       ignoreNodeModules: false,
       ignore: args.config.excludeFiles,
-      conditions: isBun ? ['bun'] : undefined,
+      conditions: isBun ? ['bun', 'node'] : undefined,
       traceFiles: true,
       span: buildSpan,
     });
