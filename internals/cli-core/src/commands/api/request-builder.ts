@@ -65,7 +65,7 @@ export async function buildRequest(
 
   // Determine method
   let method = flags['--method']?.toUpperCase() || 'GET';
-  if (!flags['--method'] && body) {
+  if (!flags['--method'] && body !== undefined) {
     method = 'POST';
   }
 
@@ -395,7 +395,7 @@ export function generateCurlCommand(
   }
 
   // Body
-  if (method !== 'GET' && config.body) {
+  if (method !== 'GET' && config.body !== undefined) {
     const bodyStr =
       typeof config.body === 'string'
         ? config.body
