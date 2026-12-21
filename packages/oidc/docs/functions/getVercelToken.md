@@ -6,7 +6,7 @@
 
 > **getVercelToken**(`options?`): [`Promise`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Promise)\<`string`\>
 
-Defined in: [packages/oidc/src/token-util.ts:27](https://github.com/vercel/vercel/blob/main/packages/oidc/src/token-util.ts#L27)
+Defined in: [packages/oidc/src/index.ts:23](https://github.com/vercel/vercel/blob/main/packages/oidc/src/index.ts#L23)
 
 ## Parameters
 
