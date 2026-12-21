@@ -144,6 +144,32 @@ describe('rolling-release configure', () => {
       expect(patchBody).toEqual({ enabled: false });
     });
 
+    it('preserves an explicit false in the raw configuration', async () => {
+      client.setArgv('rolling-release', 'update', '--cfg={"enabled":false}');
+
+      const exitCode = await rollingRelease(client);
+
+      expect(exitCode).toBe(0);
+      expect(patchBody).toEqual({ enabled: false });
+    });
+
+    it('preserves an explicit true in the raw configuration', async () => {
+      client.setArgv(
+        'rolling-release',
+        'update',
+        '--cfg={"enabled":true,"advancementType":"automatic","stages":[{"targetPercentage":10},{"targetPercentage":100}]}'
+      );
+
+      const exitCode = await rollingRelease(client);
+
+      expect(exitCode).toBe(0);
+      expect(patchBody).toEqual({
+        enabled: true,
+        advancementType: 'automatic',
+        stages: [{ targetPercentage: 10 }, { targetPercentage: 100 }],
+      });
+    });
+
     it('should error on invalid JSON for --cfg', async () => {
       client.setArgv('rolling-release', 'configure', '--cfg=not-json');
 
@@ -347,6 +373,41 @@ describe('rolling-release configure', () => {
         'Error: Invalid stage percentage "100". Must be a number between 1 and 99.'
       );
       expect(await exitCodePromise).toBe(2);
+    });
+
+    it('should error when stage percentage is not a whole number', async () => {
+      client.setArgv(
+        'rolling-release',
+        'configure',
+        '--enable',
+        '--advancement-type=automatic',
+        '--stage=25oops'
+      );
+
+      const exitCodePromise = rollingRelease(client);
+
+      await expect(client.stderr).toOutput(
+        'Error: Invalid stage percentage "25oops". Must be a number between 1 and 99.'
+      );
+      expect(await exitCodePromise).toBe(2);
+      expect(patchCalled).toBe(false);
+    });
+
+    it.each([
+      '25oops',
+      '99.9',
+      '1e1',
+    ])('should reject a malformed stage %s without sending a request', async stage => {
+      client.setArgv(
+        'rolling-release',
+        'update',
+        '--enable',
+        '--advancement-type=manual-approval',
+        '--stage=' + stage
+      );
+
+      expect(await rollingRelease(client)).toBe(2);
+      expect(patchCalled).toBe(false);
     });
 
     it('should error when stage percentages are not in ascending order', async () => {
