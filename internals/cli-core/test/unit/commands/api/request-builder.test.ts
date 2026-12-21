@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { describe, expect, it } from 'vitest';
 import {
   buildRequest,
@@ -24,6 +27,30 @@ describe('request-builder', () => {
       expect(result.method).toBe('POST');
       expect(result.body).toEqual({ name: 'my-project' });
     });
+
+    it.each([false, 0, null])(
+      'keeps a top-level JSON %s body and generates it in curl output',
+      async value => {
+        const dir = mkdtempSync(join(tmpdir(), 'vercel-api-'));
+        const file = join(dir, 'input.json');
+        try {
+          writeFileSync(file, JSON.stringify(value));
+          const result = await buildRequest('/v1/example', {
+            '--input': file,
+          });
+
+          expect(result.method).toBe('POST');
+          expect(result.body).toBe(value);
+
+          const curl = generateCurlCommand(result, 'https://api.vercel.com');
+          expect(curl).toContain(
+            `-d '${JSON.stringify(value)}'`
+          );
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    );
 
     it('uses explicit method with --method flag', async () => {
       const result = await buildRequest('/v10/projects', {

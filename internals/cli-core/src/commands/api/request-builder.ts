@@ -63,9 +63,10 @@ export async function buildRequest(
     }
   }
 
-  // Determine method
+  // Determine method. A JSON body such as false, 0, or null is still a body.
+  const hasBody = body !== undefined;
   let method = flags['--method']?.toUpperCase() || 'GET';
-  if (!flags['--method'] && body) {
+  if (!flags['--method'] && hasBody) {
     method = 'POST';
   }
 
@@ -395,7 +396,7 @@ export function generateCurlCommand(
   }
 
   // Body
-  if (method !== 'GET' && config.body) {
+  if (method !== 'GET' && config.body !== undefined) {
     const bodyStr =
       typeof config.body === 'string'
         ? config.body
