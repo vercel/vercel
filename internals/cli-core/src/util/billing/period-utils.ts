@@ -84,6 +84,9 @@ export function parseBillingDate(
 
 function getISOWeekNumber(dateStr: string): number {
   const date = new Date(dateStr);
+  // Normalize to UTC midnight: retaining the time of day makes the
+  // day count fractional and can round the week number up by one.
+  date.setUTCHours(0, 0, 0, 0);
   date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
   const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
   const weekNo = Math.ceil(
@@ -94,6 +97,7 @@ function getISOWeekNumber(dateStr: string): number {
 
 function getISOWeekYear(dateStr: string): number {
   const date = new Date(dateStr);
+  date.setUTCHours(0, 0, 0, 0);
   date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
   return date.getUTCFullYear();
 }
