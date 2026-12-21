@@ -1,10 +1,4 @@
-import { describe, expect, test, vi } from 'vitest';
-
-vi.mock('@vercel/cli-exec', () => ({
-  execVercelCli: vi.fn(),
-  VercelCliError: class VercelCliError extends Error {},
-}));
-
+import { describe, expect, test } from 'vitest';
 import * as DefaultImports from './index';
 import * as EdgeImports from './index-edge-light';
 
