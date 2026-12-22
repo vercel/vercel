@@ -171,6 +171,16 @@ export interface FlagCleanupStep {
   completedAt?: number;
 }
 
+export type FlagCleanupPhase =
+  | 'queued'
+  | 'checking'
+  | 'removing'
+  | 'pull_request_open'
+  | 'pull_request_merged'
+  | 'removed'
+  | 'blocked'
+  | 'failed';
+
 /** A Vercel Agent run that removes a flag from code. */
 export interface FlagCleanupRun {
   id: string;
@@ -180,7 +190,7 @@ export interface FlagCleanupRun {
   result?: FlagCleanupResult | null;
   /** The run's steps. Absent when the API doesn't report them. */
   steps?: FlagCleanupStep[] | null;
-  phase?: string;
+  phase?: FlagCleanupPhase;
   automationId?: string;
 }
 
