@@ -40,6 +40,7 @@ import type {
   FlagCleanupRecommendation,
   FlagCleanupReplacement,
   FlagCleanupRun,
+  FlagCleanupStep,
 } from '../../util/flags/types';
 import { printAlignedLabel } from '../../util/output/print-aligned-label';
 import { formatProject } from '../../util/projects/format-project';
@@ -164,6 +165,7 @@ export default async function cleanup(
     return 1;
   }
 
+  const printContext = { orgSlug: org.slug, slug: flag.slug };
   if (!json) {
     output.spinner(`Checking ${flag.slug} for cleanup`);
   }
@@ -263,7 +265,7 @@ export default async function cleanup(
   printSummary(cleanup);
   const isNewRun = startedRun !== null && cleanup.run?.status === 'running';
   if (!isNewRun) {
-    printVercelAgent(cleanup.run, false);
+    printVercelAgent(cleanup.run, false, printContext);
   }
 
   // Offer the choice between cleaning up by hand and starting Vercel Agent.
@@ -328,7 +330,7 @@ export default async function cleanup(
       cleanup = waited.cleanup;
       exitCode = waited.exitCode;
       if (cleanup.run?.status !== 'running') {
-        printVercelAgent(cleanup.run, false);
+        printVercelAgent(cleanup.run, false, printContext);
       }
     }
   }
@@ -341,7 +343,7 @@ export default async function cleanup(
     recommendations.push(getRetryRecommendation(client, flag.slug));
   }
   if (startedRun && cleanup.run?.status === 'running') {
-    printVercelAgent(cleanup.run, true);
+    printVercelAgent(cleanup.run, true, printContext);
   }
   printRecommendations(recommendations);
   if (startedRun && (!client.stdout.isTTY || client.nonInteractive)) {
@@ -373,8 +375,8 @@ async function promptCleanupChoice(
           name: 'With Vercel Agent',
           value: 'agent',
           description: ready
-            ? 'Vercel Agent removes the flag from code and opens a draft pull request'
-            : 'Vercel Agent verifies the safe value, removes the flag from code, and opens a draft pull request',
+            ? 'Vercel Agent removes the flag from code and opens a pull request'
+            : 'Vercel Agent verifies the safe value, removes the flag from code, and opens a pull request',
         },
       ],
     })
@@ -456,7 +458,7 @@ async function waitForRun(
 
   const until = Date.now() + timeout;
   if (!json) {
-    output.spinner('Waiting for Vercel Agent cleanup to finish');
+    output.spinner(getWaitMessage(run));
   }
   try {
     while (run?.status === 'running') {
@@ -469,6 +471,9 @@ async function waitForRun(
       }
       await sleep(WAIT_POLL_INTERVAL_MS);
       run = await getFlagCleanupRun(client, projectId, flag.id);
+      if (!json && run?.status === 'running') {
+        output.spinner(getWaitMessage(run));
+      }
     }
   } catch (err) {
     output.stopSpinner();
@@ -567,20 +572,27 @@ function printSummary(result: FlagCleanup) {
   }
 }
 
-function printVercelAgent(run: FlagCleanupRun | null, started: boolean) {
+function printVercelAgent(
+  run: FlagCleanupRun | null,
+  started: boolean,
+  { orgSlug, slug }: { orgSlug: string; slug: string }
+) {
   if (!run) {
     return;
   }
 
   output.print('\n');
   if (started) {
-    output.print(
-      '  Started Vercel Agent cleanup. It opens a draft pull request when it finishes.\n'
-    );
+    output.print('  Started Vercel Agent cleanup.\n');
     printAlignedLabel('Run ID', run.id);
+    if (run.automationId) {
+      printAlignedLabel('View', getRunUrl(orgSlug, run.automationId, run.id));
+    }
+    printSteps(run.steps);
     return;
   }
 
+  printSteps(run.steps);
   const pullRequestUrl = run.result?.pullRequestUrl;
   printAlignedLabel(
     'Vercel Agent',
@@ -592,6 +604,58 @@ function printVercelAgent(run: FlagCleanupRun | null, started: boolean) {
           ? 'Last cleanup failed'
           : 'Last cleanup finished without a pull request'
   );
+  const failedStep = run.steps?.find(step => step.status === 'failed');
+  if (run.status === 'failed' && failedStep) {
+    output.print(
+      `  Run ${chalk.cyan(getCommandName(`flags cleanup ${quoteArg(slug)} --vercel-agent`))} to try again.\n`
+    );
+  } else if (run.status === 'completed' && !pullRequestUrl && run.result) {
+    output.print(
+      `  Vercel Agent finished without a pull request: ${remoteText(run.result.reason)}\n`
+    );
+  }
+}
+
+function getRunUrl(orgSlug: string, automationId: string, runId: string) {
+  return `https://vercel.com/${orgSlug}/~/agent/automations/${automationId}/runs/${runId}`;
+}
+
+function printSteps(steps: FlagCleanupStep[] | null | undefined) {
+  if (!steps || steps.length === 0) {
+    return;
+  }
+  for (const step of steps) {
+    output.print(`  ${formatStep(step)}\n`);
+  }
+}
+
+function formatStep(step: FlagCleanupStep): string {
+  const title = remoteText(step.title);
+  const duration =
+    step.startedAt !== undefined && step.completedAt !== undefined
+      ? ` ${chalk.gray(`(${ms(Math.max(0, step.completedAt - step.startedAt))})`)}`
+      : '';
+  switch (step.status) {
+    case 'completed':
+      return `${chalk.green('✓')} ${title}${duration}`;
+    case 'failed':
+      return `${chalk.red('✗')} ${title} failed${duration}`;
+    case 'skipped':
+      return chalk.gray(`- ${title} (skipped)`);
+    case 'running':
+      return `${chalk.cyan('●')} ${title}`;
+    case 'pending':
+      return chalk.gray(`○ ${title}`);
+  }
+}
+
+function getWaitMessage(run: FlagCleanupRun | null): string {
+  const steps = run?.steps;
+  const index = steps ? steps.findIndex(step => step.status === 'running') : -1;
+  if (!steps || index === -1) {
+    return 'Waiting for Vercel Agent cleanup to finish';
+  }
+  return `${index + 1}/${steps.length} ${remoteText(steps[index].title)}`;
 }
 
 function printRecommendations(recommendations: Recommendation[]) {
