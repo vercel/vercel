@@ -67,6 +67,69 @@ describe('dns add', () => {
     });
   });
 
+  describe('interactive mode', () => {
+    it('accepts 0 as MX priority', async () => {
+      let postedBody: Record<string, unknown> | null = null;
+      client.scenario.post(`/v3/domains/:domain?/records`, (req, res) => {
+        postedBody = req.body as Record<string, unknown>;
+        res.json({ uid: 'rec_mx0' });
+      });
+      client.setArgv('dns', 'add', 'example.com');
+      const exitCodePromise = dns(client);
+
+      client.stdin.write('MX\n');
+      await expect(client.stderr).toOutput('MX name:');
+      client.stdin.write('@\n');
+      await expect(client.stderr).toOutput('MX priority:');
+      client.stdin.write('0\n');
+      await expect(client.stderr).toOutput('MX host:');
+      client.stdin.write('mx0.example.net.\n');
+      await expect(client.stderr).toOutput('Is this correct?');
+      client.stdin.write('y\n');
+
+      const exitCode = await exitCodePromise;
+      expect(exitCode).toEqual(0);
+      expect(postedBody).toMatchObject({ type: 'MX', mxPriority: 0 });
+      await expect(client.stderr).toOutput(
+        'Success! DNS record for domain example.com (rec_mx0) created'
+      );
+    });
+
+    it('accepts 0 as SRV weight', async () => {
+      let postedBody: Record<string, unknown> | null = null;
+      client.scenario.post(`/v3/domains/:domain?/records`, (req, res) => {
+        postedBody = req.body as Record<string, unknown>;
+        res.json({ uid: 'rec_srv0' });
+      });
+      client.setArgv('dns', 'add', 'example.com');
+      const exitCodePromise = dns(client);
+
+      client.stdin.write('SRV\n');
+      await expect(client.stderr).toOutput('SRV name:');
+      client.stdin.write('_imaps._tcp\n');
+      await expect(client.stderr).toOutput('SRV priority:');
+      client.stdin.write('10\n');
+      await expect(client.stderr).toOutput('SRV weight:');
+      client.stdin.write('0\n');
+      await expect(client.stderr).toOutput('SRV port:');
+      client.stdin.write('993\n');
+      await expect(client.stderr).toOutput('SRV target:');
+      client.stdin.write('mail.example.net.\n');
+      await expect(client.stderr).toOutput('Is this correct?');
+      client.stdin.write('y\n');
+
+      const exitCode = await exitCodePromise;
+      expect(exitCode).toEqual(0);
+      expect(postedBody).toMatchObject({
+        type: 'SRV',
+        srv: expect.objectContaining({ priority: 10, weight: 0, port: 993 }),
+      });
+      await expect(client.stderr).toOutput(
+        'Success! DNS record for domain example.com (rec_srv0) created'
+      );
+    });
+  });
+
   it('tracks arguments', async () => {
     const recordId = '1';
     client.scenario.get(`/v5/domains/records/${recordId}`, (_req, res) => {
