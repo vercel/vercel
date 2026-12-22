@@ -32,7 +32,7 @@ export async function getFlagCleanupRun(
 
 /**
  * Starts the Vercel Agent cleanup automation for a flag. The automation
- * removes the flag from the project's connected repository and opens a draft
+ * removes the flag from the project's connected repository and opens a
  * pull request. Without `force`, the API returns the latest run instead of
  * starting one when that run is running or completed. Starting a run isn't
  * idempotent, so the request is never retried.

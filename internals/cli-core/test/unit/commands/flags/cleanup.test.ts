@@ -153,6 +153,7 @@ function useFlagCleanup({
   onStart,
   runs = [],
   finished,
+  startedRun: started = startedRun,
 }: {
   cleanup?: FlagCleanup;
   enabled?: boolean;
@@ -162,6 +163,7 @@ function useFlagCleanup({
   runs?: FlagCleanupRun[];
   /** The checklist once the run endpoint returned a finished run. */
   finished?: FlagCleanup;
+  startedRun?: FlagCleanupRun;
 } = {}) {
   let polls = 0;
   let runFinished = false;
@@ -186,7 +188,7 @@ function useFlagCleanup({
         .json({ error: { code: 'forbidden', message: 'Not allowed' } });
       return;
     }
-    res.status(202).json({ run: startedRun });
+    res.status(202).json({ run: started });
   });
   return { getPolls: () => polls };
 }
@@ -431,6 +433,96 @@ describe('flags cleanup', () => {
       expect(stderr).not.toContain('--vercel-agent');
     });
 
+    it('loads the pending steps of the started run after the POST without steps', async () => {
+      useFlagCleanup({
+        runs: [
+          {
+            ...startedRun,
+            phase: 'queued',
+            automationId: 'auto_1',
+            steps: [
+              {
+                id: 'check',
+                title: 'Check the flag in code',
+                status: 'pending',
+              },
+              {
+                id: 'remove',
+                title: 'Open the pull request',
+                status: 'pending',
+              },
+            ],
+          },
+        ],
+      });
+
+      client.setArgv('flags', 'cleanup', 'my-feature', '--vercel-agent');
+      await expect(flags(client)).resolves.toBe(0);
+
+      const stderr = client.stderr.getFullOutput();
+      expect(stderr).toContain('Started Vercel Agent cleanup.');
+      expect(stderr).toContain('○ Check the flag in code');
+      expect(stderr).toContain('○ Open the pull request');
+      expect(stderr).toContain(
+        'Run vercel flags cleanup my-feature --wait to follow it.'
+      );
+      expect(stderr).not.toContain('draft');
+      expect(stderr).not.toContain('View');
+      expect(stderr).not.toContain('/agent/automations/');
+    });
+
+    it('keeps the targeting flags in the command that follows the run', async () => {
+      useFlagCleanup();
+
+      client.setArgv(
+        'flags',
+        'cleanup',
+        'my-feature',
+        '--vercel-agent',
+        '--project',
+        'vercel-flags-test'
+      );
+      await expect(flags(client)).resolves.toBe(0);
+
+      expect(client.stderr.getFullOutput()).toContain(
+        'vercel flags cleanup my-feature --wait --project vercel-flags-test'
+      );
+    });
+
+    it('keeps the started run when its steps cannot be loaded', async () => {
+      useFlagCleanup({ runs: [{ ...startedRun, id: 'run_other' }] });
+
+      client.setArgv('flags', 'cleanup', 'my-feature', '--vercel-agent');
+      await expect(flags(client)).resolves.toBe(0);
+
+      const stderr = client.stderr.getFullOutput();
+      expect(stderr).toContain('run_123');
+      expect(stderr).not.toContain('○');
+    });
+
+    it('passes the steps and the automation id through --json', async () => {
+      const run: FlagCleanupRun = {
+        ...startedRun,
+        phase: 'queued',
+        automationId: 'auto_1',
+        steps: [
+          { id: 'check', title: 'Check the flag in code', status: 'pending' },
+        ],
+      };
+      useFlagCleanup({ runs: [run] });
+
+      client.setArgv(
+        'flags',
+        'cleanup',
+        'my-feature',
+        '--vercel-agent',
+        '--json'
+      );
+      await expect(flags(client)).resolves.toBe(0);
+
+      expect(JSON.parse(client.stdout.getFullOutput()).run).toEqual(run);
+    });
+
     it('refuses to start a second run while one is running', async () => {
       let started = false;
       useFlagCleanup({
@@ -575,6 +667,160 @@ describe('flags cleanup', () => {
       expect(JSON.parse(client.stdout.getFullOutput()).run.status).toBe(
         'failed'
       );
+    });
+
+    it('lists the finished steps and the pull request', async () => {
+      const run: FlagCleanupRun = {
+        ...openedRun,
+        id: 'run_123',
+        steps: [
+          {
+            id: 'check',
+            title: 'Check the flag in code',
+            status: 'completed',
+            startedAt: 0,
+            completedAt: 72_000,
+          },
+          {
+            id: 'remove',
+            title: 'Open the pull request',
+            status: 'completed',
+            startedAt: 72_000,
+            completedAt: 100_000,
+          },
+        ],
+      };
+      useFlagCleanup({
+        runs: [startedRun, run],
+        finished: readyCleanup({ run }),
+      });
+
+      client.setArgv(
+        'flags',
+        'cleanup',
+        'my-feature',
+        '--vercel-agent',
+        '--wait'
+      );
+      await expect(flags(client)).resolves.toBe(0);
+
+      const stderr = client.stderr.getFullOutput();
+      expect(stderr).toContain('✓ Check the flag in code (1m 12s)');
+      expect(stderr).toContain('✓ Open the pull request');
+      expect(stderr).toContain('Opened https://github.com/acme/web/pull/1');
+    });
+
+    it('shows only the failed step and one retry command', async () => {
+      const run: FlagCleanupRun = {
+        id: 'run_123',
+        status: 'failed',
+        createdAt: 1,
+        result: { status: 'failed', pullRequestUrl: null, reason: 'Boom' },
+        steps: [
+          { id: 'check', title: 'Check the flag in code', status: 'completed' },
+          { id: 'remove', title: 'Open the pull request', status: 'failed' },
+          { id: 'other', title: 'Archive the branch', status: 'skipped' },
+        ],
+      };
+      const { steps: _steps, ...withoutSteps } = run;
+      useFlagCleanup({
+        runs: [startedRun, run],
+        finished: readyCleanup({ run: withoutSteps }),
+      });
+
+      client.setArgv(
+        'flags',
+        'cleanup',
+        'my-feature',
+        '--vercel-agent',
+        '--wait',
+        '--project',
+        'vercel-flags-test'
+      );
+      await expect(flags(client)).resolves.toBe(1);
+
+      const stderr = client.stderr.getFullOutput();
+      expect(stderr).toContain('✗ Open the pull request failed');
+      expect(stderr).not.toContain('Check the flag in code');
+      expect(stderr).not.toContain('Archive the branch');
+      expect(stderr).not.toContain('Boom');
+      expect(stderr).toContain(
+        'vercel flags cleanup my-feature --vercel-agent --project vercel-flags-test'
+      );
+      expect(stderr.match(/to try again/g)).toHaveLength(1);
+    });
+
+    it('keeps the polled steps of a failed run in --json', async () => {
+      const run: FlagCleanupRun = {
+        id: 'run_123',
+        status: 'failed',
+        createdAt: 1,
+        phase: 'failed',
+        result: null,
+        steps: [
+          { id: 'remove', title: 'Open the pull request', status: 'failed' },
+        ],
+      };
+      const { steps: _steps, ...withoutSteps } = run;
+      useFlagCleanup({
+        runs: [startedRun, run],
+        finished: readyCleanup({ run: withoutSteps }),
+      });
+
+      client.setArgv(
+        'flags',
+        'cleanup',
+        'my-feature',
+        '--vercel-agent',
+        '--wait',
+        '--json'
+      );
+      await expect(flags(client)).resolves.toBe(1);
+
+      expect(JSON.parse(client.stdout.getFullOutput()).run).toEqual(run);
+    });
+
+    it('prints a generic failure when no step failed', async () => {
+      const run: FlagCleanupRun = {
+        id: 'run_123',
+        status: 'failed',
+        createdAt: 1,
+        result: null,
+        steps: [
+          { id: 'check', title: 'Check the flag in code', status: 'completed' },
+        ],
+      };
+      useFlagCleanup({ cleanup: readyCleanup({ run, recommendations: [] }) });
+
+      client.setArgv('flags', 'cleanup', 'my-feature');
+      await expect(flags(client)).resolves.toBe(0);
+
+      const stderr = client.stderr.getFullOutput();
+      expect(stderr).toContain('Vercel Agent cleanup failed.');
+      expect(stderr).not.toContain('Check the flag in code');
+      expect(stderr).toContain(
+        'vercel flags cleanup my-feature --vercel-agent'
+      );
+    });
+
+    it('falls back to the plain output without steps', async () => {
+      useFlagCleanup({
+        runs: [startedRun, { ...openedRun, id: 'run_123' }],
+        finished: finishedCleanup,
+      });
+
+      client.setArgv(
+        'flags',
+        'cleanup',
+        'my-feature',
+        '--vercel-agent',
+        '--wait'
+      );
+      await expect(flags(client)).resolves.toBe(0);
+
+      const stderr = client.stderr.getFullOutput();
+      expect(stderr).not.toContain('✓ Check');
+      expect(stderr).toContain('Opened https://github.com/acme/web/pull/1');
     });
 
     it('exits 1 when --timeout is reached first', async () => {
@@ -732,6 +978,208 @@ describe('flags cleanup', () => {
         'vercel flags cleanup my-feature --vercel-agent --force'
       );
       expect(stderr).not.toContain('Started Vercel Agent cleanup');
+    });
+  });
+
+  describe('progress while waiting', () => {
+    const running = (
+      phase: FlagCleanupRun['phase'],
+      completed: string[] = []
+    ): FlagCleanupRun => ({
+      ...startedRun,
+      phase,
+      steps: [
+        {
+          id: 'check',
+          title: 'Check the flag in code',
+          status: completed.includes('check') ? 'completed' : 'running',
+        },
+        {
+          id: 'remove',
+          title: 'Open the pull request',
+          status: completed.includes('check') ? 'running' : 'pending',
+        },
+      ],
+    });
+    const done: FlagCleanupRun = {
+      ...openedRun,
+      id: 'run_123',
+      phase: 'pull_request_open',
+      steps: [
+        { id: 'check', title: 'Check the flag in code', status: 'completed' },
+        { id: 'remove', title: 'Open the pull request', status: 'completed' },
+      ],
+    };
+    const runs = [
+      running('checking'),
+      running('checking'),
+      running('checking'),
+      running('removing', ['check']),
+      running('removing', ['check']),
+      done,
+    ];
+    const argv = ['flags', 'cleanup', 'my-feature', '--vercel-agent', '--wait'];
+
+    it('prints one line per phase change outside a terminal', async () => {
+      client.stderr.isTTY = false;
+      useFlagCleanup({ runs, finished: readyCleanup({ run: done }) });
+
+      client.setArgv(...argv);
+      await expect(flags(client)).resolves.toBe(0);
+
+      const stderr = client.stderr.getFullOutput();
+      expect(stderr.match(/Vercel Agent cleanup: checking/g)).toHaveLength(1);
+      expect(stderr.match(/Vercel Agent cleanup: removing/g)).toHaveLength(1);
+      expect(stderr.match(/Completed: Check the flag in code/g)).toHaveLength(
+        1
+      );
+      expect(stderr).toContain('Completed: Open the pull request');
+      expect(stderr).not.toContain('✓');
+      expect(stderr).not.toContain('Pending:');
+    });
+
+    it('prints each completed step once on a terminal', async () => {
+      client.stderr.isTTY = true;
+      useFlagCleanup({ runs, finished: readyCleanup({ run: done }) });
+
+      client.setArgv(...argv);
+      await expect(flags(client)).resolves.toBe(0);
+
+      const stderr = client.stderr.getFullOutput();
+      expect(stderr.match(/✓ Check the flag in code/g)).toHaveLength(1);
+      expect(stderr.match(/✓ Open the pull request/g)).toHaveLength(1);
+      expect(stderr).not.toContain('Vercel Agent cleanup: checking');
+    });
+
+    it('prints plain progress for a detected agent', async () => {
+      client.stderr.isTTY = true;
+      client.isAgent = true;
+      client.nonInteractive = true;
+      useFlagCleanup({ runs, finished: readyCleanup({ run: done }) });
+
+      client.setArgv(...argv);
+      await expect(flags(client)).resolves.toBe(0);
+
+      const stderr = client.stderr.getFullOutput();
+      expect(stderr.match(/Vercel Agent cleanup: checking/g)).toHaveLength(1);
+      expect(stderr).toContain('Completed: Check the flag in code');
+      expect(stderr).not.toContain('✓');
+    });
+
+    it('prints no progress with --json', async () => {
+      useFlagCleanup({ runs, finished: readyCleanup({ run: done }) });
+
+      client.setArgv(...argv, '--json');
+      await expect(flags(client)).resolves.toBe(0);
+
+      expect(client.stderr.getFullOutput()).not.toContain(
+        'Vercel Agent cleanup:'
+      );
+      expect(client.stderr.getFullOutput()).not.toContain('Completed:');
+      expect(JSON.parse(client.stdout.getFullOutput()).run).toEqual(done);
+    });
+  });
+
+  describe('run outcomes', () => {
+    const base: FlagCleanupRun = {
+      id: 'run_1',
+      status: 'completed',
+      createdAt: 1,
+      result: {
+        status: 'opened',
+        pullRequestUrl: 'https://github.com/acme/web/pull/1',
+        reason: 'Removed the flag',
+      },
+    };
+
+    async function printRun(run: FlagCleanupRun, ...extra: string[]) {
+      useFlagCleanup({ cleanup: readyCleanup({ run, recommendations: [] }) });
+      client.setArgv('flags', 'cleanup', 'my-feature', ...extra);
+      await expect(flags(client)).resolves.toBe(0);
+      return client.stderr.getFullOutput();
+    }
+
+    it('shows an open pull request', async () => {
+      const stderr = await printRun({ ...base, phase: 'pull_request_open' });
+      expect(stderr).toContain('Opened https://github.com/acme/web/pull/1');
+    });
+
+    it('shows a merged pull request', async () => {
+      const stderr = await printRun({ ...base, phase: 'pull_request_merged' });
+      expect(stderr).toContain('Merged https://github.com/acme/web/pull/1');
+      expect(stderr).not.toContain('Opened');
+    });
+
+    it('suggests archiving the flag once it is removed from code', async () => {
+      const stderr = await printRun(
+        { ...base, phase: 'removed' },
+        '--project',
+        'vercel-flags-test'
+      );
+      expect(stderr).toContain('flag removed from code');
+      expect(stderr).toContain(
+        'vercel flags archive my-feature --project vercel-flags-test'
+      );
+    });
+
+    it('shows a blocked run without a pull request', async () => {
+      const stderr = await printRun({
+        ...base,
+        phase: 'blocked',
+        result: { status: 'blocked', pullRequestUrl: null, reason: 'No repo' },
+      });
+      expect(stderr).toContain('Cleanup blocked, no pull request opened');
+      expect(stderr).not.toContain('Opened');
+      expect(stderr).not.toContain('Merged');
+    });
+
+    it('shows a failed phase as a failure', async () => {
+      const stderr = await printRun({
+        ...base,
+        status: 'failed',
+        phase: 'failed',
+        result: null,
+      });
+      expect(stderr).toContain('Vercel Agent cleanup failed.');
+      expect(stderr).not.toContain('Opened');
+    });
+
+    it('lists skipped steps', async () => {
+      const stderr = await printRun({
+        ...base,
+        steps: [
+          { id: 'a', title: 'Check the flag in code', status: 'skipped' },
+        ],
+      });
+      expect(stderr).toContain('- Check the flag in code (skipped)');
+    });
+
+    it('spells out the step status without color or glyphs', async () => {
+      client.stderr.isTTY = false;
+      const stderr = await printRun({
+        ...base,
+        steps: [
+          { id: 'a', title: 'First', status: 'completed' },
+          { id: 'b', title: 'Second', status: 'running' },
+          { id: 'c', title: 'Third', status: 'pending' },
+          { id: 'd', title: 'Fourth', status: 'skipped' },
+        ],
+      });
+      expect(stderr).toContain('Completed: First');
+      expect(stderr).toContain('Running: Second');
+      expect(stderr).toContain('Pending: Third');
+      expect(stderr).toContain('Skipped: Fourth');
+    });
+
+    it('falls back to the legacy output without a phase', async () => {
+      const stderr = await printRun(base);
+      expect(stderr).toContain('Opened https://github.com/acme/web/pull/1');
+    });
+
+    it('handles null steps', async () => {
+      const stderr = await printRun({ ...base, steps: null });
+      expect(stderr).toContain('Opened https://github.com/acme/web/pull/1');
+      expect(stderr).not.toContain('Completed:');
     });
   });
 

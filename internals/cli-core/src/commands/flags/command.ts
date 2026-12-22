@@ -300,7 +300,7 @@ export const cleanupSubcommand = {
       type: Boolean,
       deprecated: false,
       description:
-        'After the checks, have Vercel Agent remove the flag from code and open a draft pull request',
+        'After the checks, have Vercel Agent remove the flag from code and open a pull request',
     },
     {
       ...forceOption,
