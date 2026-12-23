@@ -16,6 +16,39 @@ import { recordCliError } from '../../util/telemetry/cli-error';
  */
 const SANDBOX_NODE_VERSION = '22.19.0';
 
+/**
+ * The default Vercel API origin that `@vercel/sandbox` targets when
+ * `VERCEL_SANDBOX_API_URL` is unset.
+ */
+const DEFAULT_SANDBOX_API_ORIGIN = 'https://api.vercel.com';
+
+/**
+ * Returns true when `VERCEL_SANDBOX_API_URL` targets a custom (non-default)
+ * sandbox API endpoint. Unset, empty, or URLs normalizing to
+ * `https://api.vercel.com` (default HTTPS port 443, root path) use the default
+ * Vercel API; any other value — including unparseable non-empty strings — fails
+ * closed so Vercel cloud credentials are never injected to a non-default
+ * endpoint.
+ */
+export function isCustomSandboxApiUrl(
+  rawUrl: string | undefined = process.env.VERCEL_SANDBOX_API_URL
+): boolean {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const isDefaultOrigin = parsed.origin === DEFAULT_SANDBOX_API_ORIGIN;
+    const isRootPath = parsed.pathname === '' || parsed.pathname === '/';
+    const hasNoExtras =
+      !parsed.search && !parsed.hash && !parsed.username && !parsed.password;
+    return !(isDefaultOrigin && isRootPath && hasNoExtras);
+  } catch {
+    return true;
+  }
+}
+
 export default async function sandbox(client: Client) {
   const argv = client.argv.slice(2);
   const commandIndex = argv.indexOf('sandbox');
@@ -33,31 +66,43 @@ export default async function sandbox(client: Client) {
     );
     return 1;
   }
+  const customApiUrl = isCustomSandboxApiUrl();
   const scope = getFlagValue(rootArgs, ['--scope', '-S']);
   const team = getFlagValue(rootArgs, ['--team', '-T']);
   const token = getFlagValue(rootArgs, ['--token', '-t']);
+  const separator = sandboxArgs.indexOf('--');
+  const ownSandboxArgs =
+    separator === -1 ? sandboxArgs : sandboxArgs.slice(0, separator);
   const forwardedScope = scope
     ? ['--scope', scope]
     : team
       ? ['--team', team]
-      : await getAppTokenScope(client, sandboxArgs, token);
-  const forwardedArgs = [...forwardedScope, ...sandboxArgs];
+      : customApiUrl
+        ? []
+        : await getAppTokenScope(client, ownSandboxArgs, token);
+  const forwardedToken =
+    customApiUrl && token && !hasFlag(ownSandboxArgs, ['--token'])
+      ? ['--token', token]
+      : [];
+  const forwardedArgs = [...forwardedScope, ...forwardedToken, ...sandboxArgs];
   const originalCwd = process.cwd();
   const originalAuthToken = process.env.VERCEL_AUTH_TOKEN;
   let getAuthHeaders: ReturnType<typeof dpopLoginHeaders> | undefined;
 
   try {
-    if (token) {
-      process.env.VERCEL_AUTH_TOKEN = token;
-    } else if (!process.env.VERCEL_AUTH_TOKEN && process.env.VERCEL_TOKEN) {
-      process.env.VERCEL_AUTH_TOKEN = process.env.VERCEL_TOKEN;
-    } else if (!process.env.VERCEL_AUTH_TOKEN && client.authConfig.token) {
-      if (client.authConfig.dpop) {
-        // The token of a DPoP login is bound to a key, so the API refuses it
-        // as a `Bearer` token. Sandbox asks for the headers of each request.
-        getAuthHeaders = dpopLoginHeaders(client);
-      } else {
-        process.env.VERCEL_AUTH_TOKEN = client.authConfig.token;
+    if (!customApiUrl) {
+      if (token) {
+        process.env.VERCEL_AUTH_TOKEN = token;
+      } else if (!process.env.VERCEL_AUTH_TOKEN && process.env.VERCEL_TOKEN) {
+        process.env.VERCEL_AUTH_TOKEN = process.env.VERCEL_TOKEN;
+      } else if (!process.env.VERCEL_AUTH_TOKEN && client.authConfig.token) {
+        if (client.authConfig.dpop) {
+          // The token of a DPoP login is bound to a key, so the API refuses it
+          // as a `Bearer` token. Sandbox asks for the headers of each request.
+          getAuthHeaders = dpopLoginHeaders(client);
+        } else {
+          process.env.VERCEL_AUTH_TOKEN = client.authConfig.token;
+        }
       }
     }
 
@@ -133,7 +178,7 @@ function hasFlag(args: string[], names: string[]): boolean {
  */
 async function getAppTokenScope(
   client: Client,
-  sandboxArgs: string[],
+  ownSandboxArgs: string[],
   flagToken: string | undefined
 ): Promise<string[]> {
   const { token, tokenSource } = client.authConfig;
@@ -146,11 +191,8 @@ async function getAppTokenScope(
   if (!flagToken && authToken && authToken !== token) {
     return [];
   }
-  const separator = sandboxArgs.indexOf('--');
-  const ownArgs =
-    separator === -1 ? sandboxArgs : sandboxArgs.slice(0, separator);
   if (
-    hasFlag(ownArgs, ['--scope', '--team']) ||
+    hasFlag(ownSandboxArgs, ['--scope', '--team']) ||
     existsSync(join(client.cwd, '.vercel', 'project.json'))
   ) {
     return [];
