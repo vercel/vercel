@@ -1,15 +1,24 @@
-import type {
-  Span,
-  StartDevServerOptions,
-  StartDevServerResult,
-  StartDevServerSuccess,
+import {
+  NowBuildError,
+  type Span,
+  type StartDevServerOptions,
+  type StartDevServerResult,
+  type StartDevServerSuccess,
 } from '@vercel/build-utils';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { resolveImageSource } from './image-source';
-import { debug, devImageTag, normalizeCommand, withSpan } from './util';
+import { resolveBuildContext } from './build-context';
+import { buildTargetFlags } from './engines/types';
+import {
+  debug,
+  devImageTag,
+  normalizeCommand,
+  resolveBuildTarget,
+  withSpan,
+} from './util';
 
 /**
  * Callbacks the dev orchestrator provides so long-running child output is
@@ -192,6 +201,81 @@ function runForwarded(
   });
 }
 
+// Registry auth failures only: "permission denied" from the Docker socket
+// isn't one, so a bare "denied" doesn't match.
+const PULL_AUTH_ERROR =
+  /unauthorized|authentication required|no basic auth credentials|pull access denied|denied:|forbidden|\b40[13]\b/i;
+
+/** The error for a `docker pull` of `imageRef` that failed with `detail`. */
+export function prebuiltImagePullError(
+  imageRef: string,
+  detail: string
+): NowBuildError {
+  if (imageRef.startsWith('vcr.vercel.com/') && PULL_AUTH_ERROR.test(detail)) {
+    return new NowBuildError({
+      code: 'CONTAINER_IMAGE_PULL_UNAUTHORIZED',
+      message:
+        `Couldn't pull ${imageRef} from Vercel Container Registry. ` +
+        'Log Docker in with `vercel vcr login docker`, check that this project ' +
+        'can read the image, and run `vercel dev` again.' +
+        `\n\n${detail}`,
+    });
+  }
+  return new NowBuildError({
+    code: 'CONTAINER_IMAGE_PULL_FAILED',
+    message: `Couldn't pull ${imageRef}.\n\n${detail}`,
+  });
+}
+
+/** Whether Docker already has `imageRef` locally. */
+async function hasLocalImage(
+  imageRef: string,
+  out: DevOutput
+): Promise<boolean> {
+  try {
+    await runForwarded(
+      'docker',
+      ['image', 'inspect', '--format', '{{.Id}}', imageRef],
+      out,
+      { quiet: true }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pull a prebuilt image before inspecting or running it. That finds its
+ * `EXPOSE`d port on the first run too and picks up a moved tag like a redeploy
+ * does. When the pull fails, for example offline or for a tag that was built
+ * locally and not pushed, a local copy still runs, with a warning. Only an
+ * image that isn't there at all stops `vercel dev`, with the pull's error,
+ * such as a missing registry login, instead of a generic `docker run` exit.
+ */
+async function pullPrebuiltImage(
+  imageRef: string,
+  out: DevOutput
+): Promise<void> {
+  emit(out, `▲ container  vercel dev: pulling ${imageRef}`);
+  try {
+    await runForwarded('docker', ['pull', imageRef], out);
+  } catch (err) {
+    const error = prebuiltImagePullError(imageRef, (err as Error).message);
+    if (!(await hasLocalImage(imageRef, out))) {
+      throw error;
+    }
+    const reason =
+      error.code === 'CONTAINER_IMAGE_PULL_UNAUTHORIZED'
+        ? 'the registry refused the pull; run `vercel vcr login docker` to get updates'
+        : 'the pull failed';
+    emit(
+      out,
+      `▲ container  vercel dev: warning: couldn't pull ${imageRef} (${reason}). Using the local copy, which may be out of date.`
+    );
+  }
+}
+
 /**
  * Resolve the image to run locally: either a configured prebuilt image, or one
  * built locally from the service's Dockerfile.
@@ -204,16 +288,18 @@ async function resolveDevImage(
   out: DevOutput,
   span?: Span
 ): Promise<{ image: string }> {
-  // Mirrors the build path (`resolveImageHandler`) so dev and deploy resolve
+  // Mirrors the build path (`resolveImageOutput`) so dev and deploy resolve
   // the same image source.
   const source = resolveImageSource(options, 'dev');
 
   if (source.kind === 'prebuilt') {
+    await assertDockerAvailable(out);
     span?.setAttributes({ 'container.dev_mode': 'prebuilt' });
     emit(
       out,
       `▲ container  vercel dev: using prebuilt image ${source.imageRef}`
     );
+    await pullPrebuiltImage(source.imageRef, out);
     return { image: source.imageRef };
   }
 
@@ -228,15 +314,21 @@ async function resolveDevImage(
 
   const { dockerfilePath } = source;
 
-  if (!existsSync(dockerfilePath)) {
-    throw new Error(
-      `Dockerfile not found at "${dockerfilePath}" for container service.`
-    );
-  }
-
   const serviceName = options.service?.name ?? 'service';
   const tag = devImageTag(serviceName);
-  const contextDir = path.dirname(dockerfilePath);
+  // Matches the cloud build: a service builds from its root.
+  const contextDir = await resolveBuildContext({
+    repoRootPath: options.repoRootPath,
+    workPath: options.workPath,
+    contextDir: options.service
+      ? options.workPath
+      : path.dirname(dockerfilePath),
+    dockerfilePath,
+  });
+
+  // Validate paths first: a Docker availability error must not hide an invalid
+  // context and let the dev orchestrator fall back to a native command.
+  await assertDockerAvailable(out);
 
   // Forward the project build env as `--build-arg`s so Dockerfile `ARG`s work
   // in dev too, matching the cloud build.
@@ -251,12 +343,28 @@ async function resolveDevImage(
     }
   }
 
+  const buildTarget = resolveBuildTarget(options.config);
+
   span?.setAttributes({ 'container.dev_mode': 'build', 'image.tag': tag });
-  emit(out, `▲ container  vercel dev: building ${tag} (docker, host platform)`);
+  emit(
+    out,
+    `▲ container  vercel dev: building ${tag} (docker, host platform${
+      buildTarget ? `, target ${buildTarget}` : ''
+    })`
+  );
   // No `--platform`: build for the developer's native architecture.
   await runForwarded(
     'docker',
-    ['build', ...buildArgFlags, '-t', tag, '-f', dockerfilePath, contextDir],
+    [
+      'build',
+      ...buildArgFlags,
+      ...buildTargetFlags({ buildTarget }),
+      '-t',
+      tag,
+      '-f',
+      dockerfilePath,
+      contextDir,
+    ],
     out
   );
   emit(out, `▲ container  built ${tag}`);
@@ -280,7 +388,14 @@ async function resolveContainerPort(
   try {
     const { stdout } = await runForwarded(
       'docker',
-      ['image', 'inspect', '--format', '{{json .Config.ExposedPorts}}', image],
+      [
+        'image',
+        'inspect',
+        '--format',
+        '{{json .Config.ExposedPorts}}',
+        '--',
+        image,
+      ],
       out,
       { quiet: true }
     );
@@ -478,10 +593,6 @@ async function startContainer(
       const { config, meta, onStdout, onStderr } = options;
       const out: DevOutput = { onStdout, onStderr };
 
-      // Fail fast with a clear message if Docker isn't running, rather than
-      // letting `docker build`/`docker run` fail later with a bare exit code.
-      await assertDockerAvailable(out);
-
       const { image } = await withSpan(
         span,
         'container.dev.resolve_image',
@@ -494,19 +605,13 @@ async function startContainer(
         options.service?.name ?? 'service'
       );
 
-      // Env precedence: CLI process env, then the orchestrator's per-service
-      // env (service URLs, resolved .env values), then a `PORT` the app honors.
-      // Host/shell-only vars (TMPDIR, HOME, PATH, …) are filtered out: they
-      // describe the developer's machine, not the Linux container, and leaking
-      // them breaks apps that rely on container-native values (see
-      // `isHostOnlyEnvVar`). Passed via a temp `--env-file` to keep secrets off
-      // the command line and avoid arg-length limits.
+      // The orchestrator supplies the container env (service URLs, resolved
+      // .env values), then a `PORT` the app honors is added below. Host-only
+      // vars are filtered out: they describe the developer's machine, not the
+      // Linux container (see `isHostOnlyEnvVar`). Passed via a temp
+      // `--env-file` to keep secrets off the command line and avoid
+      // arg-length limits.
       const mergedEnv: Record<string, string> = {};
-      for (const [key, value] of Object.entries(process.env)) {
-        if (typeof value === 'string' && !isHostOnlyEnvVar(key)) {
-          mergedEnv[key] = value;
-        }
-      }
       const metaEnv = (meta?.env ?? {}) as Record<string, string | undefined>;
       for (const [key, value] of Object.entries(metaEnv)) {
         if (typeof value === 'string' && !isHostOnlyEnvVar(key)) {
@@ -573,6 +678,7 @@ async function startContainer(
           : []),
         '--env-file',
         envFilePath,
+        '--',
         image,
         ...(command ?? []),
       ];

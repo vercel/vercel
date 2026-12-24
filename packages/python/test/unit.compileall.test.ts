@@ -55,18 +55,8 @@ afterEach(() => {
 });
 
 describe('shouldCompileAll', () => {
-  it('enables compileall with truthy flag values', () => {
-    process.env.VERCEL_PYTHON_COMPILEALL = '1';
-    expect(shouldCompileAll({ isDev: false, hasCustomCommand: false })).toBe(
-      true
-    );
-
-    process.env.VERCEL_PYTHON_COMPILEALL = 'true';
-    expect(shouldCompileAll({ isDev: false, hasCustomCommand: false })).toBe(
-      true
-    );
-
-    process.env.VERCEL_PYTHON_COMPILEALL = 'TRUE';
+  it('enables compileall by default', () => {
+    delete process.env.VERCEL_PYTHON_COMPILEALL;
     expect(shouldCompileAll({ isDev: false, hasCustomCommand: false })).toBe(
       true
     );
@@ -74,20 +64,24 @@ describe('shouldCompileAll', () => {
 
   it('does not require VERCEL_SUPPORT_LARGE_FUNCTIONS', () => {
     delete process.env.VERCEL_SUPPORT_LARGE_FUNCTIONS;
-    process.env.VERCEL_PYTHON_COMPILEALL = '1';
+    delete process.env.VERCEL_PYTHON_COMPILEALL;
 
     expect(shouldCompileAll({ isDev: false, hasCustomCommand: false })).toBe(
       true
     );
   });
 
-  it('stays disabled without the flag or with non-truthy flag values', () => {
-    delete process.env.VERCEL_PYTHON_COMPILEALL;
-    expect(shouldCompileAll({ isDev: false, hasCustomCommand: false })).toBe(
-      false
-    );
+  it('enables compileall with truthy VERCEL_PYTHON_COMPILEALL values', () => {
+    for (const val of ['', '1', 'true', 'TRUE']) {
+      process.env.VERCEL_PYTHON_COMPILEALL = val;
+      expect(shouldCompileAll({ isDev: false, hasCustomCommand: false })).toBe(
+        true
+      );
+    }
+  });
 
-    for (const val of ['', '0', 'false']) {
+  it('disables compileall with falsy VERCEL_PYTHON_COMPILEALL values', () => {
+    for (const val of ['0', 'false', 'FALSE']) {
       process.env.VERCEL_PYTHON_COMPILEALL = val;
       expect(shouldCompileAll({ isDev: false, hasCustomCommand: false })).toBe(
         false
@@ -96,16 +90,12 @@ describe('shouldCompileAll', () => {
   });
 
   it('does not enable compileall in dev', () => {
-    process.env.VERCEL_PYTHON_COMPILEALL = '1';
-
     expect(shouldCompileAll({ isDev: true, hasCustomCommand: false })).toBe(
       false
     );
   });
 
   it('does not enable compileall for custom install commands', () => {
-    process.env.VERCEL_PYTHON_COMPILEALL = '1';
-
     expect(shouldCompileAll({ isDev: false, hasCustomCommand: true })).toBe(
       false
     );
@@ -114,8 +104,6 @@ describe('shouldCompileAll', () => {
   it('does not enable compileall when a pre-deploy command is configured', () => {
     // A preDeployCommand can rewrite source after the build, which would make
     // unchecked-hash bytecode stale, so precompilation must be skipped.
-    process.env.VERCEL_PYTHON_COMPILEALL = '1';
-
     expect(
       shouldCompileAll({
         isDev: false,

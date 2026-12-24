@@ -58,7 +58,16 @@ import {
   revokeToken,
   UserAuthorizationRequiredError,
 } from '../token.js';
-import { provisionEveOAuthConnector } from './provision-oauth-connector.js';
+import {
+  ConnectorProvisioningInProgressError,
+  ConnectorSetupRequiredError,
+  findProvisionedConnector,
+  forgetProvisionedConnector,
+  getProvisionedConnector,
+  getProvisionedConnectorIds,
+  provisionEveOAuthConnector,
+  resolveProvisionScope,
+} from './provision-oauth-connector.js';
 
 /**
  * Authorization phase passed to {@link EveAuthorizationOptions.onError}
@@ -121,9 +130,10 @@ type ConnectionAuthorizationChallengeWithDisplayName =
 export interface EveAuthorizationOptions {
   /**
    * Vercel Connect OAuth connector identifier. Accepts either the
-   * opaque service connector key (`scl_...`) or the human-readable
-   * UID (`oauth/mcp-linear-app`) — both resolve to the same
-   * connector on the Vercel Connect side.
+   * opaque service connector key (`scl_...`) or a human-readable UID.
+   * When the team has project-local UIDs enabled, a UID is resolved first
+   * as the project-local UID of a connector linked to the deploying
+   * project, then as the connector's team UID.
    */
   readonly connector: string;
 
@@ -193,8 +203,8 @@ export interface EveAuthorizationOptions {
 
   /**
    * Low-level Vercel Connect SDK options (currently `vercelToken`
-   * for overriding the OIDC bearer). Most callers leave this unset
-   * and rely on `@vercel/oidc` auto-discovery.
+   * or `getAuthHeaders` for overriding the OIDC bearer). Most callers
+   * leave this unset and rely on `@vercel/oidc` auto-discovery.
    */
   readonly connectOptions?: ConnectOptions;
 
@@ -205,14 +215,23 @@ export interface EveAuthorizationOptions {
    * opt in to runtime provisioning.
    *
    * The provision request is authenticated with the deployment OIDC token
-   * and carries the eve connection's `url` plus this connector UID. Connect
-   * creates the managed OAuth connector when missing, links an existing
-   * OAuth connector when the UID already exists, and scopes the new project
-   * link to the OIDC token's authenticated environment.
+   * and carries the eve connection's `url` plus this connector UID as the
+   * project-local UID (`projectUid`). Connect returns the connector already
+   * mapped to that UID in the deploying project, reuses a compatible
+   * connector already linked to the project and environment, or creates a
+   * new connector linked to the project under that UID. Existing links are
+   * never widened; cases that need user-authorized setup fail with a
+   * non-retryable `connector_setup_required` authorization error. Teams
+   * without project-local UIDs fall back to provisioning the connector by
+   * team UID.
    *
-   * Existing linked connectors are always used directly without a
-   * provisioning request. Opaque connector ids (`scl_...`) and connections
-   * without a URL are skipped automatically.
+   * For a few minutes after provisioning, token, authorization, revocation,
+   * and eviction calls address the connector by the id Connect returned,
+   * because a newly created connector may not resolve by UID until Connect's
+   * indexes catch up; afterwards they use the UID again. Existing linked
+   * connectors are used directly without a provisioning request. Opaque
+   * connector ids (`scl_...`) and connections without a URL are skipped
+   * automatically.
    */
   readonly autoProvision?: boolean;
 
@@ -233,6 +252,10 @@ export interface EveAuthorizationOptions {
    * off for high-frequency tools where a short revocation window is
    * acceptable, and turn it on for sensitive actions (payments, deletes,
    * privileged writes) that must never run on a revoked grant.
+   *
+   * Each call also removes a cached token error and the wait after an HTTP
+   * 429 response, for every caller with the same arguments. Thus it sends
+   * a request even while Connect rate-limits it.
    */
   readonly validate?: boolean;
 
@@ -308,7 +331,7 @@ export interface Experimental_EveEventsBackend {
  * Token-fetching identity continues to be driven by the
  * `getToken` / `startAuthorization` / `completeAuthorization`
  * callbacks. When auto-provisioning is enabled, the same connector value is
- * also sent as the managed OAuth UID.
+ * also sent as the managed OAuth project-local UID.
  */
 export interface VercelConnectMetadata {
   /** Live capability; compilers must omit this from serializable metadata. */
@@ -467,7 +490,7 @@ function makeEvict(
         // a failed or duplicate revoke must not mask the auth error that
         // triggered eviction.
         await revokeToken(
-          options.connector,
+          await resolveRevocationConnector(options, connection),
           {
             subject: params.subject,
             installationId: params.installationId,
@@ -480,8 +503,44 @@ function makeEvict(
         // gone even when the server-side revoke failed.
       }
     }
-    deleteTokenCacheEntry(options.connector, params);
+    // Tokens fetched shortly after provisioning are cached under the
+    // provisioned connector id, possibly by another `connect()` definition
+    // for the same connector, so drop those entries too.
+    deleteTokenCacheEntry(options.connector, params, options.connectOptions);
+    for (const id of getProvisionedConnectorIds(options.connector)) {
+      deleteTokenCacheEntry(id, params, options.connectOptions);
+    }
   };
+}
+
+/**
+ * Picks the connector reference revocation should address, using the same
+ * policy as token retrieval: only `autoProvision` definitions address a
+ * recently provisioned id, so an opted-out definition never revokes a grant
+ * on a connector another definition provisioned. Without a connection, the
+ * id is looked up across server URLs and used only when unambiguous.
+ */
+async function resolveRevocationConnector(
+  options: EveAuthorizationOptions,
+  connection: EveConnectionAuthorizationContext | undefined
+): Promise<string> {
+  if (options.autoProvision !== true) {
+    return options.connector;
+  }
+  if (connection === undefined) {
+    return (
+      (await findProvisionedConnector(
+        options.connector,
+        options.connectOptions
+      )) ?? options.connector
+    );
+  }
+  const scope = await resolveProvisionScope(
+    options.connector,
+    connection,
+    options.connectOptions
+  );
+  return (scope && getProvisionedConnector(scope)) ?? options.connector;
 }
 
 function buildEventsBackend(
@@ -542,12 +601,8 @@ function buildInteractiveDefinition(
         const response = await withConnectorProvisioningFallback(
           options,
           connection,
-          () =>
-            getTokenResponse(
-              options.connector,
-              params,
-              getTokenConnectOptions(options)
-            )
+          connector =>
+            getTokenResponse(connector, params, getTokenConnectOptions(options))
         );
         return { token: response.token, expiresAt: response.expiresAt };
       } catch (error) {
@@ -587,8 +642,8 @@ function buildInteractiveDefinition(
         const response = await withConnectorProvisioningFallback(
           options,
           connection,
-          () =>
-            startAuthorization(options.connector, params, {
+          connector =>
+            startAuthorization(connector, params, {
               ...options.connectOptions,
               callbackUrl: callbackUrl ?? webhook,
               ...(completionWebhook ? { webhook: completionWebhook } : null),
@@ -628,11 +683,16 @@ function buildInteractiveDefinition(
     }: CompleteAuthorizationOptions): Promise<TokenResult> {
       try {
         const params = await buildTokenParams(options, principal, connection);
+        // The consent just finished. Ask Vercel Connect again, so that an
+        // error cached before the consent does not hide the new grant.
         const response = await withConnectorProvisioningFallback(
           options,
           connection,
-          () =>
-            getTokenResponse(options.connector, params, options.connectOptions)
+          connector =>
+            getTokenResponse(connector, params, {
+              ...options.connectOptions,
+              forceRefresh: true,
+            })
         );
         return { token: response.token, expiresAt: response.expiresAt };
       } catch (error) {
@@ -667,12 +727,8 @@ function buildNonInteractiveDefinition(
         const response = await withConnectorProvisioningFallback(
           options,
           connection,
-          () =>
-            getTokenResponse(
-              options.connector,
-              params,
-              getTokenConnectOptions(options)
-            )
+          connector =>
+            getTokenResponse(connector, params, getTokenConnectOptions(options))
         );
         return { token: response.token, expiresAt: response.expiresAt };
       } catch (error) {
@@ -685,25 +741,40 @@ function buildNonInteractiveDefinition(
 async function withConnectorProvisioningFallback<T>(
   options: EveAuthorizationOptions,
   connection: EveConnectionAuthorizationContext,
-  operation: () => Promise<T>
+  operation: (connector: string) => Promise<T>
 ): Promise<T> {
+  const scope =
+    options.autoProvision === true
+      ? await resolveProvisionScope(
+          options.connector,
+          connection,
+          options.connectOptions
+        )
+      : undefined;
+  if (scope === undefined) {
+    return operation(options.connector);
+  }
+
+  const attempted = getProvisionedConnector(scope) ?? options.connector;
   try {
-    return await operation();
+    return await operation(attempted);
   } catch (error) {
-    if (
-      options.autoProvision !== true ||
-      !isMissingConnectorOrProjectLink(error)
-    ) {
+    if (!isMissingConnectorOrProjectLink(error)) {
       throw error;
     }
   }
 
-  await provisionEveOAuthConnector({
-    connector: options.connector,
-    connection,
-    connectOptions: options.connectOptions,
-  });
-  return operation();
+  forgetProvisionedConnector(scope, attempted);
+  // A concurrent caller may already have provisioned a replacement.
+  const current = getProvisionedConnector(scope);
+  if (current !== undefined && current !== attempted) {
+    return operation(current);
+  }
+  const provisioned = await provisionEveOAuthConnector(
+    scope,
+    options.connectOptions
+  );
+  return operation(provisioned ?? options.connector);
 }
 
 function isMissingConnectorOrProjectLink(error: unknown): boolean {
@@ -832,6 +903,22 @@ function translate(
     }
     return new ConnectionAuthorizationRequiredError('connect', {
       message: error.message,
+    });
+  }
+
+  if (error instanceof ConnectorSetupRequiredError) {
+    return new ConnectionAuthorizationFailedError('connect', {
+      message: error.message,
+      reason: 'connector_setup_required',
+      retryable: false,
+    });
+  }
+
+  if (error instanceof ConnectorProvisioningInProgressError) {
+    return new ConnectionAuthorizationFailedError('connect', {
+      message: error.message,
+      reason: 'connector_provisioning_in_progress',
+      retryable: true,
     });
   }
 

@@ -121,9 +121,9 @@ func TestWhoami(t *testing.T) {
 		// Agents.
 		{Name: "agent team 403", Args: []string{"whoami"}, Env: map[string]string{"AI_AGENT": "codex"}, Files: map[string]string{"cfg/auth.json": authSaved, "cfg/config.json": `{"currentTeam":"team_acme"}`},
 			API: whoamiAPI(jsonHandler{"GET /teams/team_acme": {Status: 403, Body: `{"error":{"code":"forbidden","message":"You don't have access"}}`}}),
-			Differs: []Difference{AgentText("Error: You don't have access\n" +
+			Differs: []Difference{NoBanner, AgentText("Error: You don't have access\n" +
 				"  Check that the selected team is correct. If it is, ask a team owner to grant the required access. Retry only after the team or access changes.\n")}},
-		{Name: "agent piped identity", Args: []string{"whoami"}, Env: map[string]string{"CODEX_THREAD_ID": "t1"}, Files: map[string]string{"cfg/auth.json": authSaved}, API: whoamiAPI(nil)},
+		{Name: "agent piped identity", Args: []string{"whoami"}, Env: map[string]string{"CODEX_THREAD_ID": "t1"}, Files: map[string]string{"cfg/auth.json": authSaved}, API: whoamiAPI(nil), Differs: []Difference{NoBanner}},
 
 		// The CLI session groups invocations less than 30 minutes apart, for
 		// at most a day.
@@ -135,7 +135,7 @@ func TestWhoami(t *testing.T) {
 		// Arguments and help.
 		{Name: "unknown flag", Args: []string{"whoami", "--bogus"}, Differs: []Difference{InputCheckedFirst}},
 		{Name: "unknown flag suggestion", Args: []string{"whoami", "--jsn"}, Differs: []Difference{InputCheckedFirst}},
-		{Name: "agent unknown flag", Args: []string{"whoami", "--jsn"}, Env: agentEnv, Differs: []Difference{InputCheckedFirst}},
+		{Name: "agent unknown flag", Args: []string{"whoami", "--jsn"}, Env: agentEnv, Differs: []Difference{NoBanner, InputCheckedFirst}},
 		{Name: "invalid format", Args: []string{"whoami", "--format", "xml"}, Files: map[string]string{"cfg/auth.json": authSaved}, Differs: []Difference{InputCheckedFirst}},
 		{Name: "missing format value", Args: []string{"whoami", "-F"}, Differs: []Difference{InputCheckedFirst}},
 		{Name: "short flag followed by short", Args: []string{"whoami", "-Fjson"}, Differs: []Difference{InputCheckedFirst}},
@@ -151,7 +151,7 @@ func TestWhoami(t *testing.T) {
 		{Name: "debug default team", Args: []string{"whoami", "--debug"}, Files: map[string]string{"cfg/auth.json": authSaved}, API: whoamiAPI(nil)},
 		{Name: "debug linked scope", Args: []string{"-d", "whoami", "--json"}, Files: map[string]string{"cfg/auth.json": authSaved, "work/.vercel/project.json": `{"projectId":"prj_1","orgId":"team_linked"}`}, API: whoamiAPI(nil)},
 		{Name: "debug explicit scope", Args: []string{"whoami", "-d", "--scope", "acme"}, Files: map[string]string{"cfg/auth.json": authSaved}, API: whoamiAPI(nil)},
-		{Name: "debug agent", Args: []string{"whoami", "-d"}, Env: map[string]string{"AI_AGENT": "claude"}, Files: map[string]string{"cfg/auth.json": authSaved}, API: whoamiAPI(nil)},
+		{Name: "debug agent", Args: []string{"whoami", "-d"}, Env: map[string]string{"AI_AGENT": "claude"}, Files: map[string]string{"cfg/auth.json": authSaved}, API: whoamiAPI(nil), Differs: []Difference{NoBanner}},
 
 		// Config validation.
 		{Name: "config wrong type", Args: []string{"whoami"}, Files: map[string]string{"cfg/auth.json": authSaved, "cfg/config.json": `{"api":5,"currentTeam":7}`}},

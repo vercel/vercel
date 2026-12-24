@@ -1,5 +1,19 @@
 # @vercel/frameworks
 
+## 3.35.2
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+- Updated dependencies [9e9c9e6]
+  - @vercel/error-utils@2.2.2
+
+## 3.35.1
+
+### Patch Changes
+
+- 7ee1d5b: NestJS now supersedes the Express and Fastify presets, so a NestJS app that also depends on `express` or `fastify` directly is detected as NestJS instead of Express, or as multiple frameworks.
+
 ## 3.35.0
 
 ### Minor Changes

@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "@vercel-internals/ipc-proxy",
-  "version": "1.1.0",
+  "version": "1.1.6",
   "types": "dist/index.d.ts",
   "main": "dist/index.js",
   "files": [
@@ -12,13 +12,18 @@
   "scripts": {
     "build": "node build.mjs",
     "type-check": "tsc --noEmit",
-    "test": "go -C bootstrap test ./... && vitest run --config ../../vitest.config.mts",
-    "test-go": "go -C bootstrap test ./...",
-    "test-unit": "go -C bootstrap test ./... && vitest run --config ../../vitest.config.mts"
+    "benchmark": "node benchmarks/run.mjs",
+    "benchmark:micro": "node benchmarks/run.mjs --micro",
+    "benchmark:check": "node --test benchmarks/report.check.mjs",
+    "test": "node --test benchmarks/report.check.mjs && pnpm test-go && vitest run --config ../../vitest.config.mts",
+    "test-go": "node test-go.mjs",
+    "test-unit": "node --test benchmarks/report.check.mjs && pnpm test-go && vitest run --config ../../vitest.config.mts",
+    "test-go:race": "node test-go.mjs --race",
+    "test-go:fuzz": "node test-go.mjs --fuzz"
   },
   "devDependencies": {
     "@types/fs-extra": "^11.0.4",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "@vercel-internals/tsconfig": "workspace:*",
     "@vercel/build-utils": "workspace:*",
     "execa": "5",

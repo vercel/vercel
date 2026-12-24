@@ -414,7 +414,10 @@ describe('migrateExperimentalServices', () => {
             entrypoint: 'other',
             routePrefix: '/other',
             env: {
-              NEXT_PUBLIC_SHARED_URL: { type: 'service-ref', service: 'other' },
+              NEXT_PUBLIC_SHARED_URL: {
+                type: 'service-ref',
+                service: 'other',
+              },
             },
           },
         },
@@ -650,11 +653,11 @@ describe('migrateExperimentalServices', () => {
   });
 
   it.each([
-    'api2',
+    'a'.repeat(65),
     'web',
   ])('rejects invalid or colliding web names: %s', async name => {
     const code =
-      name === 'api2' ? 'INVALID_SERVICE_NAME' : 'DUPLICATE_SERVICE_NAME';
+      name.length > 64 ? 'INVALID_SERVICE_NAME' : 'DUPLICATE_SERVICE_NAME';
     const plan = await migrate(
       {
         experimentalServices: {
@@ -667,6 +670,19 @@ describe('migrateExperimentalServices', () => {
     );
     expect(plan.errors[0].serviceName).toBe(name);
     expect(plan.patch).toEqual({ services: {}, rewrites: [] });
+  });
+
+  it('migrates web service names containing digits', async () => {
+    const plan = await migrate(
+      {
+        experimentalServices: {
+          web: { entrypoint: 'web', routePrefix: '/' },
+          api2: { entrypoint: 'main.py', routePrefix: '/api' },
+        },
+      },
+      { ...app('web'), 'main.py': 'app = None' }
+    );
+    expect(Object.keys(plan.patch.services)).toEqual(['web', 'api2']);
   });
 
   it('renames experimentalServicesV2 to services without changes', () => {

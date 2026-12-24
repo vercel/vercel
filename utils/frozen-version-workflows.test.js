@@ -306,7 +306,7 @@ test('managed-branch authorization uses pinned main-base code before candidate c
   }
 });
 
-test('PR CI does not rebuild the candidate; only Manual Version Packages calls the build workflows', () => {
+test('PR CI does not rebuild the candidate; only Prepare Release calls the build workflows', () => {
   assert.doesNotMatch(ci, /uses: \.\/\.github\/workflows\/candidate-/);
   for (const name of ['candidate-packages', 'candidate-binaries']) {
     assert.match(
@@ -365,15 +365,25 @@ test('release build jobs are read-only, build exact H, and only report its statu
   for (const name of ['build-packages', 'build-binaries']) {
     const body = job(name);
     assert.equal(field(body, 'needs', 4), 'version');
-    assert.equal(section(body, 'permissions', 4).trim(), 'contents: read');
+    // Only Windows signing in candidate-binaries.yml requests an OIDC token.
+    assert.equal(
+      section(body, 'permissions', 4).trim(),
+      name === 'build-binaries'
+        ? 'contents: read\n      id-token: write'
+        : 'contents: read'
+    );
     assert.match(
       body,
       /ref: \$\{\{ needs\.version\.outputs\.candidateSha \}\}/
     );
-    assert.doesNotMatch(body, /id-token|remote-cache|sign:/);
+    assert.doesNotMatch(body, /remote-cache|sign:/);
   }
   assert.doesNotMatch(job('assemble'), /permissions:|secrets\.|environment:/);
   assert.match(job('assemble'), /node utils\/release-payloads\.mjs/);
+  assert.match(
+    job('assemble'),
+    /go-version-file: packages\/drives-mount\/go\.mod/
+  );
   assert.match(
     job('assemble'),
     /name: release-payloads-\$\{\{ needs\.version\.outputs\.candidateSha \}\}-attempt-\$\{\{ github\.run_attempt \}\}/
@@ -459,6 +469,7 @@ test('preparation and candidate workflows have no publishing environment or regi
     if (source === binaries) {
       assert.deepEqual(environments, [
         "    environment: ${{ matrix.sign && 'code-signing' || fromJSON('null') }}",
+        '    environment: code-signing',
       ]);
     } else {
       assert.deepEqual(environments, []);
@@ -522,6 +533,58 @@ test('Tests is PR-only: no manual dispatch, duplicate entry point, or old freshn
   );
 });
 
+test('preparation also builds a read-only snapshot of H for npm @snapshot', () => {
+  const jobs = section(version, 'jobs', 0);
+  const job = name => section(jobs, name, 2);
+  for (const [name, workflow] of [
+    ['build-snapshot-packages', 'candidate-packages'],
+    ['build-snapshot-binaries', 'candidate-binaries'],
+  ]) {
+    const body = job(name);
+    assert.equal(field(body, 'needs', 4), 'version');
+    // Only Windows signing in candidate-binaries.yml requests an OIDC token.
+    assert.equal(
+      section(body, 'permissions', 4).trim(),
+      workflow === 'candidate-binaries'
+        ? 'contents: read\n      id-token: write'
+        : 'contents: read'
+    );
+    assert.equal(field(body, 'uses', 4), `./.github/workflows/${workflow}.yml`);
+    assert.equal(field(body, 'snapshot', 6), 'true');
+    assert.match(
+      body,
+      /ref: \$\{\{ needs\.version\.outputs\.candidateSha \}\}/
+    );
+  }
+  const assemble = job('assemble-snapshot');
+  assert.doesNotMatch(
+    assemble,
+    /permissions:|secrets\.|environment:|npm publish/
+  );
+  assert.match(assemble, /pattern: snapshot-candidate-binary-/);
+  assert.match(assemble, /test\("snapshot-\[a-f0-9\]\{12\}\$"\)/);
+  assert.match(
+    assemble,
+    /name: snapshot-release-payloads-\$\{\{ needs\.version\.outputs\.candidateSha \}\}-attempt-/
+  );
+  // Release selection needs the whole run to succeed, so the status on H
+  // only turns green when the snapshot assembled too.
+  assert.match(
+    job('assemble-snapshot'),
+    /needs\.build-snapshot-packages\.outputs\.artifact-id != ''/
+  );
+  const ready = job('release-build-ready');
+  assert.match(ready, /- assemble-snapshot/);
+  assert.match(ready, /\[ "\$SNAPSHOT" = success \]/);
+  // Skipped (built, no artifact) counts as success.
+  assert.match(
+    ready,
+    /\[ "\$SNAPSHOT_PACKAGES" = success \] && \[ -z "\$SNAPSHOT_ARTIFACT" \]/
+  );
+  // The real release payloads keep their own names.
+  assert.match(job('assemble'), /name: release-payloads-\$\{\{ needs\.version/);
+});
+
 test('npm payload verifies committed plan at H before install/build/pack and uploads immutable inventory', () => {
   const pack = section(packages, 'pack', 2);
   const all = steps(pack);
@@ -546,11 +609,47 @@ test('npm payload verifies committed plan at H before install/build/pack and upl
     field(payload, 'run', 8),
     'node utils/pack-version-candidate.mjs'
   );
-  assert.equal(field(payload, 'SOURCE_SHA', 10), '${{ inputs.ref }}');
+  // H itself, or its deterministic local snapshot commit (snapshot: true).
+  const source = step(pack, 'Select source commit');
+  assert.ok(all.indexOf(verify) < all.indexOf(source));
+  assert.ok(
+    all.indexOf(source) < all.findIndex(text => /run: pnpm install/.test(text))
+  );
+  assert.match(script(source, 'run'), /node utils\/snapshot-candidate\.mjs/);
+  assert.equal(
+    field(payload, 'SOURCE_SHA', 10),
+    '${{ steps.source.outputs.sha }}'
+  );
   assert.equal(field(payload, 'PLAN_PATH', 10), '.release-plan.json');
   assert.equal(
     field(upload, 'name', 10),
-    'version-packages-${{ inputs.ref }}-attempt-${{ github.run_attempt }}'
+    "${{ inputs.snapshot && 'snapshot-' || '' }}version-packages-${{ inputs.ref }}-attempt-${{ github.run_attempt }}"
+  );
+  // Snapshots are npm-only.
+  assert.match(
+    step(pack, 'Pack planned Python wheels without publishing'),
+    /if: \$\{\{ !inputs\.snapshot \}\}/
+  );
+  // A snapshot of a release without public npm packages skips the build and
+  // uploads nothing, instead of failing the preparation run.
+  for (const name of [
+    'Build full workspace (including CLI JavaScript)',
+    'Pack planned public npm packages without publishing',
+    'Upload complete npm payload inventory',
+  ])
+    assert.equal(
+      field(step(pack, name), 'if', 8),
+      "steps.source.outputs.skip != 'true'"
+    );
+  // Uploads drop empty directories; assembly copies python/, so keep a manifest.
+  const noPython = step(pack, 'No Python distributions in a snapshot');
+  assert.match(
+    noPython,
+    /if: \$\{\{ inputs\.snapshot && steps\.source\.outputs\.skip != 'true' \}\}/
+  );
+  assert.match(
+    script(noPython, 'run'),
+    /"packages": \[\][\s\S]*> "\$RUNNER_TEMP\/version-packages\/python\/manifest\.json"/
   );
   assert.equal(field(upload, 'overwrite', 10), 'false');
   assert.equal(field(upload, 'if-no-files-found', 10), 'error');
@@ -568,7 +667,7 @@ function shellTest(name, run) {
   test(name, run);
 }
 
-function bash(source, env = {}) {
+function bash(source, env = {}, options = {}) {
   const result = spawnSync(
     '/usr/bin/env',
     [
@@ -584,7 +683,7 @@ function bash(source, env = {}) {
       '-c',
       source,
     ],
-    { encoding: 'utf8' }
+    { encoding: 'utf8', ...options }
   );
   assert.ifError(result.error);
   assert.equal(result.signal, null, result.stderr);
@@ -733,11 +832,12 @@ shellTest('binary SHA guard fails closed if git cannot resolve HEAD', () => {
 
 shellTest('only the version PR runs macOS cells', () => {
   const run = script(step(setup, 'Choose platform cells'), 'run');
-  const choose = IS_VERSION_PR =>
+  const choose = (IS_VERSION_PR, { hasBinToml = true } = {}) =>
     temporary(dir => {
       const GITHUB_OUTPUT = join(dir, 'output');
       writeFileSync(GITHUB_OUTPUT, '');
-      const result = bash(run, { IS_VERSION_PR, GITHUB_OUTPUT });
+      if (hasBinToml) writeFileSync(join(dir, 'bin.toml'), '');
+      const result = bash(run, { IS_VERSION_PR, GITHUB_OUTPUT }, { cwd: dir });
       assert.equal(result.status, 0, result.stderr);
       const outputs = Object.fromEntries(
         readFileSync(GITHUB_OUTPUT, 'utf8')
@@ -751,6 +851,7 @@ shellTest('only the version PR runs macOS cells', () => {
       return {
         unit: JSON.parse(outputs.unitMatrix).map(cell => cell.runner),
         cli: JSON.parse(outputs.cliUnitRunners),
+        cliUnitStorm: outputs.cliUnitStorm,
       };
     });
   const isMac = runner => runner.startsWith('macos-');
@@ -758,15 +859,18 @@ shellTest('only the version PR runs macOS cells', () => {
   // Merging the version PR releases it, so it runs every platform first.
   const version = choose('true');
   assert.ok(version.unit.some(isMac) && version.unit.some(r => !isMac(r)));
-  assert.deepEqual(version.cli, [
-    'ubuntu-latest',
-    'macos-15',
-    'windows-latest',
-  ]);
+  assert.equal(version.cliUnitStorm, 'true');
+  assert.deepEqual(version.cli, ['macos-15', 'windows-latest']);
 
   const pr = choose('false');
   assert.ok(pr.unit.length && !pr.unit.some(isMac));
-  assert.deepEqual(pr.cli, ['ubuntu-latest', 'windows-latest']);
+  assert.equal(pr.cliUnitStorm, 'true');
+  assert.deepEqual(pr.cli, ['windows-latest']);
+
+  // Un-rebased PRs without bin.toml fall back to ubuntu-latest in cli-unit-test.
+  const unRebasedPr = choose('false', { hasBinToml: false });
+  assert.equal(unRebasedPr.cliUnitStorm, 'false');
+  assert.deepEqual(unRebasedPr.cli, ['ubuntu-latest', 'windows-latest']);
 });
 
 test('the version job keeps its default name, which the candidate validator looks up', () => {

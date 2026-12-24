@@ -5,6 +5,7 @@ import {
   connectLinearAdapter,
   connectLinqAdapter,
   connectNotionAdapter,
+  connectResendAdapter,
   connectSendblueAdapter,
   connectSlackAdapter,
   connectTelegramAdapter,
@@ -311,6 +312,35 @@ describe('Chat SDK adapter config helpers', () => {
       installationId: 'linq-installation',
       subject: { type: 'app' },
     });
+  });
+
+  it('builds Resend config backed by an app-scoped Connect token', async () => {
+    fetchMock.mockResolvedValue(jsonTokenResponse('resend-api-key'));
+
+    const config = connectResendAdapter(
+      'resend/acme-resend',
+      { installationId: 'resend-installation' },
+      { vercelToken: 'vercel_token' }
+    );
+
+    expect(config.webhookVerifier).toEqual(expect.any(Function));
+    expect(config.apiKey).toEqual(expect.any(Function));
+    await expect(resolveToken(config.apiKey)).resolves.toBe('resend-api-key');
+    expectTokenRequest('resend/acme-resend', {
+      installationId: 'resend-installation',
+      subject: { type: 'app' },
+    });
+  });
+
+  it('defaults Resend params to the app subject', async () => {
+    fetchMock.mockResolvedValue(jsonTokenResponse('resend-api-key'));
+
+    const config = connectResendAdapter('resend/acme-resend', undefined, {
+      vercelToken: 'vercel_token',
+    });
+
+    await resolveToken(config.apiKey);
+    expectTokenRequest('resend/acme-resend', { subject: { type: 'app' } });
   });
 
   it('pins the subject to app even when params are omitted', async () => {

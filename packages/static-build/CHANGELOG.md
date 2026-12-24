@@ -1,5 +1,197 @@
 # @vercel/static-build
 
+## 38.0.0
+
+### Patch Changes
+
+- 22e53a8: Parallelize GitHub Actions E2E test suites across and within runners:
+
+  - Harden `test/lib/deployment/` helpers: isolate failure page dumps to unique temp files, coalesce token refresh requests, and add jittered HTTP 429 `Retry-After` backoff for Vercel API requests. Project names stay the fixture directory basename so deployments keep using the existing e2e projects.
+  - Add shared `vitest.e2e.config.mts` (`maxWorkers: 4`, `maxConcurrency: 8`, overridable via `E2E_MAX_WORKERS` / `E2E_MAX_CONCURRENCY`) for I/O-bound remote deployment suites and convert `@vercel/build-utils` and `@vercel/remix-builder` deployment loops to `it.concurrent`.
+  - Split monolithic `internals/cli-core` `test/build-integration/index.test.ts` into 5 thematic test files (7 total) and split `test/dev/integration-{1..9}.test.ts` into 21 balanced files (23 total).
+  - Expand and stripe fixture groups in `@vercel/python`, `@vercel/static-build`, `@vercel/container`, `@vercel-internals/service-topology`, `@vercel/node`, `@vercel/go`, and `@vercel/rust`, and shard `test-e2e-artifacts` suites (`examples`, `@vercel/container`, `@vercel-internals/service-topology`, `@vercel/rust`) via Vitest `--shard` in `utils/chunk-tests.js`.
+  - Start `@vercel/next` builder shards first in the artifact matrix (capped at 75 parallel jobs), and pack Windows `test-build-integration` files into at most 4 jobs per Node version.
+
+- Updated dependencies [22e53a8]
+- Updated dependencies [75c70c6]
+  - @vercel/build-utils@15.14.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.99
+
+## 37.0.0
+
+### Patch Changes
+
+- Updated dependencies [a5dd3aa]
+- Updated dependencies [dcc9399]
+  - @vercel/build-utils@15.13.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.98
+
+## 36.0.1
+
+### Patch Changes
+
+- 49d3052: Fix three causes of failed Windows unit jobs in CI. The `@vercel/backends` tests extract a Lambda with `tar.exe` on Windows, because Git for Windows 2.56.1.2 does not include `unzip`. The `@vercel/static-build` Build Output API tests build a copy of their fixture outside the repository, so they do not run `pnpm install` for the full workspace. The unit job runs its setup actions in sequence.
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+- Updated dependencies [9e9c9e6]
+  - @vercel/build-utils@15.12.1
+  - @vercel/gatsby-plugin-vercel-builder@2.2.97
+  - @vercel/static-config@3.4.5
+
+## 36.0.0
+
+### Patch Changes
+
+- Updated dependencies [247d749]
+- Updated dependencies [ffcf491]
+  - @vercel/build-utils@15.12.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.96
+
+## 35.0.0
+
+### Patch Changes
+
+- Updated dependencies [683841a]
+  - @vercel/build-utils@15.11.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.95
+
+## 34.0.0
+
+### Patch Changes
+
+- Updated dependencies [be58945]
+- Updated dependencies [bfbd4ee]
+- Updated dependencies [b0e7468]
+  - @vercel/build-utils@15.10.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.94
+
+## 33.0.1
+
+### Patch Changes
+
+- b693c20: `vercel deploy` now uploads `.dockerignore` files, so a container build from the CLI applies the same ignore rules as a build from Git. `@vercel/static` and `@vercel/static-build` leave `.dockerignore` and `.containerignore` out of the static files they collect from the project root or an output directory.
+
+## 33.0.0
+
+### Patch Changes
+
+- d4d8d04: Mark where installing dependencies and building start in the build log when the build container sets `VERCEL_BUILD_STEP_MARKERS=1`, so it can split the log into steps.
+- Updated dependencies [d4d8d04]
+  - @vercel/build-utils@15.9.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.93
+
+## 32.0.0
+
+### Patch Changes
+
+- 9fef424: Exclude project root files (such as `.env*`, `.git`, `.vercel`, and `node_modules`) when a nested entrypoint publishes `workPath` as its output directory.
+- Updated dependencies [a2c81d5]
+- Updated dependencies [fe950dd]
+  - @vercel/build-utils@15.8.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.92
+
+## 31.0.0
+
+### Minor Changes
+
+- a05e371: `vc build` now builds the proxy of each service.
+- 04322ca: A `ContainerImage` output can carry its image as an OCI image layout: `image: { type: 'oci-layout', path }` names the layout's directory inside the function, and `files` holds the layout's files. `vercel build` moves those files into the function's directory and writes `image` to the function's `.vc-config.json`. No builder returns a layout yet.
+
+  The CLI also handles a builder that returns a `ContainerImage`: `vercel dev` and a service build that runs in a forked worker restore it, and a queue-backed service keeps its queue subscriptions.
+
+- db4712d: Support excludeFiles in @vercel/static-build.
+
+### Patch Changes
+
+- Updated dependencies [4f832e2]
+- Updated dependencies [04322ca]
+  - @vercel/build-utils@15.7.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.91
+
+## 30.0.0
+
+### Patch Changes
+
+- Updated dependencies [5bb1bbf]
+- Updated dependencies [f64d637]
+  - @vercel/build-utils@15.6.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.90
+
+## 29.0.0
+
+### Patch Changes
+
+- Updated dependencies [200bff2]
+- Updated dependencies [a35a659]
+- Updated dependencies [88289f2]
+  - @vercel/build-utils@15.5.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.89
+
+## 28.0.2
+
+### Patch Changes
+
+- Updated dependencies [f32d550]
+  - @vercel/build-utils@15.4.2
+  - @vercel/gatsby-plugin-vercel-builder@2.2.88
+
+## 28.0.1
+
+### Patch Changes
+
+- Updated dependencies [5101269]
+- Updated dependencies [9d50eb8]
+- Updated dependencies [160d952]
+  - @vercel/build-utils@15.4.1
+  - @vercel/gatsby-plugin-vercel-builder@2.2.87
+
+## 28.0.0
+
+### Patch Changes
+
+- Updated dependencies [4a4ac86]
+- Updated dependencies [d92b1fb]
+- Updated dependencies [598ca10]
+  - @vercel/build-utils@15.4.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.86
+
+## 27.0.0
+
+### Patch Changes
+
+- a995013: Build Dockerfile command schedules as private container services rooted at the schedule's `root`, using existing schedule triggers and Build Output API targets. The service root is the schedule image's build context. Reject top-level `functions` keys that name a command schedule's Dockerfile, and exclude service files from unused-function matching. Keep command schedule sources out of static output like daemon sources, through a new `servicesContext` build meta field. `createStaticPublishFilter` replaces `createDaemonStaticFileFilter` and reads both fields from `meta`. Reject schedule roots and Dockerfiles that resolve outside the project.
+- a7f771b: Prevent a static service from publishing other services' source files. Static publishing now skips files under the roots of the project's other services, for example a backend at `server/` when a static service publishes `.`, and warns which service roots were skipped. Publishing a directory that is another service's root fails the build with `INVALID_SERVICE_ROOT`, asking to set `outputDirectory`.
+- Updated dependencies [a995013]
+- Updated dependencies [e29c83e]
+- Updated dependencies [e9320e2]
+- Updated dependencies [ffeca14]
+- Updated dependencies [a7f771b]
+  - @vercel/build-utils@15.3.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.85
+
+## 26.0.1
+
+### Patch Changes
+
+- Updated dependencies [8e49a01]
+  - @vercel/build-utils@15.2.1
+  - @vercel/gatsby-plugin-vercel-builder@2.2.84
+
+## 26.0.0
+
+### Patch Changes
+
+- Updated dependencies [cd2647b]
+  - @vercel/build-utils@15.2.0
+  - @vercel/gatsby-plugin-vercel-builder@2.2.83
+
+## 25.0.1
+
+### Patch Changes
+
+- Updated dependencies [11a7991]
+  - @vercel/build-utils@15.1.1
+  - @vercel/gatsby-plugin-vercel-builder@2.2.82
+
 ## 25.0.0
 
 ### Patch Changes

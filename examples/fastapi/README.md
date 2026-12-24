@@ -40,6 +40,16 @@ uv sync
 
 ## Running Locally
 
+On macOS or Linux (x64 or arm64), install the standalone [Vercel CLI](https://vercel.com/docs/cli#installing-vercel-cli) with Bash, curl, and tar.
+
+```bash
+curl -fsSL https://vercel.com/setup.sh | bash
+```
+
+On Windows, use `npm i -g vercel@latest` with Node.js 22 or later instead.
+
+Open a new terminal and start the development server.
+
 ```bash
 vercel dev
 ```
@@ -58,7 +68,6 @@ vercel dev
 Deploy your project to Vercel with the following command:
 
 ```bash
-npm install -g vercel
 vercel --prod
 ```
 

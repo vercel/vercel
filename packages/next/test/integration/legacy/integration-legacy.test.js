@@ -11,6 +11,38 @@ const runBuildLambda = createRunBuildLambda(builder);
 
 vi.setConfig({ testTimeout: 360000, hookTimeout: 360000 });
 
+it('preserves perimeters on shared page and API lambdas', async () => {
+  // Force sharedLambdas with functions config to exercise legacy regrouping
+  // and Lambda creation, not just getPageLambdaGroups.
+  const {
+    buildResult: { output, routes },
+  } = await runBuildLambda(
+    path.join(__dirname, '..', 'shared-lambda-perimeter')
+  );
+
+  for (const prefix of ['', 'api/']) {
+    const destinations = new Set();
+    for (const [page, perimeter] of [
+      ['private-a', 'pmtr_0123456789abcdefghijklmnopqr'],
+      ['private-b', 'pmtr_abcdefghijklmnopqr0123456789'],
+      ['public', undefined],
+    ]) {
+      const route = routes.find(
+        route => route.headers?.['x-nextjs-page'] === `/${prefix}${page}`
+      );
+      expect(route).toBeDefined();
+      expect(route.dest).toMatch(
+        prefix ? /^\/__NEXT_API_LAMBDA_/ : /^\/__NEXT_PAGE_LAMBDA_/
+      );
+      const lambda = output[route.dest.slice(1)];
+      expect(lambda.type).toBe('Lambda');
+      expect(lambda.perimeter).toBe(perimeter);
+      destinations.add(route.dest);
+    }
+    expect(destinations.size).toBe(3);
+  }
+});
+
 it('Should build the 404-getstaticprops example', async () => {
   const { buildResult } = await runBuildLambda(
     path.join(__dirname, '..', '404-getstaticprops')

@@ -89,6 +89,7 @@ func dispatchRequest() *http.Request {
 		"Ce-Vssschedulename":   "nightly",
 		"Ce-Vssnamespace":      "default",
 		"Ce-Vssschedulesource": "static",
+		"Ce-Vssexpression":     "0 3 * * *",
 	} {
 		r.Header.Set(name, value)
 	}

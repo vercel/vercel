@@ -7,6 +7,8 @@ import type {
   Deployment,
   DeploymentEventType,
   FetchDispatcher,
+  GetAuthHeaders,
+  RetryAfterWaitInfo,
 } from './types';
 import { checkDeploymentStatus } from './check-deployment-status';
 import { fetchApi, buildFileTree, createDebug, prepareFiles } from './utils';
@@ -29,9 +31,16 @@ export async function* continueDeployment(options: {
   path: string;
   teamId?: string;
   token: string;
+  /**
+   * Builds the auth headers for each API request, retries included. When
+   * unset, requests send `authorization: Bearer <token>`.
+   */
+  getAuthHeaders?: GetAuthHeaders;
   userAgent?: string;
   vercelOutputDir?: string;
   archive?: ArchiveFormat;
+  noRetry?: boolean;
+  onRetryAfterWait?: (info: RetryAfterWaitInfo) => void;
 }): AsyncIterableIterator<{
   type: DeploymentEventType;
   payload: any;
@@ -57,7 +66,7 @@ export async function* continueDeployment(options: {
     };
   }
 
-  const { fileList, warning } = await buildFileTree(
+  const { fileList, warning, referenceWarning } = await buildFileTree(
     options.path,
     { isDirectory: true, prebuilt: true, vercelOutputDir: outputDir },
     debug
@@ -69,6 +78,15 @@ export async function* continueDeployment(options: {
       type: 'warning',
       payload: warning,
       code: 'PREBUILT_FILEPATHMAP_IGNORED',
+    };
+  }
+
+  if (referenceWarning) {
+    debug('Yielding a prebuilt skipped references warning');
+    yield {
+      type: 'warning',
+      payload: referenceWarning,
+      code: 'PREBUILT_REFERENCE_SKIPPED',
     };
   }
 
@@ -102,6 +120,7 @@ export async function* continueDeployment(options: {
     outputDir,
     path: options.path,
     token: options.token,
+    getAuthHeaders: options.getAuthHeaders,
     teamId: options.teamId,
     apiUrl: options.apiUrl,
     userAgent: options.userAgent,
@@ -127,6 +146,7 @@ export async function* continueDeployment(options: {
       debug: options.debug,
       teamId: options.teamId,
       token: options.token,
+      getAuthHeaders: options.getAuthHeaders,
       userAgent: options.userAgent,
       shas: result.missing,
       files,
@@ -146,6 +166,7 @@ export async function* continueDeployment(options: {
       outputDir,
       path: options.path,
       token: options.token,
+      getAuthHeaders: options.getAuthHeaders,
       teamId: options.teamId,
       apiUrl: options.apiUrl,
       userAgent: options.userAgent,
@@ -196,7 +217,10 @@ export async function* continueDeployment(options: {
     path: options.path,
     teamId: options.teamId,
     token: options.token,
+    getAuthHeaders: options.getAuthHeaders,
     userAgent: options.userAgent,
+    noRetry: options.noRetry,
+    onRetryAfterWait: options.onRetryAfterWait,
   });
 }
 
@@ -226,6 +250,7 @@ async function postContinueOnce(options: {
   path: string;
   teamId?: string;
   token: string;
+  getAuthHeaders?: GetAuthHeaders;
   userAgent?: string;
 }): Promise<
   | { type: 'success'; deployment: Deployment }
@@ -256,6 +281,7 @@ async function postContinueOnce(options: {
       apiUrl: options.apiUrl,
       userAgent: options.userAgent,
       dispatcher: options.dispatcher,
+      getAuthHeaders: options.getAuthHeaders,
     },
     options.debug
   );

@@ -1,7 +1,6 @@
 import { createHash } from 'crypto';
 import { extract } from 'tar';
 import execa from 'execa';
-import nodeFetch from 'node-fetch';
 import {
   createWriteStream,
   mkdirp,
@@ -24,7 +23,7 @@ import {
 } from 'path';
 import stringArgv from 'string-argv';
 import { cloneEnv, debug } from '@vercel/build-utils';
-import { pipeline } from 'stream';
+import { pipeline, Readable } from 'stream';
 import { promisify } from 'util';
 import { tmpdir } from 'os';
 import yauzl from 'yauzl-promise';
@@ -194,7 +193,7 @@ export async function getAnalyzedEntrypoint({
   try {
     debug(`Analyzing entrypoint ${entrypoint} with modulePath ${modulePath}`);
     const args = [`-modpath=${modulePath}`, join(workPath, entrypoint)];
-    analyzed = await execa.stdout(bin, args);
+    analyzed = (await execa(bin, args)).stdout;
   } catch (err) {
     console.error(`Failed to parse AST for "${entrypoint}"`);
     throw err;
@@ -242,11 +241,8 @@ export class GoWrapper {
     resolvedVersion: string,
     versionSource: GoVersionSource = { kind: 'default' }
   ) {
-    if (!opts.cwd) {
-      opts.cwd = process.cwd();
-    }
     this.env = env;
-    this.opts = opts;
+    this.opts = { ...opts, cwd: opts.cwd || process.cwd() };
     this.resolvedVersion = resolvedVersion;
     this.versionSource = versionSource;
   }
@@ -309,6 +305,15 @@ export class GoWrapper {
     }
   }
 
+  /** Populate and verify the complete module graph before an offline build. */
+  downloadModules() {
+    return this.execute('mod', 'download', 'all');
+  }
+
+  verifyModules() {
+    return this.execute('mod', 'verify');
+  }
+
   vendor() {
     return this.execute('mod', 'vendor');
   }
@@ -362,6 +367,8 @@ type CreateGoOptions = {
   workPath: string;
   /** Treat the `go` directive as a minimum, as upstream `go` does. */
   preferNewestToolchain?: boolean;
+  /** Minimum toolchain required by a consuming compiler. */
+  minimumVersion?: string;
 };
 
 // `versionMap` is ordered newest-first.
@@ -429,7 +436,7 @@ export async function findGoWorkPath(
   return findFileInAncestors(startDir, stopDir, 'go.work');
 }
 
-function compareGoVersions(left: string, right: string): number {
+export function compareGoVersions(left: string, right: string): number {
   const leftParts = left.split('.').map(part => parseInt(part, 10));
   const rightParts = right.split('.').map(part => parseInt(part, 10));
 
@@ -525,6 +532,7 @@ export async function createGo({
   opts = {},
   workPath,
   preferNewestToolchain = false,
+  minimumVersion,
 }: CreateGoOptions): Promise<GoWrapper> {
   const preferred = await resolvePreferredGoVersion({
     modulePath,
@@ -532,9 +540,22 @@ export async function createGo({
   });
   const goPreferredVersion = preferred?.versions;
 
-  const goSelectedVersion = selectGoVersion(goPreferredVersion, {
+  let goSelectedVersion = selectGoVersion(goPreferredVersion, {
     preferNewestToolchain,
   });
+
+  if (
+    minimumVersion &&
+    compareGoVersions(goSelectedVersion, minimumVersion) < 0
+  ) {
+    if (goPreferredVersion?.toolchain) {
+      throw new Error(
+        `Go ${goSelectedVersion} is pinned by ${preferred?.file}; this compiler requires Go ${minimumVersion} or newer.`
+      );
+    }
+    const minimumMinor = minimumVersion.split('.').slice(0, 2).join('.');
+    goSelectedVersion = versionMap.get(minimumMinor) || minimumVersion;
+  }
 
   let versionSource: GoVersionSource = { kind: 'default' };
   if (preferred && preferred.versions.toolchain === goSelectedVersion) {
@@ -692,11 +713,12 @@ export async function createGo({
 async function download({ dest, version }: { dest: string; version: string }) {
   const { filename, url } = getGoUrl(version);
   console.log(`Downloading go: ${url}`);
-  const res = await nodeFetch(url);
+  const res = await fetch(url);
 
-  if (!res.ok) {
+  if (!res.ok || !res.body) {
     throw new Error(`Failed to download: ${url} (${res.status})`);
   }
+  const body = Readable.fromWeb(res.body);
 
   const tmpSuffix = `${process.pid}-${Math.random().toString(36).slice(2)}`;
   const tmpDest = `${dest}.tmp-${tmpSuffix}`;
@@ -707,7 +729,7 @@ async function download({ dest, version }: { dest: string; version: string }) {
     if (/\.zip$/.test(filename)) {
       const zipFile = join(tmpdir(), `${tmpSuffix}-${filename}`);
       try {
-        await streamPipeline(res.body, createWriteStream(zipFile));
+        await streamPipeline(body, createWriteStream(zipFile));
         const zip = await yauzl.open(zipFile);
         let entry = await zip.readEntry();
         while (entry) {
@@ -735,7 +757,7 @@ async function download({ dest, version }: { dest: string; version: string }) {
       }
     } else {
       await new Promise((resolve, reject) => {
-        res.body
+        body
           .on('error', reject)
           .pipe(extract({ cwd: tmpDest, strip: 1 }))
           .on('error', reject)

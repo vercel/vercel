@@ -274,7 +274,10 @@ describe('prepareCache', () => {
       throw error;
     };
     if (operation === 'copy') vi.mocked(copy).mockImplementationOnce(fail);
-    else vi.mocked(rename).mockImplementationOnce(fail);
+    else
+      vi.mocked(
+        rename as (source: string, destination: string) => Promise<void>
+      ).mockImplementationOnce(fail);
 
     const results = await Promise.allSettled([
       prepareCache(options({ workPath: serviceRoot })),

@@ -80,6 +80,18 @@ export function delay(ms: number): Promise<void> {
 }
 
 /**
+ * Waits for every task before throwing the first failure, so no task is still
+ * writing into a directory when the caller's cleanup removes it.
+ */
+export async function settleAll(tasks: Promise<unknown>[]): Promise<void> {
+  for (const task of await Promise.allSettled(tasks)) {
+    if (task.status === 'rejected') {
+      throw task.reason;
+    }
+  }
+}
+
+/**
  * Run `fn` inside a child span of `parent` so the container build flow is
  * traceable in the build container. When tracing is disabled (no parent span,
  * e.g. some local invocations) `fn` runs directly.
@@ -103,6 +115,19 @@ export function toTag(value: unknown): string {
 
 export function readString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+/**
+ * The Dockerfile stage to build (`--target`): the daemon's for daemon builds,
+ * otherwise the service's. `undefined` builds the last stage.
+ */
+export function resolveBuildTarget(config: {
+  buildTarget?: unknown;
+  daemon?: { buildTarget?: unknown };
+}): string | undefined {
+  return readString(
+    config.daemon ? config.daemon.buildTarget : config.buildTarget
+  );
 }
 
 /** Recognize explicit Dockerfile/Containerfile paths, with the name anywhere in the basename. */
@@ -161,12 +186,16 @@ export function run(
     input?: string;
     quiet?: boolean;
     env?: NodeJS.ProcessEnv;
+    uid?: number;
+    gid?: number;
   } = {}
 ): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {
       cwd: opts.cwd,
       env: opts.env,
+      ...(opts.uid !== undefined && { uid: opts.uid }),
+      ...(opts.gid !== undefined && { gid: opts.gid }),
       stdio: [opts.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     });
 
@@ -249,6 +278,40 @@ export function extractField(text: string, label: string): string | undefined {
  */
 export function isBuildContainer(): boolean {
   return Boolean(readString(process.env.VERCEL_BUILD_IMAGE));
+}
+
+const DEFAULT_API_URL = 'https://api.vercel.com';
+export const DEFAULT_VCR_REGISTRY = 'vcr.vercel.com';
+
+function isVercelHostname(hostname: string): boolean {
+  return hostname === 'vercel.com' || hostname.endsWith('.vercel.com');
+}
+
+// Project build settings can set VERCEL_API_URL; keep credentials on Vercel.
+export function resolveApiUrl(): string {
+  const configured = readString(process.env.VERCEL_API_URL);
+  if (!configured) return DEFAULT_API_URL;
+  let url: URL | undefined;
+  try {
+    url = new URL(configured);
+  } catch {
+    url = undefined;
+  }
+  if (url && url.protocol === 'https:' && isVercelHostname(url.hostname)) {
+    return url.origin;
+  }
+  debug(`ignoring VERCEL_API_URL "${configured}"`);
+  return DEFAULT_API_URL;
+}
+
+export function resolveVcrRegistry(): string {
+  const configured = readString(process.env.VERCEL_VCR_REGISTRY);
+  if (!configured) return DEFAULT_VCR_REGISTRY;
+  if (/^[a-z0-9.-]+$/i.test(configured) && isVercelHostname(configured)) {
+    return configured;
+  }
+  debug(`ignoring VERCEL_VCR_REGISTRY "${configured}"`);
+  return DEFAULT_VCR_REGISTRY;
 }
 
 /**

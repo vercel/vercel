@@ -75,6 +75,7 @@ export default function buildCreateDeployment() {
       fileList,
       filesMap: files,
       warning,
+      referenceWarning,
     } = await collectDeploymentFiles(path, clientOptions, debug);
 
     if (warning) {
@@ -83,6 +84,15 @@ export default function buildCreateDeployment() {
         type: 'warning',
         payload: warning,
         code: 'PREBUILT_FILEPATHMAP_IGNORED',
+      };
+    }
+
+    if (referenceWarning) {
+      debug('Yielding a prebuilt skipped references warning');
+      yield {
+        type: 'warning',
+        payload: referenceWarning,
+        code: 'PREBUILT_REFERENCE_SKIPPED',
       };
     }
 

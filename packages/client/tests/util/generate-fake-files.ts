@@ -1,4 +1,4 @@
-// Mostly from packages/cli/test/helpers/setup-unit-fixture.ts
+// Mostly from internals/cli-core/test/helpers/setup-unit-fixture.ts
 
 import path from 'path';
 import fs from 'fs-extra';

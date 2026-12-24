@@ -18,6 +18,7 @@ import {
   File,
   FlagDefinitions,
   Chain,
+  PrerenderExperimentalBypassFor,
   PrerenderInitialMetadata,
 } from '@vercel/build-utils';
 import { NodeFileTraceReasons } from '@vercel/nft';
@@ -1240,7 +1241,7 @@ export type NextPrerenderedRoutes = {
       srcRoute: string | null;
       initialStatus?: number;
       initialHeaders?: Record<string, string>;
-      experimentalBypassFor?: HasField;
+      experimentalBypassFor?: PrerenderExperimentalBypassFor;
       renderingMode: RenderingMode;
       allowHeader: string[] | undefined;
     };
@@ -1256,7 +1257,7 @@ export type NextPrerenderedRoutes = {
       dataRouteRegex: string | null;
       prefetchDataRoute?: string | null;
       prefetchDataRouteRegex?: string | null;
-      experimentalBypassFor?: HasField;
+      experimentalBypassFor?: PrerenderExperimentalBypassFor;
       renderingMode: RenderingMode;
       allowHeader: string[] | undefined;
     };
@@ -1277,7 +1278,7 @@ export type NextPrerenderedRoutes = {
       dataRouteRegex: string | null;
       prefetchDataRoute?: string | null;
       prefetchDataRouteRegex?: string | null;
-      experimentalBypassFor?: HasField;
+      experimentalBypassFor?: PrerenderExperimentalBypassFor;
       renderingMode: RenderingMode;
       allowHeader: string[] | undefined;
     };
@@ -1295,7 +1296,7 @@ export type NextPrerenderedRoutes = {
       dataRouteRegex: string | null;
       prefetchDataRoute: string | null | undefined;
       prefetchDataRouteRegex: string | null | undefined;
-      experimentalBypassFor?: HasField;
+      experimentalBypassFor?: PrerenderExperimentalBypassFor;
       renderingMode: RenderingMode;
       allowHeader: string[] | undefined;
     };
@@ -1497,7 +1498,7 @@ export async function getPrerenderManifest(
             prefetchDataRoute: string | null | undefined;
             initialStatus?: number;
             initialHeaders?: Record<string, string>;
-            experimentalBypassFor?: HasField;
+            experimentalBypassFor?: PrerenderExperimentalBypassFor;
             experimentalPPR?: boolean;
             renderingMode?: RenderingMode;
             allowHeader?: string[];
@@ -1517,7 +1518,7 @@ export async function getPrerenderManifest(
             dataRouteRegex: string | null;
             prefetchDataRoute: string | null | undefined;
             prefetchDataRouteRegex: string | null | undefined;
-            experimentalBypassFor?: HasField;
+            experimentalBypassFor?: PrerenderExperimentalBypassFor;
             experimentalPPR?: boolean;
             renderingMode?: RenderingMode;
             allowHeader?: string[];
@@ -1620,7 +1621,7 @@ export async function getPrerenderManifest(
         let initialExpireSeconds: undefined | number;
         let initialStatus: undefined | number;
         let initialHeaders: undefined | Record<string, string>;
-        let experimentalBypassFor: undefined | HasField;
+        let experimentalBypassFor: undefined | PrerenderExperimentalBypassFor;
         let prefetchDataRoute: undefined | string | null;
         let allowHeader: undefined | string[];
         let renderingMode: RenderingMode;
@@ -1665,7 +1666,7 @@ export async function getPrerenderManifest(
       lazyRoutes.forEach(lazyRoute => {
         const { routeRegex, fallback, dataRoute, dataRouteRegex } =
           manifest.dynamicRoutes[lazyRoute];
-        let experimentalBypassFor: undefined | HasField;
+        let experimentalBypassFor: undefined | PrerenderExperimentalBypassFor;
         let prefetchDataRoute: undefined | string | null;
         let prefetchDataRouteRegex: undefined | string | null;
         let fallbackStatus: undefined | number;
@@ -1806,11 +1807,13 @@ async function getSourceFilePathFromPage({
   page,
   pageExtensions,
   nextVersion,
+  pageTypes = ['pages', 'app'],
 }: {
   workPath: string;
   page: string;
   pageExtensions?: ReadonlyArray<string>;
   nextVersion?: string;
+  pageTypes?: ReadonlyArray<'pages' | 'app'>;
 }) {
   const usesSrcDir = await usesSrcDirectory(workPath);
   const extensionsToTry = pageExtensions || ['js', 'jsx', 'ts', 'tsx'];
@@ -1827,7 +1830,7 @@ async function getSourceFilePathFromPage({
       // middleware/proxy is not nested in pages/app
       ...(pageToCheck === 'middleware' || pageToCheck === 'proxy'
         ? ['']
-        : ['pages', 'app']),
+        : pageTypes),
     ]) {
       let fsPath = path.join(workPath, pageType, pageToCheck);
       if (usesSrcDir) {
@@ -1965,6 +1968,7 @@ export type LambdaGroup = {
   regions?: string[];
   functionFailoverRegions?: string[];
   supportsCancellation?: boolean;
+  perimeter?: string;
   isAppRouter?: boolean;
   isAppRouteHandler?: boolean;
   isStreaming?: boolean;
@@ -2058,6 +2062,7 @@ export async function getPageLambdaGroups({
       functionFailoverRegions?: string[];
       experimentalTriggers?: NodejsLambda['experimentalTriggers'];
       supportsCancellation?: boolean;
+      perimeter?: string;
     } = {};
 
     if (
@@ -2187,7 +2192,8 @@ export async function getPageLambdaGroups({
             group.isExperimentalPPR === isExperimentalPPR &&
             JSON.stringify(group.experimentalTriggers) ===
               JSON.stringify(opts.experimentalTriggers) &&
-            group.supportsCancellation === opts.supportsCancellation;
+            group.supportsCancellation === opts.supportsCancellation &&
+            group.perimeter === opts.perimeter;
 
           if (matches) {
             let newTracedFilesUncompressedSize =
@@ -2233,6 +2239,7 @@ export async function getPageLambdaGroups({
         pseudoLayer: Object.assign({}, initialPseudoLayer.pseudoLayer),
         experimentalTriggers: opts.experimentalTriggers,
         supportsCancellation: opts.supportsCancellation,
+        perimeter: opts.perimeter,
       };
       groups.push(newGroup);
       matchingGroup = newGroup;
@@ -2686,7 +2693,7 @@ export const onPrerenderRoute =
     let prefetchDataRoute: string | null | undefined;
     let initialStatus: number | undefined;
     let initialHeaders: Record<string, string> | undefined;
-    let experimentalBypassFor: HasField | undefined;
+    let experimentalBypassFor: PrerenderExperimentalBypassFor | undefined;
     let renderingMode: RenderingMode;
     let allowHeader: string[] | undefined;
     // Next.js' own description of what it prerendered, read off the manifest
@@ -4190,7 +4197,63 @@ export async function getNodeMiddleware({
   };
 }
 
+function hasPerimeterFunctionConfig(config: Config | undefined): boolean {
+  return Object.values(config?.functions ?? {}).some(
+    fn => fn.perimeter !== undefined
+  );
+}
+
+function getEdgeFunctionSourcePage(
+  type: 'middleware' | 'function',
+  name: string
+): { page: string; pageTypes?: ['pages' | 'app'] } | undefined {
+  if (type === 'middleware') {
+    return { page: 'middleware' };
+  }
+  const match = /^(pages|app)(\/.+)$/.exec(name);
+  return match
+    ? { page: match[2], pageTypes: [match[1] as 'pages' | 'app'] }
+    : undefined;
+}
+
+async function getEdgeFunctionPerimeter({
+  config,
+  entryPath,
+  name,
+  nextVersion,
+  pageExtensions,
+  type,
+}: {
+  config: Config;
+  entryPath: string;
+  name: string;
+  nextVersion: string;
+  pageExtensions?: ReadonlyArray<string>;
+  type: 'middleware' | 'function';
+}): Promise<string | undefined> {
+  const sourcePage = getEdgeFunctionSourcePage(type, name);
+  if (sourcePage === undefined) {
+    return undefined;
+  }
+  const sourceFile = await getSourceFilePathFromPage({
+    workPath: entryPath,
+    page: sourcePage.page,
+    pageExtensions,
+    nextVersion,
+    pageTypes: sourcePage.pageTypes,
+  });
+  if (!sourceFile) {
+    return undefined;
+  }
+  const { perimeter } = await getLambdaOptionsFromFunction({
+    sourceFile,
+    config,
+  });
+  return perimeter;
+}
+
 export async function getMiddlewareBundle({
+  config,
   entryPath,
   outputDirectory,
   routesManifest,
@@ -4198,6 +4261,7 @@ export async function getMiddlewareBundle({
   prerenderBypassToken,
   nextVersion,
   appPathRoutesManifest,
+  pageExtensions,
 }: {
   config: Config;
   entryPath: string;
@@ -4207,6 +4271,7 @@ export async function getMiddlewareBundle({
   isCorrectMiddlewareOrder: boolean;
   nextVersion: string;
   appPathRoutesManifest: Record<string, string>;
+  pageExtensions?: ReadonlyArray<string>;
 }): Promise<{
   staticRoutes: Route[];
   dynamicRouteMap: ReadonlyMap<string, RouteWithSrc>;
@@ -4237,9 +4302,20 @@ export async function getMiddlewareBundle({
   ];
 
   if (middlewareManifest && sortedFunctions.length > 0) {
+    const hasPerimeters = hasPerimeterFunctionConfig(config);
     const workerConfigs = await Promise.all(
       sortedFunctions.map(async ({ key, edgeFunction, type }) => {
         try {
+          const perimeter = hasPerimeters
+            ? await getEdgeFunctionPerimeter({
+                config,
+                entryPath,
+                name: edgeFunction.name,
+                nextVersion,
+                pageExtensions,
+                type,
+              })
+            : undefined;
           const wrappedModuleSource = await getNextjsEdgeFunctionSource(
             edgeFunction.files,
             {
@@ -4335,6 +4411,7 @@ export async function getMiddlewareBundle({
                   version: nextVersion,
                 },
                 environment: edgeFunction.env,
+                perimeter,
               });
             })(),
             routeMatchers: getRouteMatchers(edgeFunction, routesManifest),

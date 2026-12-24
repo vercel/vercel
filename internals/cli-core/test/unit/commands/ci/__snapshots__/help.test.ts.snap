@@ -1,0 +1,294 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`ci help > documents disable at 40 columns 1`] = `
+"▲ vercel ci disable [options]
+Disable Vercel CI for the current
+repository. The repository must be
+connected to a project on the current
+team
+
+Options:
+  --json
+    Output as JSON
+  --remote <NAME>
+    Git remote to disable Vercel CI for
+    (default: the only remote; prompts
+    when multiple exist). Required with
+    multiple remotes in non-interactive
+    mode
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Disable Vercel CI for the current
+  repository
+    vercel ci disable
+
+  Disable Vercel CI for a repository on
+  another team
+    vercel ci disable --scope <TEAM>
+
+  Disable Vercel CI for a specific Git
+  remote without prompts
+    vercel ci disable --remote upstream --non-interactive
+"
+`;
+
+exports[`ci help > documents disable at 80 columns 1`] = `
+"▲ vercel ci disable [options]
+Disable Vercel CI for the current repository. The repository must be connected
+to a project on the current team
+
+Options:
+  --json           Output as JSON
+  --remote <NAME>  Git remote to disable Vercel CI for (default: the only
+                   remote; prompts when multiple exist). Required with multiple
+                   remotes in non-interactive mode
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Disable Vercel CI for the current repository
+    vercel ci disable
+
+  Disable Vercel CI for a repository on another team
+    vercel ci disable --scope <TEAM>
+
+  Disable Vercel CI for a specific Git remote without prompts
+    vercel ci disable --remote upstream --non-interactive
+"
+`;
+
+exports[`ci help > documents disable at 120 columns 1`] = `
+"▲ vercel ci disable [options]
+Disable Vercel CI for the current repository. The repository must be connected to a project on the current team
+
+Options:
+  --json           Output as JSON
+  --remote <NAME>  Git remote to disable Vercel CI for (default: the only remote; prompts when multiple exist). Required
+                   with multiple remotes in non-interactive mode
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Disable Vercel CI for the current repository
+    vercel ci disable
+
+  Disable Vercel CI for a repository on another team
+    vercel ci disable --scope <TEAM>
+
+  Disable Vercel CI for a specific Git remote without prompts
+    vercel ci disable --remote upstream --non-interactive
+"
+`;
+
+exports[`ci help > documents env 'add' 1`] = `
+"▲ vercel ci env add <name> [options]
+Add an environment variable to the Vercel CI runs of the current repository
+
+Options:
+  --json           Output as JSON
+  --remote <NAME>  Git remote of the repository (default: the only remote;
+                   prompts when multiple exist). Required with multiple remotes
+                   in non-interactive mode
+  --type <TYPE>    Store the variable as \`secret\` (write-only) or \`config\`
+                   (readable through the API) (default: secret)
+  --value <VALUE>  Value of the variable; pass \`-\` to read it from stdin.
+                   Prompts when omitted
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Add a Secret (prompts for the value)
+    vercel ci env add API_TOKEN
+
+  Add a Secret from a file
+    vercel ci env add API_TOKEN --value - < <file>
+
+  Add a Config variable
+    vercel ci env add API_URL --type config --value https://api.example.com
+"
+`;
+
+exports[`ci help > documents env 'list' 1`] = `
+"▲ vercel ci env list [options]
+List the environment variables Vercel CI runs use for the current repository.
+Values are never shown
+
+Options:
+  --json           Output as JSON
+  --remote <NAME>  Git remote of the repository (default: the only remote;
+                   prompts when multiple exist). Required with multiple remotes
+                   in non-interactive mode
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  List the Vercel CI environment variables of the current repository
+    vercel ci env list
+
+  List them as JSON
+    vercel ci env list --json
+"
+`;
+
+exports[`ci help > documents env 'remove' 1`] = `
+"▲ vercel ci env remove <name> [options]
+Remove an environment variable from the Vercel CI runs of the current repository
+
+Options:
+  --confirm-name <NAME>  Approve the removal by naming the variable
+  --json                 Output as JSON
+  --remote <NAME>        Git remote of the repository (default: the only remote;
+                         prompts when multiple exist). Required with multiple
+                         remotes in non-interactive mode
+  -y, --yes              Deprecated: use --confirm-name. Agents can't approve
+                         with --yes
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Remove a variable
+    vercel ci env remove API_TOKEN
+
+  Remove a variable without a prompt, once a person approves
+    vercel ci env remove API_TOKEN --confirm-name API_TOKEN
+"
+`;
+
+exports[`ci help > documents env 'update' 1`] = `
+"▲ vercel ci env update <name> [options]
+Replace the value of a Vercel CI environment variable of the current repository
+
+Options:
+  --json           Output as JSON
+  --remote <NAME>  Git remote of the repository (default: the only remote;
+                   prompts when multiple exist). Required with multiple remotes
+                   in non-interactive mode
+  --value <VALUE>  Value of the variable; pass \`-\` to read it from stdin.
+                   Prompts when omitted
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Replace a value (prompts for the new value)
+    vercel ci env update API_TOKEN
+
+  Replace a value from a file
+    vercel ci env update API_TOKEN --value - < <file>
+"
+`;
+
+exports[`ci help > lists disable at 40 columns 1`] = `
+"▲ vercel ci <command>
+Inspect Vercel CI and rerun runs
+
+Commands:
+  enable
+    Enable Vercel CI for the current
+    repository. The repository must be
+    connected to a project on the
+    current team
+  disable
+    Disable Vercel CI for the current
+    repository. The repository must be
+    connected to a project on the
+    current team
+  list
+    List Vercel CI runs for the current
+    repository
+  inspect [run]
+    Show the jobs and tasks of a Vercel
+    CI run (default: the run for the
+    current commit)
+  logs [run]
+    Show task logs for a Vercel CI run,
+    or its setup log if setup failed
+    (default: the run for the current
+    commit)
+  grep <text>
+    Search the task and setup logs of
+    recent Vercel CI runs for the
+    current repository (default: the
+    last 20 runs on the current branch)
+  rerun [run]
+    Start a new attempt of a finished
+    Vercel CI run (default: a failed run
+    for the current commit; succeeded or
+    skipped runs require a run ID)
+  env
+    Manage the environment variables
+    Vercel CI runs use for the current
+    repository
+
+Global Options: See \`vercel --help\`
+"
+`;
+
+exports[`ci help > lists disable at 80 columns 1`] = `
+"▲ vercel ci <command>
+Inspect Vercel CI and rerun runs
+
+Commands:
+  enable         Enable Vercel CI for the current repository. The repository
+                 must be connected to a project on the current team
+  disable        Disable Vercel CI for the current repository. The repository
+                 must be connected to a project on the current team
+  list           List Vercel CI runs for the current repository
+  inspect [run]  Show the jobs and tasks of a Vercel CI run (default: the run
+                 for the current commit)
+  logs [run]     Show task logs for a Vercel CI run, or its setup log if setup
+                 failed (default: the run for the current commit)
+  grep <text>    Search the task and setup logs of recent Vercel CI runs for the
+                 current repository (default: the last 20 runs on the current
+                 branch)
+  rerun [run]    Start a new attempt of a finished Vercel CI run (default: a
+                 failed run for the current commit; succeeded or skipped runs
+                 require a run ID)
+  env            Manage the environment variables Vercel CI runs use for the
+                 current repository
+
+Global Options: See \`vercel --help\`
+"
+`;
+
+exports[`ci help > lists disable at 120 columns 1`] = `
+"▲ vercel ci <command>
+Inspect Vercel CI and rerun runs
+
+Commands:
+  enable         Enable Vercel CI for the current repository. The repository must be connected to a project on the
+                 current team
+  disable        Disable Vercel CI for the current repository. The repository must be connected to a project on the
+                 current team
+  list           List Vercel CI runs for the current repository
+  inspect [run]  Show the jobs and tasks of a Vercel CI run (default: the run for the current commit)
+  logs [run]     Show task logs for a Vercel CI run, or its setup log if setup failed (default: the run for the current
+                 commit)
+  grep <text>    Search the task and setup logs of recent Vercel CI runs for the current repository (default: the last
+                 20 runs on the current branch)
+  rerun [run]    Start a new attempt of a finished Vercel CI run (default: a failed run for the current commit;
+                 succeeded or skipped runs require a run ID)
+  env            Manage the environment variables Vercel CI runs use for the current repository
+
+Global Options: See \`vercel --help\`
+"
+`;
+
+exports[`ci help > lists the env subcommands 1`] = `
+"▲ vercel ci env <command>
+Manage the environment variables Vercel CI runs use for the current repository
+
+Commands:
+  list           List the environment variables Vercel CI runs use for the
+                 current repository. Values are never shown
+  add <name>     Add an environment variable to the Vercel CI runs of the
+                 current repository
+  update <name>  Replace the value of a Vercel CI environment variable of the
+                 current repository
+  remove <name>  Remove an environment variable from the Vercel CI runs of the
+                 current repository
+
+Global Options: See \`vercel --help\`
+"
+`;

@@ -23,9 +23,10 @@ import {
   PackageJson,
   PrepareCache,
   glob,
-  createDaemonStaticFileFilter,
+  createStaticPublishFilter,
   download,
   execCommand,
+  markBuildStep,
   spawnCommand,
   runNpmInstall,
   getEnvForPackageManager,
@@ -49,6 +50,11 @@ import {
   getInstalledPackageVersion,
   defaultCachePathGlob,
 } from '@vercel/build-utils';
+import {
+  CONTAINER_IGNORE_FILES,
+  createExcludeFilesMatcher,
+  STATIC_EXCLUDED_FILES,
+} from '@vercel-internals/builder-orchestration/static-builder';
 import type { Route, RouteWithSrc } from '@vercel/routing-utils';
 import * as BuildOutputV1 from './utils/build-output-v1';
 import * as BuildOutputV2 from './utils/build-output-v2';
@@ -557,6 +563,7 @@ export const build: BuildV2 = async ({
       let hasPrintedInstall = false;
       const printInstall = () => {
         if (!hasPrintedInstall) {
+          markBuildStep('INSTALLING_DEPENDENCIES');
           console.log('Installing dependencies...');
           hasPrintedInstall = true;
         }
@@ -574,6 +581,7 @@ export const build: BuildV2 = async ({
         isNpmInstall = true;
       } else if (typeof installCommand === 'string') {
         if (installCommand.trim()) {
+          markBuildStep('INSTALLING_DEPENDENCIES');
           console.log(`Running "install" command: \`${installCommand}\`...`);
           await execCommand(installCommand, {
             env: spawnEnv,
@@ -786,6 +794,9 @@ export const build: BuildV2 = async ({
       if (buildCommand) {
         debug(`Executing "${buildCommand}"`);
       }
+      if (typeof buildCommand === 'string') {
+        markBuildStep('BUILDING');
+      }
 
       try {
         const found =
@@ -884,28 +895,14 @@ export const build: BuildV2 = async ({
           routes.push(...frameworkRoutes);
         }
 
-        let ignore: string[] = [];
-        if (config.outputDirectory === '.' || config.distDir === '.') {
-          ignore = [
-            '.env',
-            '.env.*',
-            '.git/**',
-            '.vercel/**',
-            'node_modules/**',
-            'yarn.lock',
-            'package-lock.json',
-            'pnpm-lock.yaml',
-            'package.json',
-            '.vercel_build_output',
-          ];
-          debug(`Using ignore: ${JSON.stringify(ignore)}`);
-        }
         output = await collectStaticFiles(
           distPath,
+          entrypointDir,
           meta,
           mountpoint,
-          ignore,
-          service?.name
+          service?.name,
+          config.excludeFiles,
+          workPath
         );
         Object.assign(output, extraOutputs.functions);
       }
@@ -921,10 +918,13 @@ export const build: BuildV2 = async ({
 
     const output = await collectStaticFiles(
       distPath,
+      entrypointDir,
       meta,
       mountpoint,
-      [],
-      service?.name
+      service?.name,
+      // The build script is a source file, so never publish it.
+      [...[config.excludeFiles ?? []].flat(), entrypoint],
+      workPath
     );
 
     return {
@@ -942,27 +942,76 @@ export const build: BuildV2 = async ({
   throw new Error(message);
 };
 
-// Keep daemon sources out of automatically collected assets.
-async function collectStaticFiles(
-  distPath: string,
-  meta: BuildOptions['meta'],
-  mountpoint: string,
-  ignore: string[] = [],
-  serviceName?: string
-): Promise<Files> {
-  if (!meta?.daemonContext)
-    return glob('**', { cwd: distPath, ignore }, mountpoint);
-  const canPublish = await createDaemonStaticFileFilter({
-    context: meta.daemonContext,
-    publishPath: distPath,
-    serviceName,
-  });
-  const output = await glob('**', { cwd: distPath, ignore }, mountpoint);
+/** Removes files matching `excludeFiles`, relative to `workPath` like `@vercel/static`. */
+function removeExcludedFiles(
+  output: Files,
+  excludeFiles: Config['excludeFiles'],
+  workPath: string
+): Files {
+  const isExcluded = createExcludeFilesMatcher(excludeFiles);
   for (const [name, file] of Object.entries(output)) {
-    if (file.type === 'FileFsRef' && !(await canPublish(file.fsPath))) {
+    if (
+      file.type === 'FileFsRef' &&
+      isExcluded(path.relative(workPath, file.fsPath).split(path.sep).join('/'))
+    ) {
       delete output[name];
     }
   }
+  return output;
+}
+
+// Keep daemon sources, command schedule sources, other services' sources, and
+// `excludeFiles` out of automatically collected assets. When the output
+// directory is the source or project root (eg. `.` or `./`), also keep out
+// project files. Container ignore files are never published.
+async function collectStaticFiles(
+  distPath: string,
+  sourceRoot: string,
+  meta: BuildOptions['meta'],
+  mountpoint: string,
+  serviceName: string | undefined,
+  excludeFiles: Config['excludeFiles'],
+  workPath: string
+): Promise<Files> {
+  const resolvedDistPath = path.resolve(distPath);
+  const publishingRoot = [workPath, sourceRoot].some(
+    rootPath => path.resolve(rootPath) === resolvedDistPath
+  );
+  const ignore = publishingRoot
+    ? STATIC_EXCLUDED_FILES
+    : CONTAINER_IGNORE_FILES;
+  debug(`Using ignore: ${JSON.stringify(ignore)}`);
+  if (!meta?.daemonContext && !meta?.servicesContext)
+    return removeExcludedFiles(
+      await glob('**', { cwd: distPath, ignore }, mountpoint),
+      excludeFiles,
+      workPath
+    );
+  const filter = await createStaticPublishFilter({
+    meta,
+    publishPath: distPath,
+    serviceName,
+  });
+  // Skip walking protected roots, then check every file for symlinks into them.
+  const output = removeExcludedFiles(
+    await glob(
+      '**',
+      { cwd: distPath, ignore: [...ignore, ...filter.getIgnorePatterns()] },
+      mountpoint
+    ),
+    excludeFiles,
+    workPath
+  );
+  const entries = Object.entries(output);
+  const publishable = await Promise.all(
+    entries.map(
+      ([, file]) => file.type !== 'FileFsRef' || filter.canPublish(file.fsPath)
+    )
+  );
+  entries.forEach(([name], i) => {
+    if (!publishable[i]) delete output[name];
+  });
+  filter.report({ published: Object.keys(output).length });
   return output;
 }
 

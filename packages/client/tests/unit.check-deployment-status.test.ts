@@ -126,6 +126,245 @@ describe('checkDeploymentStatus()', () => {
       expect(sleep).toHaveBeenCalledWith(8_000);
       expect(mockFetch).toHaveBeenCalledTimes(5);
     });
+
+    it('invokes onRetryAfterWait on 429 and 503 with Retry-After, not on 500', async () => {
+      const onRetryAfterWait = vi.fn();
+      mockFetch
+        .mockResolvedValueOnce(mockResponse(429, {}, { 'retry-after': '10' }))
+        .mockResolvedValueOnce(mockResponse(503, {}, { 'retry-after': '12' }))
+        .mockResolvedValueOnce(mockResponse(500, {}))
+        .mockResolvedValueOnce(
+          mockResponse(200, {
+            ...mockDeployment(),
+            readyState: 'READY',
+          })
+        );
+
+      const iterator = checkDeploymentStatus(mockDeployment(), {
+        ...mockClientOptions(),
+        onRetryAfterWait,
+      });
+      const result = await iterator.next();
+
+      expect(result.value).toEqual({
+        type: 'ready',
+        payload: expect.objectContaining({ readyState: 'READY' }),
+      });
+      expect(onRetryAfterWait).toHaveBeenCalledTimes(2);
+      expect(onRetryAfterWait).toHaveBeenNthCalledWith(1, {
+        status: 429,
+        waitMs: 13_000,
+        retryAfterMs: 10_000,
+        attempt: 1,
+        maxRetries: 4,
+      });
+      expect(onRetryAfterWait).toHaveBeenNthCalledWith(2, {
+        status: 503,
+        waitMs: 15_000,
+        retryAfterMs: 12_000,
+        attempt: 2,
+        maxRetries: 4,
+      });
+    });
+
+    it('fails immediately on 429 without sleeping when noRetry is true', async () => {
+      const onRetryAfterWait = vi.fn();
+      mockFetch.mockResolvedValueOnce(
+        mockResponse(
+          429,
+          { error: { code: 'rate_limited', message: 'Too many requests' } },
+          { 'retry-after': '60' }
+        )
+      );
+
+      const iterator = checkDeploymentStatus(mockDeployment(), {
+        ...mockClientOptions(),
+        noRetry: true,
+        onRetryAfterWait,
+      });
+      const result = await iterator.next();
+
+      expect(result.value).toEqual({
+        type: 'error',
+        payload: expect.objectContaining({
+          code: 'deployment_status_unavailable',
+          deploymentId: 'dpl_123',
+          message:
+            "Could not confirm the status of deployment dpl_123 because the Vercel API rate-limited the request. The deployment may still complete. Run 'vercel inspect dpl_123' to check its status.",
+        }),
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+      expect(onRetryAfterWait).not.toHaveBeenCalled();
+    });
+
+    it('reports deployment_status_unavailable when 429 retries are exhausted', async () => {
+      mockFetch.mockResolvedValue(
+        mockResponse(
+          429,
+          { error: { code: 'rate_limited', message: 'Too many requests' } },
+          { 'retry-after': '10' }
+        )
+      );
+
+      const iterator = checkDeploymentStatus(
+        mockDeployment(),
+        mockClientOptions()
+      );
+      const result = await iterator.next();
+
+      expect(result.value).toEqual({
+        type: 'error',
+        payload: expect.objectContaining({
+          code: 'deployment_status_unavailable',
+          message:
+            "Could not confirm the status of deployment dpl_123 because the Vercel API rate-limited the request. The deployment may still complete. Run 'vercel inspect dpl_123' to check its status.",
+        }),
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(5);
+    });
+
+    it('returns deployment_status_unavailable on 429 without an error payload when noRetry is true', async () => {
+      mockFetch.mockResolvedValueOnce(
+        mockResponse(429, {}, { 'retry-after': '60' })
+      );
+
+      const iterator = checkDeploymentStatus(mockDeployment(), {
+        ...mockClientOptions(),
+        noRetry: true,
+      });
+      const result = await iterator.next();
+
+      expect(result.value).toEqual({
+        type: 'error',
+        payload: expect.objectContaining({
+          code: 'deployment_status_unavailable',
+          message: expect.stringContaining("Run 'vercel inspect dpl_123'"),
+        }),
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it('fails immediately with deployment_status_unavailable on 503 with Retry-After when noRetry is true', async () => {
+      mockFetch.mockResolvedValueOnce(
+        mockResponse(
+          503,
+          { error: { code: 'unavailable', message: 'Try later' } },
+          { 'retry-after': '45' }
+        )
+      );
+
+      const iterator = checkDeploymentStatus(mockDeployment(), {
+        ...mockClientOptions(),
+        noRetry: true,
+      });
+      const result = await iterator.next();
+
+      expect(result.value).toEqual({
+        type: 'error',
+        payload: expect.objectContaining({
+          code: 'deployment_status_unavailable',
+          message:
+            "Could not confirm the status of deployment dpl_123 (HTTP 503). The deployment may still complete. Run 'vercel inspect dpl_123' to check its status.",
+        }),
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it('still retries a transient 502 with an HTML body when noRetry is true', async () => {
+      const html502 = {
+        status: 502,
+        headers: { get: () => null },
+        json: vi
+          .fn()
+          .mockRejectedValue(
+            new SyntaxError(`Unexpected token '<', "<html>502</html>"`)
+          ),
+      };
+      mockFetch.mockResolvedValueOnce(html502).mockResolvedValueOnce(
+        mockResponse(200, {
+          ...mockDeployment(),
+          readyState: 'READY',
+        })
+      );
+
+      const iterator = checkDeploymentStatus(mockDeployment(), {
+        ...mockClientOptions(),
+        noRetry: true,
+      });
+      const result = await iterator.next();
+
+      expect(result.value).toEqual({
+        type: 'ready',
+        payload: expect.objectContaining({ readyState: 'READY' }),
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(html502.json).not.toHaveBeenCalled();
+      expect(sleep).toHaveBeenCalledWith(8_000);
+    });
+
+    it('returns deployment_status_unavailable instead of SyntaxError when a final 502 has an HTML body', async () => {
+      const html502 = () => ({
+        status: 502,
+        headers: { get: () => null },
+        json: vi
+          .fn()
+          .mockRejectedValue(
+            new SyntaxError(`Unexpected token '<', "<html>502</html>"`)
+          ),
+      });
+      mockFetch.mockImplementation(async () => html502());
+
+      const iterator = checkDeploymentStatus(mockDeployment(), {
+        ...mockClientOptions(),
+        noRetry: true,
+      });
+      const result = await iterator.next();
+
+      expect(result.value).toEqual({
+        type: 'error',
+        payload: expect.objectContaining({
+          code: 'deployment_status_unavailable',
+          message:
+            "Could not confirm the status of deployment dpl_123 (HTTP 502). The deployment may still complete. Run 'vercel inspect dpl_123' to check its status.",
+        }),
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(5);
+    });
+
+    it('returns deployment_status_unavailable instead of SyntaxError when a 429 has a non-JSON body', async () => {
+      mockFetch.mockResolvedValueOnce({
+        status: 429,
+        headers: {
+          get: (name: string) =>
+            name.toLowerCase() === 'retry-after' ? '60' : null,
+        },
+        json: vi
+          .fn()
+          .mockRejectedValue(
+            new SyntaxError(`Unexpected token '<', "<html>429</html>"`)
+          ),
+      });
+
+      const iterator = checkDeploymentStatus(mockDeployment(), {
+        ...mockClientOptions(),
+        noRetry: true,
+      });
+      const result = await iterator.next();
+
+      expect(result.value).toEqual({
+        type: 'error',
+        payload: expect.objectContaining({
+          code: 'deployment_status_unavailable',
+          message:
+            "Could not confirm the status of deployment dpl_123 because the Vercel API rate-limited the request. The deployment may still complete. Run 'vercel inspect dpl_123' to check its status.",
+        }),
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    });
   });
 
   describe('transport failures', () => {
@@ -426,6 +665,33 @@ describe('checkDeploymentStatus()', () => {
           payload: { code: 'alias_error', message: 'Alias failed' },
         },
       });
+    });
+  });
+  describe('blocked deployments', () => {
+    it('stops polling with a `blocked` event for a BLOCKED deployment', async () => {
+      const blocked = {
+        ...mockDeployment(),
+        readyState: 'BLOCKED',
+        alwaysRefuseToBuild: true,
+        readyStateReason: 'The commit author is not a member of the team.',
+        errorLink: 'https://vercel.com/docs/errors/team-access-required',
+        seatBlock: {
+          blockCode: 'COMMIT_AUTHOR_REQUIRED',
+          isVerified: true,
+        },
+      };
+      mockFetch.mockResolvedValue(mockResponse(200, blocked));
+
+      const events = [];
+      for await (const event of checkDeploymentStatus(
+        mockDeployment(),
+        mockClientOptions()
+      )) {
+        events.push(event);
+      }
+
+      expect(events).toEqual([{ type: 'blocked', payload: blocked }]);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -18,7 +18,7 @@
       "require": "./dist/index.js"
     }
   },
-  "version": "4.0.4",
+  "version": "6.0.1",
   "repository": {
     "directory": "packages/oidc",
     "type": "git",
@@ -29,8 +29,7 @@
   },
   "dependencies": {
     "@vercel/cli-config": "workspace:*",
-    "@vercel/cli-exec": "workspace:*",
-    "jose": "^5.9.6"
+    "@vercel/cli-exec": "workspace:*"
   },
   "devDependencies": {
     "prettier": "3.8.3",
@@ -42,11 +41,13 @@
   },
   "peerDependenciesMeta": {},
   "engines": {
-    "node": ">= 20"
+    "node": ">= 22"
   },
   "scripts": {
     "pretest": "pnpm run build:code",
     "test": "vitest",
+    "test-unit": "vitest run --config ../../vitest.config.mts",
+    "type-check": "tsc --noEmit -p tsconfig.test.json",
     "build": "pnpm run build:code",
     "build:code": "node build.mjs",
     "build:docs": "typedoc && prettier --write docs/**/*.md docs/*.md"

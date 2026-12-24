@@ -1,0 +1,28 @@
+{
+  "name": "04-ruby-configured-commands",
+  "uploadNowJson": true,
+  "projectSettings": {
+    "framework": "services"
+  },
+  "build": {
+    "env": {
+      "VERCEL_EXPERIMENTAL_BUILDPACK_RUBY": "1"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "api"
+      }
+    }
+  ],
+  "services": {
+    "api": {
+      "root": "api/",
+      "runtime": "ruby",
+      "installCommand": "echo installed > installed.txt",
+      "buildCommand": "bundle exec ruby -rrack -e 'puts \"built after #{File.read(\"installed.txt\").strip} with rack #{Rack.release}\"' > built.txt"
+    }
+  }
+}

@@ -29,6 +29,18 @@ import type { PythonVersion } from './version';
 
 const readFile = promisify(fs.readFile);
 
+function restorePyPIProxyUrls(lockContent: string): string {
+  return lockContent
+    .replace(
+      /(["'])http:\/\/127\.0\.0\.1:8402\/_pypi\/simple(?=\/|["'?#\s]|$)/g,
+      '$1https://pypi.org/simple'
+    )
+    .replace(
+      /(["'])http:\/\/127\.0\.0\.1:8402\/_pypi\/files(?=\/|["'?#\s]|$)/g,
+      '$1https://files.pythonhosted.org'
+    );
+}
+
 // AWS Lambda uncompressed size limit is 250MB, but we use 225MB to leave room
 // for the Lambda layers (rusty runtime, lambdawrapper, OpenTelemetry collector)
 // that count toward the limit but aren't part of this bundle.
@@ -78,6 +90,11 @@ interface PythonDependencyExternalizerOptions {
   uvLockPath: string | null;
   uvProjectDir: string | null;
   projectName: string | undefined;
+  /**
+   * The uv workspace member to install at cold start, when `uvProjectDir`
+   * is the root of a workspace the function's project is a member of.
+   */
+  workspacePackage?: string;
   pythonVersion: PythonVersion;
   hasCustomCommand: boolean;
   alwaysBundlePackages?: string[];
@@ -141,6 +158,14 @@ function runtimeInstallDisabledByFlag(): boolean {
   return flag === '1' || flag === 'true';
 }
 
+/**
+ * Whether the platform serves this deployment's Python functions from Hive.
+ * The platform turns this on for exactly `1`.
+ */
+function isPythonOnHive(): boolean {
+  return process.env.VERCEL_PYTHON_ON_HIVE === '1';
+}
+
 export class PythonDependencyExternalizer {
   private installedDistributions: InstalledPythonDistributions;
   private vendorDir: string;
@@ -148,6 +173,7 @@ export class PythonDependencyExternalizer {
   private uvLockPath: string | null;
   private uvProjectDir: string | null;
   private projectName: string | undefined;
+  private workspacePackage: string | undefined;
   private readonly pythonVersion: PythonVersion;
   private hasCustomCommand: boolean;
   private readonly runtimeInstallDisabled: boolean;
@@ -164,9 +190,11 @@ export class PythonDependencyExternalizer {
     this.uvLockPath = options.uvLockPath;
     this.uvProjectDir = options.uvProjectDir;
     this.projectName = options.projectName;
+    this.workspacePackage = options.workspacePackage;
     this.pythonVersion = options.pythonVersion;
     this.hasCustomCommand = options.hasCustomCommand;
-    this.runtimeInstallDisabled = runtimeInstallDisabledByFlag();
+    this.runtimeInstallDisabled =
+      runtimeInstallDisabledByFlag() || isPythonOnHive();
     this.alwaysBundlePackages = options.alwaysBundlePackages ?? [];
   }
 
@@ -350,9 +378,12 @@ export class PythonDependencyExternalizer {
         message: `Failed to read the uv.lock file at "${relLockPath}".`,
       });
     }
+    // The build proxy is unavailable at runtime; classify and ship its PyPI
+    // URLs as their upstream equivalents without modifying the build-time lock.
+    const runtimeLockContent = restorePyPIProxyUrls(lockContent);
     let lockFile: ReturnType<typeof parseUvLock>;
     try {
-      lockFile = parseUvLock(lockContent, relLockPath);
+      lockFile = parseUvLock(runtimeLockContent, relLockPath);
     } catch (error: unknown) {
       if (error instanceof PythonAnalysisError) {
         if (error.fileContent) {
@@ -381,6 +412,14 @@ export class PythonDependencyExternalizer {
       lockFile,
       excludePackages,
     });
+    // A workspace lockfile also lists the other members' dependencies, which
+    // this function neither installed nor installs at cold start: only the
+    // packages its own sync installed belong to it.
+    if (this.workspacePackage) {
+      classification.publicPackages = classification.publicPackages.filter(
+        name => this.installedDistributions.getInstalledVersion(name) !== null
+      );
+    }
     debug(
       `Package classification: ${classification.privatePackages.length} private, ` +
         `${classification.publicPackages.length} public`
@@ -595,6 +634,9 @@ export class PythonDependencyExternalizer {
     const runtimeConfigData = JSON.stringify({
       projectDir: isOutsideWorkPath ? UV_BUNDLE_DIR : projectDirRel,
       bundledPackages: bundledPackagesForConfig,
+      ...(this.workspacePackage
+        ? { workspacePackage: this.workspacePackage }
+        : {}),
     });
     files[`${UV_BUNDLE_DIR}/_runtime_config.json`] = new FileBlob({
       data: runtimeConfigData,
@@ -651,6 +693,16 @@ export class PythonDependencyExternalizer {
           `functions.`,
         link: BUNDLING_DOCS_LINK,
         action: 'Learn More',
+      });
+    }
+
+    if (runtimeLockContent !== lockContent) {
+      const bundleLockPath = isOutsideWorkPath
+        ? `${UV_BUNDLE_DIR}/uv.lock`
+        : uvLockRel;
+      files[bundleLockPath] = new FileBlob({
+        data: runtimeLockContent,
+        mode: files[bundleLockPath]?.mode,
       });
     }
 

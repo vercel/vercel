@@ -213,7 +213,7 @@ async function onDevRequest(
 
     if (body === null) {
       res.end();
-    } else if (body instanceof Buffer) {
+    } else if (Buffer.isBuffer(body)) {
       res.end(body);
     } else {
       body.pipe(res);

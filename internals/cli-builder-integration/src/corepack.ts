@@ -1,5 +1,9 @@
 import { delimiter, join } from 'path';
-import { type PackageJson, spawnAsync } from '@vercel/build-utils';
+import {
+  isTurboSetupActive,
+  type PackageJson,
+  spawnAsync,
+} from '@vercel/build-utils';
 import fs from 'fs-extra';
 import type { BuildOutput, JsonParseError } from './do-build';
 
@@ -16,6 +20,9 @@ export async function initCorepack({
   isCantParseJSONFile(value: unknown): value is JsonParseError;
   warmPackageManager?: boolean;
 }): Promise<string | null> {
+  if (isTurboSetupActive(process.env)) {
+    return null;
+  }
   if (process.env.ENABLE_EXPERIMENTAL_COREPACK !== '1') {
     // Since corepack is experimental, we need to exit early
     // unless the user explicitly enables it with the env var.

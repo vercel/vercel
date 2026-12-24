@@ -1,6 +1,7 @@
 import fs, { existsSync } from 'fs-extra';
+import { tmpdir } from 'os';
 import minimatch from 'minimatch';
-import { join, normalize, relative, resolve, sep } from 'path';
+import { dirname, join, normalize, relative, resolve, sep } from 'path';
 import semver from 'semver';
 import {
   download,
@@ -11,11 +12,13 @@ import {
   getServiceUrlEnvVars,
   getExperimentalServiceUrlEnvVars,
   normalizePath,
+  normalizeFunctionTriggers,
   NowBuildError,
   DAEMON_NAME_PATTERN,
   type DaemonConfig,
   type DaemonOutput,
   getDaemonNames,
+  isInstallCompletedForDir,
   runNpmInstall,
   runCustomInstallCommand,
   scanParentDirs,
@@ -27,10 +30,12 @@ import {
   type DiagnosticsValues,
   type BuildResultVX,
   type Config,
+  type ContainerImage,
   type Cron,
   type Schedule,
   type Schedules,
   getNamedSchedules,
+  isServiceSchedule,
   toScheduleRecord,
   type ExperimentalServices,
   type ExperimentalServicesV2,
@@ -55,6 +60,7 @@ import {
   sanitizeConsumerName,
   type Span,
   resolveBuildConcurrency,
+  type WorkspaceInstallTarget,
 } from '@vercel/build-utils';
 import type { VercelConfig } from '@vercel/client';
 import { fileNameSymbol } from '@vercel/client';
@@ -65,16 +71,21 @@ import {
   detectFrameworkRecord,
   detectFrameworkVersion,
   detectInstrumentation,
-  isOfficialRuntime,
   LocalFileSystemDetector,
 } from '@vercel/fs-detectors';
 import { generateServicesRoutes } from '@vercel-internals/service-topology';
 import { detectBuildersWithServices } from './detect-builders-with-services';
+import { getServiceProxyBuilder } from './get-services-builders';
+import {
+  planScheduleServices,
+  rejectScheduleServiceNameConflicts,
+} from './schedule-services';
 import {
   getDaemonBuilders,
-  isContainerPresetFromDaemons,
+  splitDaemonEntrypoints,
   validateDaemonImageRepositories,
 } from './get-daemon-builders';
+import { getProtectedV2Services } from './service-source-protection';
 import {
   appendRoutesToPhase,
   convertRewrites,
@@ -92,8 +103,6 @@ import type { Project } from '@vercel-internals/types';
 import type { WriteBuildResultArgs } from '@vercel-internals/builder-orchestration/write-build-result';
 import {
   OUTPUT_DIR,
-  getV3OutputPath,
-  isEdgeFunction,
   isLambda,
   type PathOverride,
 } from '@vercel-internals/builder-orchestration/write-build-result';
@@ -112,19 +121,36 @@ import {
 } from './build-concurrency';
 import { collectWorkspaceInstallTargets } from './workspace-install-targets';
 import {
+  planSharedWorkspaceInstalls,
+  runSharedWorkspaceInstall,
+  type SharedInstallCandidate,
+} from './shared-workspace-install';
+import {
+  planUvWorkspaceBuilds,
+  type UvWorkspaceBuilds,
+  type UvWorkspaceCandidate,
+} from './uv-workspace-builds';
+import {
   BACKEND_REWRITE_BEHAVIOR_WARNING,
   hasBackendRewriteBehaviorChange,
 } from './backend-rewrite-warning';
-import {
-  getPublishedPythonSources,
-  getPublishedPythonSourcesWarning,
-} from './schedule-static-source-warning';
 import { scopeRoutesToServiceOwnership } from './service-route-ownership';
 import { getStaticServiceSchedules } from './service-schedules';
 import { validateCronSecret } from './validate-cron-secret';
+import { omitStaticAppAtWorkloadRoot } from './workload-root-static-app';
 import { validatePackageManifest } from './validate-package-manifest';
-import { getBuildDiagnosticsFramework, writeManifests } from './manifest';
+import {
+  getBuildDiagnosticsFramework,
+  getManifestBuildKey,
+  writeManifests,
+} from './manifest';
 import { shouldEmbedFlagsDefinitions } from './build-embedding';
+import { prepareGlobalConfigSnapshots } from './global-config-snapshots';
+import {
+  FLAGS_SNAPSHOT_FILE_REGEX,
+  readSnapshots,
+  writeSnapshots,
+} from './snapshot-files';
 import { staticFiles } from './get-files';
 import {
   reportBuildOutputProblems,
@@ -141,11 +167,7 @@ import {
   setMonorepoDefaultSettings,
 } from './monorepo';
 import { cleanupCorepack, initCorepack } from './corepack';
-import {
-  assertNoScheduleEntrypointSourceConflict,
-  planScheduleEntrypoints,
-  resolveScheduleEntrypointTargets,
-} from '@vercel-internals/runtimes/schedule-entrypoint';
+import { initTurboSetup, type TurboSetupSession } from './turbo-setup';
 
 export interface BuildOutput {
   log(message: string): void;
@@ -338,9 +360,36 @@ function getGeneratedServiceAlreadyBuiltWarning(service: Service) {
   return `Detected already-built service "${service.name}" from lazily generated \`.vercel/output/config.json\` (framework: ${framework}, entrypoint: ${entrypoint}). It will not be treated as a service because its build output already exists at the top level. Configure it in \`vercel.json\` as a \`services\` entry to remove this warning.`;
 }
 
+interface BuildSetupCleanup {
+  corepackShimDir?: string | null;
+  turboSetupSession: TurboSetupSession | null;
+}
+
 export async function doBuild(
   request: DoBuildRequest,
   dependencies: DoBuildDependencies
+): Promise<DoBuildResult> {
+  const setupCleanup: BuildSetupCleanup = {
+    turboSetupSession: null,
+  };
+  try {
+    return await doBuildInner(request, dependencies, setupCleanup);
+  } finally {
+    if (setupCleanup.corepackShimDir) {
+      cleanupCorepack(setupCleanup.corepackShimDir);
+      setupCleanup.corepackShimDir = null;
+    }
+    if (setupCleanup.turboSetupSession) {
+      await setupCleanup.turboSetupSession.cleanup();
+      setupCleanup.turboSetupSession = null;
+    }
+  }
+}
+
+async function doBuildInner(
+  request: DoBuildRequest,
+  dependencies: DoBuildDependencies,
+  setupCleanup: BuildSetupCleanup
 ): Promise<DoBuildResult> {
   const {
     project,
@@ -378,32 +427,54 @@ export async function doBuild(
 
   const sourceConfigFile = await findSourceVercelConfigFile(workPath);
   let corepackShimDir: string | null | undefined;
+  let turboSetupChecked = false;
   if (sourceConfigFile) {
-    corepackShimDir = await initCorepack({
+    setupCleanup.turboSetupSession = await initTurboSetup({
       repoRootPath,
+      installCommand: project.settings.installCommand,
       output,
-      readJSONFile,
-      isCantParseJSONFile,
-      warmPackageManager: resolveBuildConcurrency() > 1,
+      span,
     });
+    turboSetupChecked = true;
 
-    const installDepsSpan = span.child('vc.installDeps');
+    if (!setupCleanup.turboSetupSession) {
+      corepackShimDir = await initCorepack({
+        repoRootPath,
+        output,
+        readJSONFile,
+        isCantParseJSONFile,
+        warmPackageManager: resolveBuildConcurrency() > 1,
+      });
+      setupCleanup.corepackShimDir = corepackShimDir;
+    }
+
+    const installCommand = project.settings.installCommand;
     let installRan = false;
-    try {
-      const installCommand = project.settings.installCommand;
-      if (typeof installCommand === 'string') {
-        if (installCommand.trim()) {
-          output.log(`Running install command before config compilation...`);
-          installRan = await runCustomInstallCommand({
-            destPath: workPath,
-            installCommand,
-            spawnOpts: { env: process.env },
-            projectCreatedAt: project.settings.createdAt,
-          });
-        } else {
-          output.debug('Skipping empty install command');
+    let customInstallCommand: string | undefined;
+    if (typeof installCommand === 'string' && installCommand.trim()) {
+      const installDepsSpan = span.child('vc.installDeps');
+      try {
+        output.log(`Running install command before config compilation...`);
+        installRan = await runCustomInstallCommand({
+          destPath: workPath,
+          installCommand,
+          spawnOpts: { env: process.env },
+          projectCreatedAt: project.settings.createdAt,
+        });
+        if (installRan) {
+          customInstallCommand = installCommand.trim();
         }
-      } else {
+      } finally {
+        installDepsSpan.stop();
+      }
+    } else if (typeof installCommand === 'string') {
+      output.debug('Skipping empty install command');
+    } else if (
+      setupCleanup.turboSetupSession?.plan.kind !== 'setup-with-install' ||
+      !(await isInstallCompletedForDir(workPath))
+    ) {
+      const installDepsSpan = span.child('vc.installDeps');
+      try {
         output.log(`Installing dependencies before config compilation...`);
         installRan = await runNpmInstall(
           workPath,
@@ -412,9 +483,9 @@ export async function doBuild(
           undefined,
           project.settings.createdAt
         );
+      } finally {
+        installDepsSpan.stop();
       }
-    } finally {
-      installDepsSpan.stop();
     }
     // Mark completion only when an install actually ran, and scope it to the
     // `package.json` it installed: in a monorepo, services with their own
@@ -425,6 +496,12 @@ export async function doBuild(
         process.env.VERCEL_INSTALL_COMPLETED_PATH = packageJsonPath;
       }
       process.env.VERCEL_INSTALL_COMPLETED = '1';
+      // Record the custom command and its directory. A builder can then skip
+      // the same command in the same directory. A different command still runs.
+      if (customInstallCommand) {
+        process.env.VERCEL_INSTALL_COMPLETED_COMMAND = customInstallCommand;
+        process.env.VERCEL_INSTALL_COMPLETED_COMMAND_CWD = workPath;
+      }
     }
   }
 
@@ -463,26 +540,23 @@ export async function doBuild(
       : 'vercel.json';
   }
 
-  const localConfig = vercelConfig || {};
-  const validateError = validateConfig(localConfig);
+  const authoredConfig = vercelConfig || {};
+  const validateError = validateConfig(authoredConfig);
 
   if (validateError) {
     throw validateError;
   }
+
+  const localConfig = normalizeFunctionTriggers(authoredConfig);
 
   const authoredSchedules = getNamedSchedules(localConfig.schedules);
 
   // Daemons are built on their own, next to the regular build, so service
   // detection, routing, and output nesting never see them.
   const daemonNames = getDaemonNames(localConfig);
-  const daemons = daemonNames.length > 0 ? localConfig.daemons : undefined;
-  const daemonsEnabled = process.env.VERCEL_ENABLE_DAEMONS_BOA === '1';
-  if (daemons && !daemonsEnabled) {
-    throw new NowBuildError({
-      code: 'DAEMONS_NOT_SUPPORTED',
-      message: `Can't build daemons yet: ${daemonNames.join(', ')}. Remove \`daemons\` from ${localConfig[fileNameSymbol] || 'vercel.json'} to build this project.`,
-    });
-  }
+  const daemons = splitDaemonEntrypoints(
+    daemonNames.length > 0 ? localConfig.daemons : undefined
+  );
   validateDaemonImageRepositories(daemons);
 
   // Validate CRON_SECRET if crons are defined
@@ -513,11 +587,6 @@ export async function doBuild(
           localConfig,
           'framework'
         ),
-        // A daemon's Dockerfile at the project root would otherwise match the
-        // Container preset and also deploy the daemon as the project's app.
-        excludedFrameworks: isContainerPresetFromDaemons(workPath, daemons)
-          ? ['container']
-          : undefined,
         output,
       });
       s.setAttributes({
@@ -528,6 +597,12 @@ export async function doBuild(
       return result;
     });
 
+  // A buildpack builds without the monorepo manager, so it only gets the
+  // commands the project configured, never the monorepo defaults below.
+  const buildpackCommands = {
+    installCommand: projectSettings.installCommand ?? undefined,
+    buildCommand: projectSettings.buildCommand ?? undefined,
+  };
   if (
     process.env.VERCEL_BUILD_MONOREPO_SUPPORT === '1' &&
     pkg?.scripts?.['vercel-build'] === undefined &&
@@ -540,6 +615,12 @@ export async function doBuild(
         setMonorepoDefaultSettings(cwd, workPath, projectSettings, output)
       );
   }
+
+  const embedSnapshots = process.env.VERCEL_EMBED_GLOBAL_CONFIGS_IN_ZIP === '1';
+  // Snapshots are written to the output after the builders run, so a builder
+  // that recreates the output directory can't delete them and a static build
+  // can't publish them.
+  let flagsSnapshots: Map<string, string> | undefined;
 
   await span.child('vc.prepareFlagsDefinitions').trace(async s => {
     const shouldEmbed = await shouldEmbedFlagsDefinitions(
@@ -554,12 +635,30 @@ export async function doBuild(
     const { prepareFlagsDefinitions } = await import(
       '@vercel/prepare-flags-definitions'
     );
-    await prepareFlagsDefinitions({
-      cwd,
-      env: process.env as Record<string, string | undefined>,
-      userAgentSuffix: userAgent,
-      output,
-    });
+    const snapshotsDir = embedSnapshots
+      ? await fs
+          .mkdtemp(join(tmpdir(), 'vercel-flags-snapshots-'))
+          .catch(() => undefined)
+      : undefined;
+    try {
+      await prepareFlagsDefinitions({
+        cwd,
+        env: process.env as Record<string, string | undefined>,
+        userAgentSuffix: userAgent,
+        output,
+        snapshotsDir,
+      });
+      if (snapshotsDir) {
+        flagsSnapshots = await readSnapshots(snapshotsDir).catch(error => {
+          output.debug(`vercel-flags: failed to read snapshots: ${error}`);
+          return undefined;
+        });
+      }
+    } finally {
+      if (snapshotsDir) {
+        await fs.remove(snapshotsDir);
+      }
+    }
   });
 
   // Get a list of source files
@@ -571,13 +670,17 @@ export async function doBuild(
     return result;
   });
 
-  const scheduleEntrypointPlan = planScheduleEntrypoints({
+  const scheduleServicePlan = await planScheduleServices({
     schedules: authoredSchedules,
+    workPath,
+    repoRootPath,
     files,
-    framework: projectSettings.framework,
     functions: localConfig.functions,
   });
-  const { reservedFunctionFiles } = scheduleEntrypointPlan;
+  const scheduleServiceBuilds = new Set(
+    scheduleServicePlan.services.map(service => service.builder)
+  );
+  const reservedServiceFiles = scheduleServicePlan.sourceFiles;
 
   // Started here to run concurrently with the builders (used in the
   // end-of-build cross-check).
@@ -658,6 +761,8 @@ export async function doBuild(
   let detectedExperimentalServicesV1Config: ExperimentalServices | undefined;
   let detectedExperimentalServicesV2Config: ExperimentalServicesV2 | undefined =
     configuredExperimentalServicesV2;
+  // Services whose build command the monorepo defaults filled in.
+  const monorepoDefaultedServices = new Set<string>();
   let isZeroConfig = false;
 
   if (builds.length > 0) {
@@ -692,13 +797,21 @@ export async function doBuild(
             output
           )
         );
+      for (const [name, config] of Object.entries(servicesForDetection)) {
+        if (
+          config.buildCommand !==
+          configuredExperimentalServicesV2[name]?.buildCommand
+        ) {
+          monorepoDefaultedServices.add(name);
+        }
+      }
     }
 
     // Detect the Vercel Builders that will need to be invoked
     const detectedBuilders = await span.child('vc.detectBuilders').trace(() =>
       detectBuildersWithServices(files, pkg, {
         ...localConfig,
-        reservedFunctionFiles,
+        reservedServiceFiles,
         services: undefined,
         experimentalServicesV2: servicesForDetection,
         projectSettings,
@@ -721,6 +834,25 @@ export async function doBuild(
     } else {
       builds = [{ src: '**', use: '@vercel/static' }];
     }
+    builds = await omitStaticAppAtWorkloadRoot({
+      builds,
+      serviceBuilds: new Set(
+        detectedBuilders.services?.map(service => service.builder)
+      ),
+      workPath,
+      workloads: [
+        // A daemon that runs a prebuilt image has no root unless it sets one.
+        ...Object.entries(daemons ?? {}).flatMap(([name, { root }]) =>
+          root !== undefined ? [{ kind: 'daemon' as const, name, root }] : []
+        ),
+        // A schedule that runs a prebuilt image has no source root of its own.
+        ...scheduleServicePlan.services.flatMap(({ name, root, image }) =>
+          image === undefined ? [{ kind: 'schedule' as const, name, root }] : []
+        ),
+      ],
+      outputDirectory: projectSettings.outputDirectory,
+      output,
+    });
 
     // Capture detected services for the config.json. The full resolved set
     // (both `experimentalServices` and `experimentalServicesV2`) is written to
@@ -827,23 +959,17 @@ export async function doBuild(
     output.warn(BACKEND_REWRITE_BEHAVIOR_WARNING);
   }
 
-  assertNoScheduleEntrypointSourceConflict(builds, scheduleEntrypointPlan);
+  // Config validation rejects declared services and daemons with a schedule
+  // service's name. Check detected services before building any image.
+  const checkScheduleServiceNames = () =>
+    rejectScheduleServiceNameConflicts(scheduleServicePlan, [
+      ...(servicesToRecord ?? []).map(service => service.name),
+      ...Object.keys(detectedExperimentalServicesV1Config ?? {}),
+      ...Object.keys(detectedExperimentalServicesV2Config ?? {}),
+    ]);
+  checkScheduleServiceNames();
 
-  // Only the declared entrypoints are kept out of static output. Surface
-  // other Python sources a static build would publish, such as the modules
-  // a schedule script imports.
-  const hasPythonScheduleEntrypoints = scheduleEntrypointPlan.uses.some(
-    ({ resolved }) => isOfficialRuntime('python', resolved.use)
-  );
-  if (hasPythonScheduleEntrypoints) {
-    const publishedPythonSources = getPublishedPythonSources(builds, files);
-    if (publishedPythonSources.length > 0) {
-      output.warn(getPublishedPythonSourcesWarning(publishedPythonSources));
-    }
-  }
-
-  const scheduleEntrypointBuilds = new Set(scheduleEntrypointPlan.builds);
-  builds.push(...scheduleEntrypointPlan.builds);
+  builds.push(...scheduleServiceBuilds);
 
   const builderSpecs = new Set(builds.map(b => b.use));
 
@@ -928,6 +1054,38 @@ export async function doBuild(
     runNpmInstallSet: new Set<string>(),
     ...(daemons && { daemonContext: { projectRoot: workPath, daemons } }),
   };
+  // Static builders must not publish schedule sources. Patterns can match
+  // multiple entrypoints; prebuilt images have none.
+  const scheduleServices = scheduleServicePlan.entrypoints;
+  // Static publishing must also skip files under other services' roots, e.g.
+  // a static service at "." must not publish a backend service's sources.
+  const setServicesContext = (
+    services: Service[] | undefined,
+    authoredServices: ExperimentalServicesV2 | undefined
+  ) => {
+    const v2Services = getProtectedV2Services(services, authoredServices);
+    const protectedServices = [
+      ...scheduleServices,
+      ...(v2Services.length > 1
+        ? v2Services.map(service => ({
+            name: service.name,
+            root: service.root,
+          }))
+        : []),
+    ];
+    if (protectedServices.length > 0) {
+      meta.servicesContext = {
+        projectRoot: workPath,
+        services: protectedServices,
+      };
+    } else {
+      delete meta.servicesContext;
+    }
+  };
+  setServicesContext(
+    detectedResolvedServices,
+    configuredExperimentalServicesV2
+  );
 
   // Execute Builders for detected entrypoints
   const executedBuilds: Builder[] = [];
@@ -938,8 +1096,19 @@ export async function doBuild(
     ordinal: number;
     override: Record<string, PathOverride>;
   }> = [];
-  // Only initialize corepack if not already done during early install
-  if (!corepackShimDir) {
+  // Initialize Turborepo managed tool setup if not already checked during early install.
+  if (!turboSetupChecked) {
+    setupCleanup.turboSetupSession = await initTurboSetup({
+      repoRootPath,
+      installCommand: projectSettings.installCommand,
+      output,
+      span,
+    });
+    turboSetupChecked = true;
+  }
+
+  // Only initialize corepack if turbo setup is not active and corepack wasn't already done during early install.
+  if (!setupCleanup.turboSetupSession && !corepackShimDir) {
     corepackShimDir = await initCorepack({
       repoRootPath,
       output,
@@ -947,11 +1116,13 @@ export async function doBuild(
       isCantParseJSONFile,
       warmPackageManager: resolveBuildConcurrency() > 1,
     });
+    setupCleanup.corepackShimDir = corepackShimDir;
   }
   const diagnostics: Files = {};
   const packageManifests: Array<{
     ordinal: number;
     workspace: string;
+    root: string;
     key: string;
     diagnosticsValues?: DiagnosticsValues;
     manifest: PackageManifest;
@@ -974,6 +1145,24 @@ export async function doBuild(
     }
   }
 
+  // A service's proxy is built as part of the service it names.
+  for (const build of builds) {
+    if (!isServiceProxyBuild(build)) continue;
+    const service = detectedResolvedServices?.find(
+      candidate => candidate.name === build.config?.serviceName
+    );
+    if (service) {
+      serviceByBuilder.set(build, service);
+    }
+  }
+
+  for (const service of scheduleServicePlan.services) {
+    serviceByBuilder.set(service.builder, service);
+  }
+  const isNestedServiceBuild = (build: Builder) =>
+    scheduleServiceBuilds.has(build) ||
+    (nestExperimentalServicesV2Output && serviceByBuilder.has(build));
+
   const preDeployEntries: {
     ordinal: number;
     service: string;
@@ -990,6 +1179,134 @@ export async function doBuild(
   // Root route table from a lazily generated Build Output `config.json`
   // that no build result carries. Consumed during final assembly.
   let generatedRootRoutes: Route[] | undefined;
+
+  const buildDurationsMs: number[] = [];
+  let buildersWallMs = 0;
+  let buildConcurrency: number | undefined;
+
+  const getUvWorkspaceCandidates = (
+    builds: Builder[],
+    getContext: (
+      build: Builder
+    ) => { service: Service; serviceDir: string; toolchain: string } | undefined
+  ): UvWorkspaceCandidate<Builder>[] => {
+    const candidates: UvWorkspaceCandidate<Builder>[] = [];
+    for (const build of builds) {
+      const context = getContext(build);
+      if (!context || context.toolchain !== 'python') continue;
+      if (typeof build.src !== 'string') continue;
+      const { service, serviceDir } = context;
+      const hasFunctionInstall =
+        isExperimentalServiceV2(service) &&
+        Object.values(service.functions ?? {}).some(
+          fn => typeof fn.installCommand === 'string'
+        );
+      candidates.push({
+        build,
+        builderUse: build.use,
+        serviceDir,
+        entrypointDir: join(workPath, dirname(build.src)),
+        defaultInstall: !service.installCommand?.trim() && !hasFunctionInstall,
+        buildCommand: service.buildCommand,
+      });
+    }
+    return candidates;
+  };
+
+  // Install each npm, pnpm, Yarn, or Bun workspace whose services can share one
+  // install, so their builds run concurrently instead of queueing behind each
+  // other's installs.
+  const installSharedWorkspaces = async (
+    builds: Builder[],
+    getContext: (
+      build: Builder
+    ) => { service: Service; serviceDir: string; toolchain: string } | undefined
+  ): Promise<Set<Builder>> => {
+    const preinstalled = new Set<Builder>();
+    const logKeptInstalls = (location: string, reason: string) =>
+      output.log(
+        `Services in "${location}" keep their own dependency installs and build one after another: ${reason}`
+      );
+
+    const candidates: SharedInstallCandidate<Builder>[] = [];
+    for (const build of builds) {
+      const context = getContext(build);
+      // Without a service there is no way to tell where the build installs.
+      if (!context || typeof build.src !== 'string') return preinstalled;
+      if (context.toolchain !== 'node') continue;
+      const { service, serviceDir } = context;
+      const hasFunctionInstall =
+        isExperimentalServiceV2(service) &&
+        Object.values(service.functions ?? {}).some(
+          fn => typeof fn.installCommand === 'string'
+        );
+      candidates.push({
+        build,
+        builderUse: build.use,
+        framework: service.framework,
+        serviceDir,
+        installDir: join(workPath, dirname(build.src)),
+        defaultInstall: service.installCommand == null && !hasFunctionInstall,
+      });
+    }
+    if (candidates.length < 2) return preinstalled;
+
+    // `@vercel/next` writes an `.npmrc` with this token right before installing.
+    if (process.env.NPM_AUTH_TOKEN) {
+      output.log(
+        'Services keep their own dependency installs: NPM_AUTH_TOKEN is set'
+      );
+      return preinstalled;
+    }
+    // A custom install before config compilation marks the root as installed
+    // without guaranteeing that every service's dependencies are there.
+    if (
+      process.env.VERCEL_INSTALL_COMPLETED === '1' &&
+      typeof projectSettings.installCommand === 'string'
+    ) {
+      output.log(
+        'Services keep their own dependency installs: the project ran its own install command first'
+      );
+      return preinstalled;
+    }
+
+    const workspaceInstallTargets = Array.isArray(meta.workspaceInstallTargets)
+      ? (meta.workspaceInstallTargets as WorkspaceInstallTarget[])
+      : [];
+    const installs = await planSharedWorkspaceInstalls({
+      candidates,
+      repoRootPath,
+      config: {
+        nodeVersion: projectSettings.nodeVersion ?? undefined,
+        bunVersion: localConfig.bunVersion ?? undefined,
+      },
+      meta,
+      projectCreatedAt: projectSettings.createdAt,
+      workspaceInstallTargets,
+      onSkip: (installRoot, reason) =>
+        logKeptInstalls(relative(repoRootPath, installRoot) || '.', reason),
+    });
+    for (const install of installs) {
+      const location = relative(repoRootPath, install.installRoot) || '.';
+      output.log(
+        `Sharing one dependency install across ${install.builds.length} services in "${location}"`
+      );
+      await span
+        .child('vc.sharedWorkspaceInstall', {
+          services: String(install.builds.length),
+        })
+        .trace(() =>
+          runSharedWorkspaceInstall({
+            install,
+            meta,
+            projectCreatedAt: projectSettings.createdAt,
+            workspaceInstallTargets,
+          })
+        );
+      for (const build of install.builds) preinstalled.add(build);
+    }
+    return preinstalled;
+  };
 
   const runBuilders = async (buildsToRun: Builder[]) => {
     await addBuildsToBuildJson(buildsToRun);
@@ -1026,9 +1343,7 @@ export async function doBuild(
         // This ensures builders like Next.js receive the correct workPath and
         // entrypoint, so their routes are emitted relative to the workspace root
         // (not polluted with the workspace directory prefix).
-        const service = getHasDetectedServices()
-          ? serviceByBuilder.get(build)
-          : undefined;
+        const service = serviceByBuilder.get(build);
         const legacyExperimentalService =
           service && isExperimentalService(service) ? service : undefined;
         const serviceWorkspace = service
@@ -1067,6 +1382,34 @@ export async function doBuild(
             `Service "${service.name}": workspace-rooted build at "${buildWorkPath}", ` +
               `entrypoint "${buildEntrypoint}" (original: "${build.src}")`
           );
+        }
+
+        // A daemon builds from its `root` like a service, with its entrypoint
+        // relative to the root. `config.daemon` is an internal contract: only
+        // `getDaemonBuilders` sets it, after checking the root.
+        const daemon = build.config?.daemon;
+        if (daemon && !daemonBuilds.includes(build)) {
+          throw new NowBuildError({
+            code: 'INVALID_BUILDS_CONFIG',
+            message:
+              'Daemons are declared in `daemons`; `daemon` is not a `builds` configuration option.',
+          });
+        }
+        // A daemon that runs a prebuilt image has no root or entrypoint, so it
+        // keeps the project as its work path.
+        if (daemon?.root !== undefined && daemon.entrypoint !== undefined) {
+          buildWorkPath = join(workPath, daemon.root);
+          buildEntrypoint = daemon.entrypoint;
+          const root = normalizePath(relative(workPath, buildWorkPath));
+          if (root !== '') {
+            const prefix = `${root}/`;
+            buildFiles = {};
+            for (const [filePath, file] of Object.entries(filesMap)) {
+              if (filePath.startsWith(prefix)) {
+                buildFiles[filePath.slice(prefix.length)] = file;
+              }
+            }
+          }
         }
 
         // On the concurrent path each build gets its own env, so parallel
@@ -1115,16 +1458,37 @@ export async function doBuild(
         // the project-level framework is 'services'.
         const builderFramework =
           build.config?.framework ?? projectSettings.framework;
-        // Backend framework detected for api/ dir builds.
-        const isApiDir = isZeroConfig && !service && !isFrontendBuilder;
-        const apiDirFramework: string | undefined = isApiDir
-          ? await apiDirFrameworkDetector.detect(build.use ?? '', buildWorkPath)
+        // Daemons are built next to the regular build, so they aren't api/
+        // dir builds even though they have no service or framework.
+        const isApiDir =
+          isZeroConfig && !service && !isFrontendBuilder && !daemon;
+        // Detect an api/ dir build's framework in its work path. Detect a
+        // daemon's framework in its root; a prebuilt image daemon has none.
+        const detectFrameworkDir =
+          daemon?.root !== undefined
+            ? join(workPath, daemon.root)
+            : isApiDir
+              ? buildWorkPath
+              : undefined;
+        const detectedFramework = detectFrameworkDir
+          ? await apiDirFrameworkDetector.detect(
+              build.use ?? '',
+              detectFrameworkDir
+            )
           : undefined;
 
         let buildConfig: Config;
 
         if (isZeroConfig) {
           if (service) {
+            // A buildpack builds without the monorepo manager, so it never
+            // gets the default `applyServicesMonorepoDefaults()` derived before
+            // the service's runtime was known.
+            const serviceBuildCommand =
+              build.config?.buildpack &&
+              monorepoDefaultedServices.has(service.name)
+                ? undefined
+                : service.buildCommand;
             // Services build: use service-specific config from resolution.
             // build.config already contains framework, routePrefix, memory, etc.
             buildConfig = {
@@ -1141,11 +1505,11 @@ export async function doBuild(
               projectSettings: {
                 ...projectSettings,
                 framework: service.framework ?? null,
-                buildCommand: service.buildCommand ?? null,
+                buildCommand: serviceBuildCommand ?? null,
                 installCommand: service.installCommand ?? null,
               },
               installCommand: service.installCommand ?? undefined,
-              buildCommand: service.buildCommand ?? undefined,
+              buildCommand: serviceBuildCommand ?? undefined,
               preDeployCommand:
                 legacyExperimentalService?.preDeployCommand ?? undefined,
               framework: builderFramework,
@@ -1160,6 +1524,7 @@ export async function doBuild(
               installCommand: projectSettings.installCommand ?? undefined,
               devCommand: projectSettings.devCommand ?? undefined,
               buildCommand: projectSettings.buildCommand ?? undefined,
+              ...(build.config?.buildpack ? buildpackCommands : undefined),
               framework: isFrontendBuilder
                 ? projectSettings.framework
                 : undefined,
@@ -1174,10 +1539,23 @@ export async function doBuild(
           };
         }
 
+        if (builderPkg.name === '@vercel/container') {
+          const fromBuild = build.config?.publishContainerImages;
+          const publishContainerImages =
+            typeof fromBuild === 'boolean'
+              ? fromBuild
+              : localConfig.publishContainerImages;
+          if (typeof publishContainerImages === 'boolean') {
+            buildConfig.publishContainerImages = publishContainerImages;
+          } else {
+            delete buildConfig.publishContainerImages;
+          }
+        }
+
         const diagnosticsFramework = getBuildDiagnosticsFramework({
           service,
           configFramework: buildConfig.framework,
-          apiDirFramework,
+          detectedFramework,
         });
         const diagnosticsValues: DiagnosticsValues | undefined =
           diagnosticsFramework
@@ -1191,6 +1569,14 @@ export async function doBuild(
             builderWithPkg.dynamicallyInstalled
           ),
         });
+        const daemonName = build.config?.daemon?.name;
+        if (service || daemonName) {
+          builderSpan.setAttributes({
+            'service.name': service?.name ?? daemonName,
+            'service.runtime': getBuildToolchain(build, service),
+            'service.kind': service ? 'service' : 'daemon',
+          });
+        }
 
         const serviceRoutePrefix = build.config?.routePrefix;
         const serviceConfigWorkspace = build.config?.workspace;
@@ -1228,6 +1614,9 @@ export async function doBuild(
             ? {
                 service: {
                   name: service.name,
+                  ...(scheduleServiceBuilds.has(build)
+                    ? { type: 'job' as const, trigger: 'schedule' as const }
+                    : undefined),
                   ...(legacyExperimentalService
                     ? {
                         type: legacyExperimentalService.type,
@@ -1324,6 +1713,9 @@ export async function doBuild(
             runner,
           }));
         } finally {
+          if (builderSpan.duration !== undefined) {
+            buildDurationsMs.push(builderSpan.duration / 1000);
+          }
           // Restore any process.env keys we set from service envVars so the
           // next builder iteration starts from a clean slate.
           for (const [key, prior] of restoreEnv) {
@@ -1363,18 +1755,30 @@ export async function doBuild(
                         service && serviceWorkspace && serviceWorkspace !== '.'
                           ? serviceWorkspace
                           : '.';
+                      // A daemon builds from the project root, but its sources
+                      // are in its own root.
+                      const root = daemon
+                        ? normalizePath(join(daemon.root ?? '.', '.'))
+                        : workspace;
                       const buildType: BuildType =
                         packageManifest.buildType ??
                         (buildConfig.middleware === true
                           ? 'middleware'
-                          : isApiDir
-                            ? 'api-dir'
-                            : 'app');
+                          : daemon
+                            ? 'daemon'
+                            : isApiDir
+                              ? 'api-dir'
+                              : 'app');
                       const entry = {
                         ordinal:
                           buildOrdinals.get(build) ?? Number.MAX_SAFE_INTEGER,
                         workspace,
-                        key: fullKey,
+                        root,
+                        key: getManifestBuildKey(
+                          builderPkg.name,
+                          workspace,
+                          daemon?.name
+                        ),
                         diagnosticsValues,
                         manifest: {
                           ...packageManifest,
@@ -1383,14 +1787,12 @@ export async function doBuild(
                         service,
                         builderUse: builderPkg.name,
                       };
-                      // Only keep one manifest per builder+workspace — multiple
-                      // api/dir files for the same builder share a manifest
-                      // slot. The slot goes to the build earliest in scheduling
-                      // order, not to whichever completed first.
+                      // Only keep one manifest per key — multiple api/dir
+                      // files for the same builder share a manifest slot. The
+                      // slot goes to the build earliest in scheduling order,
+                      // not to whichever completed first.
                       const existingIndex = packageManifests.findIndex(
-                        m =>
-                          m.builderUse === builderPkg.name &&
-                          m.workspace === workspace
+                        m => m.key === entry.key
                       );
                       const existing =
                         existingIndex === -1
@@ -1440,7 +1842,10 @@ export async function doBuild(
         if (
           'output' in buildResult &&
           buildResult.output &&
-          (isBackendBuilder(build) || build.use === '@vercel/python')
+          (isBackendBuilder(build) || build.use === '@vercel/python') &&
+          // `routes.json` holds the app's routes. A proxy built in the same
+          // directory keeps its own middleware route.
+          build.config?.middleware !== true
         ) {
           // Use service workspace path for routes.json lookup, since the builder
           // writes routes.json relative to its workPath
@@ -1677,7 +2082,7 @@ export async function doBuild(
           .child('vc.builder.writeBuildResult', {
             buildOutputLength: String(buildOutputLength),
           })
-          .trace<Record<string, PathOverride> | undefined | void>(() =>
+          .trace<Record<string, PathOverride> | undefined | void>(writeSpan =>
             writeBuildResult({
               repoRootPath,
               outputDir,
@@ -1689,12 +2094,13 @@ export async function doBuild(
               standalone,
               workPath: buildWorkPath,
               service,
-              nestServiceOutput: nestExperimentalServicesV2Output,
+              nestServiceOutput: isNestedServiceBuild(build),
               stripServiceRoutePrefix,
+              span: writeSpan,
             })
           );
 
-        if (service && nestExperimentalServicesV2Output) {
+        if (service && isNestedServiceBuild(build)) {
           const override = await writeBuildResultPromise;
           if (override) serviceFileOverrides.set(build, override);
         } else {
@@ -1738,86 +2144,145 @@ export async function doBuild(
     }
     const concurrency =
       createBuildRunner && canBuildInSubprocess ? resolveBuildConcurrency() : 1;
-    await runBuildsWithConcurrency<Builder>({
-      builds: sortedBuilds,
-      concurrency,
-      isEligible: build => {
-        const bp =
-          typeof build.src === 'string'
-            ? buildersWithPkgs.get(build.use)
-            : undefined;
-        return (
-          !!bp &&
-          !!canBuildInSubprocess &&
-          canBuildInSubprocess({
-            hasDetectedServices: getHasDetectedServices(),
-            builderPath: bp.path,
-          })
-        );
-      },
-      // Generated services flow:
-      // each build READS the shared `outputDir/config.json` to inherit
-      // sibling-emitted services fields while siblings WRITE
-      // it, so what a build inherits is execution-order-dependent.
-      forceSingleChain:
-        !hasExperimentalServicesV1ConfiguredInVercelConfig &&
-        !hasExperimentalServicesV2ConfiguredInVercelConfig,
-      resolveScope: async (build): Promise<InstallScope> => {
-        const service =
-          getHasDetectedServices() && typeof build.src === 'string'
-            ? serviceByBuilder.get(build)
-            : undefined;
-        if (!service) {
-          // No service context to resolve an install scope from, so the safe
-          // directory-collision analysis is impossible.
-          const key = 'no-service-context';
-          return {
-            outerKey: key,
-            innerKey: `${key}:${build.use}:${String(build.src)}`,
-            siblingsSkipInstall: false,
-          };
-        }
-        const serviceWorkspace = isExperimentalService(service)
-          ? service.workspace
-          : service.root;
-        const serviceDir =
-          serviceWorkspace && serviceWorkspace !== '.'
-            ? join(workPath, serviceWorkspace)
-            : workPath;
+    const isEligible = (build: Builder) => {
+      // A proxy installs with its own toolchain, which can differ from its
+      // service's, so its install scope can't tell what it shares with other
+      // builds. Build it after the parallel phase.
+      if (isServiceProxyBuild(build)) return false;
+      const bp =
+        typeof build.src === 'string'
+          ? buildersWithPkgs.get(build.use)
+          : undefined;
+      return (
+        !!bp &&
+        !!canBuildInSubprocess &&
+        canBuildInSubprocess({
+          hasDetectedServices: getHasDetectedServices(),
+          builderPath: bp.path,
+        })
+      );
+    };
+    // Generated services flow:
+    // each build READS the shared `outputDir/config.json` to inherit
+    // sibling-emitted services fields while siblings WRITE
+    // it, so what a build inherits is execution-order-dependent.
+    const forceSingleChain =
+      !hasExperimentalServicesV1ConfiguredInVercelConfig &&
+      !hasExperimentalServicesV2ConfiguredInVercelConfig;
+    const getServiceBuildContext = (build: Builder) => {
+      const service =
+        getHasDetectedServices() && typeof build.src === 'string'
+          ? serviceByBuilder.get(build)
+          : undefined;
+      if (!service) return undefined;
+      const serviceWorkspace = isExperimentalService(service)
+        ? service.workspace
+        : service.root;
+      const serviceDir =
+        serviceWorkspace && serviceWorkspace !== '.'
+          ? join(workPath, serviceWorkspace)
+          : workPath;
+      const toolchain = getBuildToolchain(build, service);
+      return { service, serviceDir, toolchain };
+    };
 
-        const toolchain =
-          service.runtime ??
-          ['python', 'go', 'ruby', 'rust', 'container'].find(t =>
-            build.use.startsWith(`@vercel/${t}`)
-          ) ??
-          'node';
-        const customInstall = Boolean(service.installCommand?.trim());
-        const installRoot = await resolveInstallScopeRoot({
-          toolchain,
-          serviceDir,
-          ceilingDir: repoRootPath,
-        });
-        return {
-          outerKey: `${toolchain}:${installRoot}`,
-          innerKey: getInstallScopeKey({
+    buildConcurrency = concurrency;
+    // A shared install replaces the installs these builds would run, so it
+    // counts toward their wall time.
+    const buildersStart = performance.now();
+    try {
+      const preinstalledBuilds =
+        concurrency > 1 && !forceSingleChain
+          ? await installSharedWorkspaces(
+              sortedBuilds.filter(isEligible),
+              getServiceBuildContext
+            )
+          : new Set<Builder>();
+      let uvWorkspaceBuilds: UvWorkspaceBuilds<Builder> = {
+        independent: new Set(),
+        lockedByFirst: new Set(),
+      };
+      if (concurrency > 1 && !forceSingleChain) {
+        try {
+          uvWorkspaceBuilds = await planUvWorkspaceBuilds({
+            candidates: getUvWorkspaceCandidates(
+              sortedBuilds.filter(isEligible),
+              getServiceBuildContext
+            ),
+            repoRootPath,
+          });
+        } catch (error: unknown) {
+          // Building in order is always safe, so a planning failure only costs
+          // concurrency.
+          output.debug(
+            `Building uv workspace services in order: ${error instanceof Error ? error.message : String(error)}`
+          );
+        }
+      }
+
+      await runBuildsWithConcurrency<Builder>({
+        builds: sortedBuilds,
+        concurrency,
+        isEligible,
+        forceSingleChain,
+        resolveScope: async (build): Promise<InstallScope> => {
+          const context = getServiceBuildContext(build);
+          if (!context) {
+            // No service context to resolve an install scope from, so the safe
+            // directory-collision analysis is impossible.
+            const key = 'no-service-context';
+            return {
+              outerKey: key,
+              innerKey: `${key}:${build.use}:${String(build.src)}`,
+              siblingsSkipInstall: false,
+            };
+          }
+          const { service, serviceDir, toolchain } = context;
+          const customInstall = Boolean(service.installCommand?.trim());
+          const installRoot = await resolveInstallScopeRoot({
             toolchain,
-            installDirectory: serviceDir,
-            installCommand: service.installCommand,
-          }),
-          // Only Node default installs are deduped across workers via the
-          // merged-back `meta.runNpmInstallSet`, custom commands and other
-          // toolchains would re-run a real install.
-          siblingsSkipInstall: toolchain === 'node' && !customInstall,
-        };
-      },
-      runBuild: (build, concurrent) => buildOne(build, concurrent),
-      log: message => output.log(message),
-      reportSecondaryError: (err, build) => {
-        output.error(
-          `Build failed for "${build.src}": ${err instanceof Error ? err.message : String(err)}`
-        );
-      },
-    });
+            serviceDir,
+            ceilingDir: repoRootPath,
+          });
+          if (
+            uvWorkspaceBuilds.independent.has(build) ||
+            uvWorkspaceBuilds.lockedByFirst.has(build)
+          ) {
+            // Each service installs its own uv workspace member into its own
+            // environment. Only the first one may write the workspace lockfile,
+            // so the rest wait for it, unless the lockfile already exists.
+            return {
+              outerKey: `${toolchain}:${installRoot}`,
+              innerKey: `uv-workspace:${installRoot}`,
+              siblingsSkipInstall: true,
+              preinstalled: uvWorkspaceBuilds.independent.has(build),
+            };
+          }
+          return {
+            outerKey: `${toolchain}:${installRoot}`,
+            innerKey: getInstallScopeKey({
+              toolchain,
+              installDirectory: serviceDir,
+              installCommand: service.installCommand,
+            }),
+            // Only Node default installs are deduped across workers via the
+            // merged-back `meta.runNpmInstallSet`, custom commands and other
+            // toolchains would re-run a real install.
+            siblingsSkipInstall: toolchain === 'node' && !customInstall,
+            preinstalled: preinstalledBuilds.has(build),
+          };
+        },
+        runBuild: (build, concurrent) => buildOne(build, concurrent),
+        log: message => output.log(message),
+        reportSecondaryError: (err, build) => {
+          output.error(
+            `Build failed for "${build.src}": ${err instanceof Error ? err.message : String(err)}`
+          );
+        },
+      });
+    } finally {
+      buildersWallMs += performance.now() - buildersStart;
+    }
   };
 
   const flushOps = async () => {
@@ -1834,17 +2299,27 @@ export async function doBuild(
       ? normalizePath(src).replace(/^\.\//, '')
       : undefined;
 
+  // Services can build different stages of one Dockerfile, like
+  // `Dockerfile#web` and `Dockerfile#api`, so the stage is part of a build.
   const getBuilderIdentity = (build: Builder) => {
     const normalizedSrc = normalizeBuilderSrc(build.src);
-    return normalizedSrc ? `${build.use}:${normalizedSrc}` : undefined;
+    if (!normalizedSrc) return undefined;
+    const buildTarget = build.config?.buildTarget;
+    return typeof buildTarget === 'string'
+      ? `${build.use}:${normalizedSrc}#${buildTarget}`
+      : `${build.use}:${normalizedSrc}`;
   };
 
   const getAlreadyExecutedBuild = (candidate: Builder) => {
     const candidateIdentity = getBuilderIdentity(candidate);
     if (!candidateIdentity) return undefined;
 
+    // A daemon build produces no service output, even from the same Dockerfile.
     return executedBuilds.find(
-      build => getBuilderIdentity(build) === candidateIdentity
+      build =>
+        !build.config?.daemon &&
+        !scheduleServiceBuilds.has(build) &&
+        getBuilderIdentity(build) === candidateIdentity
     );
   };
 
@@ -1958,7 +2433,7 @@ export async function doBuild(
           .trace(() =>
             detectBuildersWithServices(files, pkg, {
               ...localConfig,
-              reservedFunctionFiles,
+              reservedServiceFiles,
               ...(generatedServicesConfig
                 ? {
                     services: generatedServicesConfig,
@@ -1984,6 +2459,7 @@ export async function doBuild(
         }
 
         detectedResolvedServices = generatedBuilders.services;
+        setServicesContext(detectedResolvedServices, generatedServicesConfig);
         if (
           !detectedResolvedServices ||
           detectedResolvedServices.length === 0
@@ -2041,6 +2517,12 @@ export async function doBuild(
             serviceByBuilder.set(service.builder, service);
             seenBuildsToRun.add(serviceBuilderIdentity);
             buildsToRun.push(service.builder);
+            // A service's proxy is built right after the service.
+            const proxyBuilder = getServiceProxyBuilder(service);
+            if (proxyBuilder) {
+              serviceByBuilder.set(proxyBuilder, service);
+              buildsToRun.push(proxyBuilder);
+            }
           }
           recordedServices.push(service);
         }
@@ -2070,6 +2552,22 @@ export async function doBuild(
       }
     }
   } finally {
+    const servicesCount = detectedResolvedServices?.length ?? 0;
+    if (servicesCount > 0 || daemonBuilds.length > 0) {
+      span.setAttributes({
+        'services.count': String(servicesCount),
+        'daemons.count': String(daemonBuilds.length),
+        'build.concurrency':
+          buildConcurrency === undefined ? undefined : String(buildConcurrency),
+        'services.build_ms.sum': String(
+          Math.round(buildDurationsMs.reduce((sum, ms) => sum + ms, 0))
+        ),
+        'services.build_ms.max': String(
+          Math.round(Math.max(0, ...buildDurationsMs))
+        ),
+        'services.build_ms.wall': String(Math.round(buildersWallMs)),
+      });
+    }
     // Settle queued filesystem ops even on the failure path, so a failed run
     // does not leave promises still writing into `outputDir`. Failed ops are
     // re-queued so the success path's flushOps() below still fails the build.
@@ -2091,52 +2589,6 @@ export async function doBuild(
   // Re-sort again, because the generated-services round appended its results after the first sort.
   sortBuildResultsByOrdinal();
 
-  // Every output path a build produced, regardless of output type. The
-  // `_vercel/schedules/` namespace is reserved for schedule entrypoints, and every
-  // function-like output (Lambda, EdgeFunction, Prerender, ContainerImage)
-  // is written to the same `functions/<path>.func` location, so any other
-  // output claiming one of these paths would silently shadow the schedule
-  // function. Service builds are written under their own namespace and
-  // cannot collide.
-  function getBuildOutputPaths(
-    build: Builder,
-    result: BuildResult | BuildOutputConfig
-  ): string[] {
-    if (!('output' in result) || !result.output) return [];
-    const { output } = result;
-    if (Array.isArray(output)) return [];
-
-    // v3 builders return a single function as the output.
-    if (isLambda(output) || isEdgeFunction(output)) {
-      if (serviceByBuilder.has(build) || typeof build.src !== 'string') {
-        return [];
-      }
-      return [getV3OutputPath(build)];
-    }
-
-    // v2 builders return a map of output path to output.
-    return Object.keys(output);
-  }
-
-  const claimedScheduleOutputPaths = new Set(
-    scheduleEntrypointPlan.outputPaths.values()
-  );
-  for (const [build, result] of buildResults) {
-    if (scheduleEntrypointBuilds.has(build)) continue;
-
-    const conflictingOutputPath = getBuildOutputPaths(build, result).find(
-      outputPath => claimedScheduleOutputPaths.has(outputPath)
-    );
-    if (conflictingOutputPath) {
-      throw new NowBuildError({
-        code: 'SCHEDULE_FUNCTION_OUTPUT_COLLISION',
-        message:
-          `Schedule function output "${conflictingOutputPath}" conflicts with another build output. ` +
-          'Move the conflicting function out of the reserved "_vercel/schedules" namespace.',
-      });
-    }
-  }
-
   // Aggregate individual package-manifest.json files from builders into
   // a single project-manifest.json and deploy-manifest.json keyed by service workspace.
   packageManifests.sort((a, b) => a.ordinal - b.ordinal);
@@ -2144,6 +2596,8 @@ export async function doBuild(
 
   if (corepackShimDir) {
     cleanupCorepack(corepackShimDir);
+    corepackShimDir = null;
+    setupCleanup.corepackShimDir = null;
   }
 
   const collectSpan = span.child('vc.finalizeBuildOutput');
@@ -2214,13 +2668,14 @@ export async function doBuild(
     }
   }
 
-  const topLevelBuildResults = nestExperimentalServicesV2Output
-    ? new Map(
-        Array.from(buildResults.entries()).filter(
-          ([build]) => !serviceByBuilder.has(build)
+  const topLevelBuildResults =
+    nestExperimentalServicesV2Output || scheduleServicePlan.services.length > 0
+      ? new Map(
+          Array.from(buildResults.entries()).filter(
+            ([build]) => !isNestedServiceBuild(build)
+          )
         )
-      )
-    : buildResults;
+      : buildResults;
 
   const builderRoutes: MergeRoutesProps['builds'] = Array.from(
     topLevelBuildResults.entries()
@@ -2356,24 +2811,56 @@ export async function doBuild(
       : mergedRoutes;
 
   // Write out the final `config.json` file based on the
-  // user configuration and Builder build results
+  // user configuration and Builder build results. The schedules of Python
+  // and Node.js schedules come from their service's build.
   const resolvedSchedules = mergeSchedules(
-    resolveScheduleEntrypointTargets(authoredSchedules, scheduleEntrypointPlan),
+    authoredSchedules.flatMap(schedule =>
+      isServiceSchedule(schedule)
+        ? (scheduleServicePlan.targets.get(schedule.name) ?? [])
+        : schedule
+    ),
     buildResults,
-    build => nestExperimentalServicesV2Output && serviceByBuilder.has(build)
+    build =>
+      isNestedServiceBuild(build)
+        ? serviceByBuilder.get(build)?.name
+        : undefined
   );
 
   await writeDaemonDescriptors(outputDir, daemons, buildResults);
 
+  // Builder-generated services are only known after the builds.
+  checkScheduleServiceNames();
+  const recordedServices = [
+    ...(servicesToRecord ?? []),
+    ...scheduleServicePlan.services.map(({ builder, ...service }) => ({
+      ...service,
+      builder: { src: builder.src, use: builder.use },
+    })),
+  ];
+  const outputServices = {
+    ...detectedExperimentalServicesV2Config,
+    ...Object.fromEntries(
+      scheduleServicePlan.services.map(service => [
+        service.name,
+        {
+          root: service.root,
+          runtime: service.runtime,
+          ...(service.entrypoint !== undefined && {
+            entrypoint: service.entrypoint,
+          }),
+          ...(service.image !== undefined && { image: service.image }),
+          ...(service.bindings && { bindings: service.bindings }),
+        },
+      ])
+    ),
+  };
   const config: BuildOutputConfig = {
     version: 3,
-    // Flagged builds always record the full daemon inventory, so an empty map
-    // tells the platform that a deployment removes all daemons.
-    ...(daemonsEnabled && {
-      daemons: Object.fromEntries(
-        Object.keys(daemons ?? {}).map(name => [name, {}])
-      ),
-    }),
+    // Builds always record the full daemon inventory, so an empty map tells
+    // the platform that a deployment removes all daemons.
+    daemons: Object.fromEntries(
+      Object.keys(daemons ?? {}).map(name => [name, {}])
+    ),
     routes: mergedRoutesWithGeneratedServicesV2Routes ?? explicitRootRoutes,
     afterCacheBypass:
       mergeAfterCacheBypass(topLevelBuildResults.values()) ??
@@ -2390,23 +2877,25 @@ export async function doBuild(
       Object.keys(detectedExperimentalServicesV1Config).length > 0 && {
         experimentalServices: detectedExperimentalServicesV1Config,
       }),
-    ...(detectedExperimentalServicesV2Config &&
-      Object.keys(detectedExperimentalServicesV2Config).length > 0 && {
-        experimentalServicesV2: detectedExperimentalServicesV2Config,
-      }),
-    ...(!detectedExperimentalServicesV1Config &&
-      servicesToRecord &&
-      servicesToRecord.length > 0 && {
-        services: servicesToRecord,
-      }),
+    ...(Object.keys(outputServices).length > 0 && {
+      experimentalServicesV2: outputServices,
+    }),
+    ...((!detectedExperimentalServicesV1Config ||
+      scheduleServicePlan.services.length > 0) &&
+      recordedServices.length > 0 && { services: recordedServices }),
     ...(mergedDeploymentId && { deploymentId: mergedDeploymentId }),
   };
   await fs.writeJSON(join(outputDir, 'config.json'), config, { spaces: 2 });
-  if (nestExperimentalServicesV2Output) {
+  if (
+    nestExperimentalServicesV2Output ||
+    scheduleServicePlan.services.length > 0
+  ) {
     await writeServiceConfigs(
       outputDir,
       buildResults,
-      serviceByBuilder,
+      new Map(
+        [...serviceByBuilder].filter(([build]) => isNestedServiceBuild(build))
+      ),
       serviceFileOverrides,
       detectedExperimentalServicesV2Config,
       readJSONFile,
@@ -2415,6 +2904,49 @@ export async function doBuild(
   }
 
   await writeFlagsJSON(buildResults.values(), outputDir, output);
+
+  if (embedSnapshots) {
+    // Snapshots are an optional fallback, so failing to write them must not
+    // fail the build.
+    await span.child('vc.writeSnapshots').trace(async s => {
+      try {
+        const snapshotsDir = join(outputDir, 'snapshots');
+        if (flagsSnapshots && flagsSnapshots.size > 0) {
+          await writeSnapshots(
+            join(snapshotsDir, 'vercel-flags'),
+            outputDir,
+            flagsSnapshots,
+            FLAGS_SNAPSHOT_FILE_REGEX
+          );
+        }
+        const results = await prepareGlobalConfigSnapshots({
+          env: process.env as Record<string, string | undefined>,
+          snapshotsDir: join(snapshotsDir, 'global-config'),
+          root: outputDir,
+          userAgent,
+          output,
+        });
+        const skipped = results
+          .filter(result => result.outcome === 'skipped')
+          .map(result => result.id);
+        if (skipped.length > 0) {
+          output.warn(
+            `Global Config snapshots were not written for ${skipped.join(', ')}: they could not be read with their connection tokens, so they are not embedded into the functions.`
+          );
+        }
+        s.setAttributes({
+          flagsSnapshots: String(flagsSnapshots?.size ?? 0),
+          globalConfigs: String(results.length),
+          globalConfigSnapshots: String(results.length - skipped.length),
+        });
+      } catch (error) {
+        s.setAttributes({ error: 'true' });
+        output.warn(
+          `Failed to write Global Config and Flags snapshots: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    });
+  }
 
   // Warn when the detected frameworks don't match how the project was built.
   await span.child('vc.frameworkCrossCheck').trace(async s => {
@@ -2592,7 +3124,7 @@ function mergeCrons(
 function mergeSchedules(
   authored: Schedule[],
   buildResults: Map<Builder, BuildResult | BuildOutputConfig>,
-  isNestedServiceBuild: (build: Builder) => boolean
+  getNestedServiceName: (build: Builder) => string | undefined
 ): Schedule[] {
   const schedules: Schedule[] = [...authored];
   const sources = new Map<string, string>();
@@ -2627,14 +3159,9 @@ function mergeSchedules(
     }
     const entries = Object.entries(result.schedules);
     if (entries.length === 0) continue;
-    if (isNestedServiceBuild(build)) {
-      // Function targets are relocated under the service's output directory,
-      // so a service's schedules cannot be carried over unchanged.
-      throw new NowBuildError({
-        code: 'SERVICE_BUILD_OUTPUT_SCHEDULES_UNSUPPORTED',
-        message: `Schedules in ${source} are not supported for services yet. Define them in vercel.json instead.`,
-      });
-    }
+    // A nested service's functions are relocated under its own output
+    // directory, so its schedules name the service that owns the function.
+    const service = getNestedServiceName(build);
     for (const [key, schedule] of entries) {
       if (!isPlainObject(schedule)) {
         throw invalid('must be objects.');
@@ -2649,7 +3176,23 @@ function mergeSchedules(
           `cannot set \`name\` on "${key}". The schedule's key is its name.`
         );
       }
-      const named = { name: key, ...schedule } as Schedule;
+      if (service !== undefined) {
+        if (!('function' in schedule)) {
+          throw invalid(
+            `must target a \`function\`. "${key}" is in the build output of service "${service}", so it can only invoke that service's functions.`
+          );
+        }
+        if ('service' in schedule) {
+          throw invalid(
+            `cannot set \`service\` on "${key}". It is set to "${service}", the service that built it.`
+          );
+        }
+      }
+      const named = {
+        name: key,
+        ...schedule,
+        ...(service !== undefined && { service }),
+      } as Schedule;
       claim(named, source);
       schedules.push(named);
     }
@@ -2719,6 +3262,54 @@ function appendBuildOutputRouteTables(
   return routes.length > 0 ? routes : undefined;
 }
 
+function appendServiceRouteTables(
+  configuredRoutes: Route[],
+  ...builderRouteTables: Array<BuildOutputConfig['routes'] | null | undefined>
+): BuildOutputConfig['routes'] | undefined {
+  const hasConfiguredRequestPathTransform = configuredRoutes.some(
+    route =>
+      !isHandler(route) &&
+      route.transforms?.some(transform => transform.type === 'request.path')
+  );
+  if (!hasConfiguredRequestPathTransform) {
+    return appendBuildOutputRouteTables(
+      configuredRoutes,
+      ...builderRouteTables
+    );
+  }
+
+  // Builder path transforms copy the resolved path into the runtime request.
+  // Keep them in their original phase, but do not replace an explicit path.
+  const builderRoutesWithRequestPathFallbacks = builderRouteTables.map(routes =>
+    routes?.map((route: Route) => {
+      if (isHandler(route) || route.dest === undefined || !route.transforms) {
+        return route;
+      }
+
+      const hasRequestPathTransform = route.transforms.some(
+        transform => transform.type === 'request.path'
+      );
+      if (!hasRequestPathTransform) {
+        return route;
+      }
+
+      return {
+        ...route,
+        transforms: route.transforms.map(transform =>
+          transform.type === 'request.path'
+            ? { ...transform, fallback: true }
+            : transform
+        ),
+      };
+    })
+  );
+
+  return appendBuildOutputRouteTables(
+    configuredRoutes,
+    ...builderRoutesWithRequestPathFallbacks
+  );
+}
+
 function prependMissingBuildOutputRoutes(
   routesToPrepend: BuildOutputConfig['routes'],
   existingRoutes: BuildOutputConfig['routes']
@@ -2754,13 +3345,22 @@ async function writeServiceConfigs(
     string,
     Array<Record<string, PathOverride>>
   >();
+  // Results of builds that run as a service's proxy.
+  const proxyResults = new Set<BuildResult | BuildOutputConfig>();
 
   for (const [build, buildResult] of buildResults) {
     const service = serviceByBuilder.get(build);
     if (!service) continue;
 
     const results = serviceResults.get(service.name) || [];
-    results.push(buildResult);
+    // A proxy's routes go first, so it runs ahead of the service's own
+    // builder routes, like a project-level proxy does.
+    if (build.config?.middleware === true) {
+      proxyResults.add(buildResult);
+      results.unshift(buildResult);
+    } else {
+      results.push(buildResult);
+    }
     serviceResults.set(service.name, results);
 
     const fileOverrides = serviceFileOverrides.get(build);
@@ -2793,8 +3393,17 @@ async function writeServiceConfigs(
       // result. Treat the on-disk config purely as a fallback for fields
       // the build results don't carry, because appending both copies would
       // duplicate every route.
-      const existingRoutes =
-        routes.length > 0 ? undefined : existingConfig?.routes;
+      // A proxy's own routes don't count, so the fallback still applies.
+      const hasBuilderRoutes = results.some(
+        result =>
+          !proxyResults.has(result) &&
+          'routes' in result &&
+          Array.isArray(result.routes) &&
+          result.routes.length > 0
+      );
+      const existingRoutes = hasBuilderRoutes
+        ? undefined
+        : existingConfig?.routes;
       const existingCrons = results.some(
         result => 'crons' in result && result.crons?.length
       )
@@ -2816,7 +3425,7 @@ async function writeServiceConfigs(
           'framework' in result && Boolean(result.framework)
       )?.framework;
 
-      const mergedRoutes = appendBuildOutputRouteTables(
+      const mergedRoutes = appendServiceRouteTables(
         configuredRoutes,
         routes,
         existingRoutes
@@ -3105,6 +3714,24 @@ async function writeBuildJson(buildsJson: BuildsManifest, outputDir: string) {
   await fs.writeJSON(join(outputDir, 'builds.json'), buildsJson, { spaces: 2 });
 }
 
+/** A service's `proxy` build, which names its service in `serviceName`. */
+function isServiceProxyBuild(build: Builder): boolean {
+  return (
+    build.config?.middleware === true &&
+    typeof build.config.serviceName === 'string'
+  );
+}
+
+function getBuildToolchain(build: Builder, service?: Service): string {
+  return (
+    service?.runtime ??
+    ['python', 'go', 'ruby', 'rust', 'container'].find(t =>
+      build.use.startsWith(`@vercel/${t}`)
+    ) ??
+    'node'
+  );
+}
+
 function normalizeServiceRoutePrefix(routePrefix: string): string {
   let prefix = routePrefix.startsWith('/') ? routePrefix : `/${routePrefix}`;
   if (prefix !== '/' && prefix.endsWith('/')) {
@@ -3143,7 +3770,7 @@ function getServicesMergeEntrypoint(
   return `svc:${sortKey}:${normalized}:${service.name}:${buildSrc}`;
 }
 
-function attachQueueServiceTrigger(
+export function attachQueueServiceTrigger(
   buildOutput: BuildResultV2Typical['output'] | BuildResultV3['output'],
   service: ExperimentalService
 ): void {
@@ -3176,7 +3803,7 @@ function attachQueueServiceTrigger(
       appendTrigger(buildOutput, trigger);
     } else {
       for (const output of Object.values(buildOutput)) {
-        if (isLambda(output)) {
+        if (isLambda(output) || output.type === 'ContainerImage') {
           appendTrigger(output, trigger);
         }
       }
@@ -3188,26 +3815,28 @@ function triggerMatches(
   trigger: TriggerEvent,
   existingTrigger: TriggerEvent
 ): boolean {
-  if (trigger.type === 'schedule/v1beta') {
-    return trigger.type === existingTrigger.type;
+  if (trigger.type !== existingTrigger.type) return false;
+  if ('topic' in trigger && 'topic' in existingTrigger) {
+    return (
+      trigger.topic === existingTrigger.topic &&
+      trigger.consumer === existingTrigger.consumer
+    );
   }
-
-  return (
-    trigger.type === existingTrigger.type &&
-    trigger.topic === existingTrigger.topic &&
-    trigger.consumer === existingTrigger.consumer
-  );
+  return !('topic' in trigger) && !('topic' in existingTrigger);
 }
 
-function appendTrigger(lambda: Lambda, trigger: TriggerEvent): void {
-  const existingTriggers = Array.isArray(lambda.experimentalTriggers)
-    ? lambda.experimentalTriggers
+function appendTrigger(
+  output: Lambda | ContainerImage,
+  trigger: TriggerEvent
+): void {
+  const existingTriggers = Array.isArray(output.experimentalTriggers)
+    ? output.experimentalTriggers
     : [];
   const alreadyConfigured = existingTriggers.some(existing =>
     triggerMatches(trigger, existing)
   );
   if (!alreadyConfigured) {
-    lambda.experimentalTriggers = [...existingTriggers, trigger];
+    output.experimentalTriggers = [...existingTriggers, trigger];
   }
 }
 

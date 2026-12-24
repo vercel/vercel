@@ -17,6 +17,7 @@
  * - imports inside function bodies are lazy and excluded
  * - `if TYPE_CHECKING:` blocks never run at runtime and are excluded
  * - both branches of module-level `if` / `try` are included
+ * - PEP 810 `lazy` imports are followed like eager ones
  */
 
 import fs from 'fs';

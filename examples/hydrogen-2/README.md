@@ -8,11 +8,18 @@ This directory is a brief example of a [Hydrogen v2](https://shopify.dev/custom-
 
 _Live Example: https://hydrogen-v2-template.vercel.app_
 
-You can also deploy using the [Vercel CLI](https://vercel.com/docs/cli):
+On macOS or Linux (x64 or arm64), install the standalone [Vercel CLI](https://vercel.com/docs/cli#installing-vercel-cli) with Bash, curl, and tar.
+
+```bash
+curl -fsSL https://vercel.com/setup.sh | bash
+```
+
+On Windows, use `npm i -g vercel@latest` with Node.js 22 or later instead.
+
+Open a new terminal and deploy your project.
 
 ```sh
-npm i -g vercel
-vercel
+vercel deploy
 ```
 
 Hydrogen is Shopify’s stack for headless commerce. Hydrogen is designed to dovetail with [Remix](https://remix.run/), Shopify’s full stack web framework. This template contains a **minimal setup** of components, queries and tooling to get started with Hydrogen.

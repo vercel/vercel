@@ -1,13 +1,40 @@
-import { existsSync } from 'fs';
-import { realpath } from 'fs/promises';
-import { isAbsolute, join, relative, sep } from 'path';
+import { realpath, stat } from 'fs/promises';
+import { isAbsolute, join } from 'path';
 import {
   type Builder,
   type DaemonConfig,
   getDaemonImageRepository,
   NowBuildError,
   normalizePath,
+  normalizeVcrImageRef,
+  splitDockerfileEntrypoint,
 } from '@vercel/build-utils';
+import { isOutside } from './is-outside';
+
+/**
+ * Moves a `#stage` in each daemon's `entrypoint`, like `Dockerfile#worker`,
+ * into `buildTarget`, so `entrypoint` is a plain Dockerfile path from here on.
+ */
+export function splitDaemonEntrypoints(
+  daemons: Record<string, DaemonConfig> | undefined
+): Record<string, DaemonConfig & { buildTarget?: string }> | undefined {
+  if (daemons === undefined) return undefined;
+  return Object.fromEntries(
+    Object.entries(daemons).map(([name, daemon]) => {
+      // A prebuilt `image` has no Dockerfile to split.
+      if (daemon.entrypoint === undefined) return [name, daemon];
+      const { path, buildTarget } = splitDockerfileEntrypoint(
+        daemon.entrypoint
+      );
+      return [
+        name,
+        buildTarget === undefined
+          ? daemon
+          : { ...daemon, entrypoint: path, buildTarget },
+      ];
+    })
+  );
+}
 
 /**
  * Daemons whose names differ only in repeated dashes, like `a-b` and `a--b`,
@@ -17,7 +44,9 @@ export function validateDaemonImageRepositories(
   daemons: Record<string, DaemonConfig> | undefined
 ): void {
   const owners = new Map<string, string>();
-  for (const name of Object.keys(daemons ?? {})) {
+  for (const [name, daemon] of Object.entries(daemons ?? {})) {
+    // A prebuilt image isn't pushed, so it claims no repository.
+    if (daemon.image !== undefined) continue;
     const repository = getDaemonImageRepository(name);
     const owner = owners.get(repository);
     if (owner !== undefined) {
@@ -28,47 +57,6 @@ export function validateDaemonImageRepositories(
     }
     owners.set(repository, name);
   }
-}
-
-/** The Dockerfile of each daemon, relative to the project. */
-export function getDaemonDockerfiles(
-  daemons: Record<string, DaemonConfig> | undefined
-): Set<string> {
-  return new Set(
-    Object.values(daemons ?? {}).map(daemon =>
-      normalizePath(join(daemon.root, daemon.entrypoint))
-    )
-  );
-}
-
-/** Root files that make detection pick the Container framework preset. */
-const CONTAINER_PRESET_FILES = [
-  'Dockerfile.vercel',
-  'Containerfile.vercel',
-  'Dockerfile',
-  'Containerfile',
-];
-
-/**
- * Whether the Container preset would only be detected, or only build, because
- * of a daemon's Dockerfile at the project root. Detecting it then would also
- * deploy the daemon as the project's app.
- */
-export function isContainerPresetFromDaemons(
-  workPath: string,
-  daemons: Record<string, DaemonConfig> | undefined
-): boolean {
-  const present = CONTAINER_PRESET_FILES.filter(name =>
-    existsSync(join(workPath, name))
-  );
-  if (present.length === 0) return false;
-  const daemonDockerfiles = getDaemonDockerfiles(daemons);
-  // `@vercel/container` builds an opt-in marker, else a plain `Dockerfile`.
-  const built = present.find(name => name !== 'Containerfile');
-  return (
-    (built !== undefined && daemonDockerfiles.has(built)) ||
-    present.every(name => daemonDockerfiles.has(name))
-  );
 }
 
 /** One `@vercel/container` build per daemon. */
@@ -92,7 +80,20 @@ export async function getDaemonBuilders({
   const repoRoot = await realpath(repoRootPath);
   return Promise.all(
     Object.entries(daemons).map(async ([name, daemon]) => {
-      const source = normalizePath(join(daemon.root, daemon.entrypoint));
+      if (daemon.image !== undefined) {
+        // An untagged ref means `:latest`; Build Output carries it explicitly.
+        const image = normalizeVcrImageRef(daemon.image);
+        // `src` names no file, but must be unique per build and must not look
+        // like a Dockerfile.
+        return {
+          src: `.vercel/daemons/${name}/<image>`,
+          use: '@vercel/container',
+          config: { daemon: { name, ...daemon, image }, handler: image },
+        };
+      }
+      // vercel.json validation requires both without an `image`.
+      const daemonRoot = daemon.root ?? '.';
+      const source = normalizePath(join(daemonRoot, daemon.entrypoint ?? ''));
       // `files` only lists the project, so sources above it are checked on disk.
       const aboveProject = source.startsWith('../');
       const invalidSource = (reason: string) =>
@@ -104,7 +105,7 @@ export async function getDaemonBuilders({
         "isn't in the project files. Check `root` and `entrypoint`, and that .vercelignore doesn't exclude it."
       );
       if (
-        isAbsolute(daemon.root) ||
+        isAbsolute(daemonRoot) ||
         (!aboveProject && !files.includes(source))
       ) {
         throw notInProject;
@@ -114,17 +115,29 @@ export async function getDaemonBuilders({
       const dockerfile = await realpath(join(workPath, source)).catch(() => {
         throw notInProject;
       });
-      const relativePath = relative(aboveProject ? repoRoot : root, dockerfile);
-      if (
-        isAbsolute(relativePath) ||
-        relativePath === '..' ||
-        relativePath.startsWith(`..${sep}`)
-      ) {
+      if (isOutside(aboveProject ? repoRoot : root, dockerfile)) {
         throw invalidSource(
           aboveProject
             ? 'is outside the repository.'
             : 'is a symlink to a file outside the project.'
         );
+      }
+      // The root is the image's build context. A `root` like `../../..` with a
+      // matching `entrypoint` would otherwise send everything above the
+      // repository to the image build.
+      const invalidRoot = (reason: string) =>
+        new NowBuildError({
+          code: 'INVALID_DAEMON_ROOT',
+          message: `Can't build daemon "${name}": \`root\` "${daemonRoot}" ${reason}`,
+        });
+      const context = await realpath(join(workPath, daemonRoot)).catch(
+        () => undefined
+      );
+      if (!context || !(await stat(context)).isDirectory()) {
+        throw invalidRoot("isn't a directory.");
+      }
+      if (isOutside(repoRoot, context)) {
+        throw invalidRoot('is outside the repository.');
       }
       return {
         src: source,

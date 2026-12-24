@@ -40,7 +40,10 @@ import {
   deploymentSourceDateEpoch,
 } from '../src/engines/buildah';
 import type { BuildPushParams } from '../src/engines/types';
-import { buildSchedulesCommandImage } from '../src/schedules-command';
+import {
+  buildPrebuiltSchedulesCommandImage,
+  buildSchedulesCommandImage,
+} from '../src/schedules-command';
 import {
   __resetStorageDriverCache,
   buildahStorageArgs,
@@ -627,6 +630,9 @@ describe('Buildah schedule images', () => {
         const id = builds.length === 1 ? scheduleImageId : dispatcherImageId;
         return { stdout: `--> ${id}\n`, stderr: '' };
       }
+      if (args.includes('inspect')) {
+        return { stdout: '{}', stderr: '' };
+      }
       if (args.includes('push')) {
         writeFileSync(
           flagValue(args, '--digestfile'),
@@ -658,9 +664,9 @@ describe('Buildah schedule images', () => {
     expect(flagValue(schedule.args, '-t')).toBe(localTag);
     expect(flagValue(dispatcher.args, '-t')).toBe(localTag);
     expect(dispatcher.dockerfile.split('\n')[0]).toBe(`FROM ${localTag}`);
-    expect(schedule.args).toContain('--pull=always');
+    expect(schedule.args).toContain('--pull=newer');
     expect(dispatcher.args).toContain('--pull=never');
-    expect(dispatcher.args).not.toContain('--pull=always');
+    expect(dispatcher.args).not.toContain('--pull=newer');
     expect(push.slice(-2)).toEqual([localTag, `docker://${params.imageRef}`]);
   });
 
@@ -707,6 +713,107 @@ describe('Buildah schedule images', () => {
     expect(schedule.args.some(arg => arg.startsWith('--pull'))).toBe(false);
     expect(dispatcher.args).toContain('--pull=never');
     expect(push.at(-1)).toBe(params.imageRef);
+  });
+
+  it('pulls, checks ONBUILD, records pulled image ID, and builds locally for a prebuilt schedule image', async () => {
+    vi.stubEnv('VERCEL_BUILDAH_STORE_CACHE', '1');
+    const baseImage = 'vcr.vercel.com/team/project/cli:v1';
+    const baseImageId = 'c'.repeat(64);
+    const derivedImageId = 'd'.repeat(64);
+    const calls: string[][] = [];
+    let derivedDockerfile = '';
+
+    runMock.mockImplementation(async (_command, args) => {
+      calls.push(args);
+      if (args.includes('pull')) {
+        return { stdout: `${baseImageId}\n`, stderr: '' };
+      }
+      if (args.includes('inspect')) {
+        return {
+          stdout: JSON.stringify({ Docker: { config: { OnBuild: null } } }),
+          stderr: '',
+        };
+      }
+      if (args.includes('build')) {
+        derivedDockerfile = readFileSync(flagValue(args, '-f'), 'utf8');
+        return { stdout: `--> ${derivedImageId}\n`, stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    });
+
+    const engine = createBuildahEngine(client);
+    await buildPrebuiltSchedulesCommandImage(
+      engine,
+      { imageRef: params.imageRef, useBuildahStoreCache: true },
+      baseImage,
+      __filename
+    );
+
+    const pullArgs = calls.find(args => args.includes('pull'))!;
+    const inspectArgs = calls.find(args => args.includes('inspect'))!;
+    const buildArgs = calls.find(args => args.includes('build'))!;
+    expect(calls.indexOf(pullArgs)).toBeLessThan(calls.indexOf(inspectArgs));
+    expect(calls.indexOf(inspectArgs)).toBeLessThan(calls.indexOf(buildArgs));
+    expect(pullArgs).toEqual(
+      expect.arrayContaining([
+        'pull',
+        '--platform',
+        'linux/amd64',
+        '--policy=always',
+        '--',
+        baseImage,
+      ])
+    );
+    expect(inspectArgs).toEqual(
+      expect.arrayContaining(['inspect', '--type', 'image', '--', baseImageId])
+    );
+    expect(buildArgs).toContain('--pull=never');
+    expect(buildArgs).not.toContain('--pull=newer');
+    expect(derivedDockerfile.split('\n')[0]).toBe(`FROM ${baseImageId}`);
+
+    const records = await listStateRecords(
+      buildahStoreStateDirectory(),
+      '.images'
+    );
+    expect(records.map(record => readFileSync(record, 'utf8')).sort()).toEqual([
+      `${baseImageId}\n`,
+      `${derivedImageId}\n`,
+    ]);
+  });
+
+  it('rejects a prebuilt Docker-format schedule image with ONBUILD triggers on Buildah', async () => {
+    const baseImage = 'vcr.vercel.com/team/project/cli:v1';
+    const calls: string[][] = [];
+
+    runMock.mockImplementation(async (_command, args) => {
+      calls.push(args);
+      if (args.includes('pull')) {
+        return { stdout: `${'c'.repeat(64)}\n`, stderr: '' };
+      }
+      if (args.includes('inspect')) {
+        return {
+          stdout: JSON.stringify({
+            Docker: { config: { OnBuild: ['COPY payload /payload'] } },
+          }),
+          stderr: '',
+        };
+      }
+      return { stdout: '', stderr: '' };
+    });
+
+    const engine = createBuildahEngine(client);
+    await expect(
+      buildPrebuiltSchedulesCommandImage(
+        engine,
+        { imageRef: params.imageRef },
+        baseImage,
+        __filename
+      )
+    ).rejects.toThrow('declares ONBUILD');
+
+    expect(calls.some(args => args.includes('pull'))).toBe(true);
+    expect(calls.some(args => args.includes('inspect'))).toBe(true);
+    expect(calls.some(args => args.includes('build'))).toBe(false);
   });
 });
 
@@ -818,17 +925,25 @@ describe('creatorArgs', () => {
     buildImage: 'docker.io/library/golang:1.25.12-bookworm',
     runImage: 'gcr.io/distroless/cc-debian12',
   };
-  const imageRef = 'vcr.vercel.com/acme/app/go:abc';
+  const target = {
+    kind: 'registry' as const,
+    imageRef: 'vcr.vercel.com/acme/app/go:abc',
+    credentials: {
+      registry: 'vcr.vercel.com',
+      username: 'team_test',
+      token: 'oidc-token',
+    },
+  };
 
   it('turns on the lifecycle debug log when asked', () => {
-    expect(creatorArgs(image, imageRef, { debug: true })).toContain(
+    expect(creatorArgs(image, target, { debug: true })).toContain(
       '-log-level=debug'
     );
   });
 
   it('keeps the default log level otherwise', () => {
     expect(
-      creatorArgs(image, imageRef).some(arg => arg.startsWith('-log-level'))
+      creatorArgs(image, target).some(arg => arg.startsWith('-log-level'))
     ).toBe(false);
   });
 });

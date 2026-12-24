@@ -19,6 +19,7 @@ import {
 import { runStoreCommand } from './command';
 import type {
   BuildahStorePaths,
+  PrewarmResult,
   RestoreResult,
   SaveResult,
 } from './command/types';
@@ -33,6 +34,8 @@ const STORE_PATHS: BuildahStorePaths = {
   // Buildah's default when running as root, as it does in the build container.
   blobInfoCache: '/var/lib/containers/cache/blob-info-cache-v1.sqlite',
 };
+/** Beside the graph root, so both stores are on one filesystem. */
+const PREWARM_GRAPH_ROOT = `${BUILDAH_GRAPH_ROOT}.prewarm`;
 
 /** One snapshot per project: every service shares Buildah's native image store. */
 export class BuildahStoreCache {
@@ -94,11 +97,15 @@ export class BuildahStoreCache {
     let result = 'miss';
     let reason: string | undefined;
     let bytes = 0;
+    let prewarm: PrewarmResult | undefined;
     try {
       const archive = await this.archivePath({ create: false });
       const restored = await restoreStore(archive);
       result = restored.status;
-      if (restored.status === 'hit') bytes = restored.bytes;
+      if (restored.status === 'hit') {
+        bytes = restored.bytes;
+        prewarm = restored.prewarm;
+      }
       if (restored.status === 'miss') reason = restored.reason;
     } catch (error) {
       result = 'miss';
@@ -109,6 +116,16 @@ export class BuildahStoreCache {
     const restoredBytes = result === 'hit' ? bytes : 0;
     const detail =
       reason ?? (result === 'hit' ? formatBytes(restoredBytes) : undefined);
+    const prewarmError = prewarm?.error
+      ? failureReason(prewarm.error)
+      : undefined;
+    if (prewarm) {
+      debug(
+        prewarmError
+          ? `could not prewarm Buildah storage: ${prewarmError}`
+          : `prewarmed Buildah storage in ${prewarm.durationMs}ms`
+      );
+    }
     done(
       `Buildah store cache: ${result}${detail ? ` (${detail})` : ''} in ${elapsed(start)}`
     );
@@ -117,6 +134,9 @@ export class BuildahStoreCache {
       'container.buildah_store.restore_ms': String(Date.now() - start),
       'container.buildah_store.restore_bytes': String(restoredBytes),
       'container.buildah_store.miss_reason': reason,
+      'container.buildah_store.prewarm_ms':
+        prewarm && String(prewarm.durationMs),
+      'container.buildah_store.prewarm_error': prewarmError,
     });
   }
 
@@ -200,6 +220,10 @@ async function restoreStore(archive: string): Promise<RestoreResult> {
         archive,
         storeLock: storeLock.path,
         marker: join(state, 'restored'),
+        prewarm: {
+          graphRoot: PREWARM_GRAPH_ROOT,
+          buildahArgs: await buildahStorageArgs(PREWARM_GRAPH_ROOT),
+        },
       },
     },
     gate

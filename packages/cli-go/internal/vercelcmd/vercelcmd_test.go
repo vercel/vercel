@@ -30,6 +30,7 @@ type harness struct {
 	stderr   *bytes.Buffer
 	ios      *iostreams.IOStreams
 	env      map[string]string
+	stdinTTY bool
 	ctx      context.Context
 }
 
@@ -86,6 +87,7 @@ func (h *harness) run(args ...string) int {
 		LookupEnv:   func(k string) (string, bool) { v, ok := h.env[k]; return v, ok },
 		HTTP:        h.api.Client(),
 		OpenBrowser: func(string) error { return nil },
+		StdinTTY:    h.stdinTTY,
 		Issuer:      h.api.URL + "/",
 	})
 }

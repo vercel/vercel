@@ -1,5 +1,150 @@
 # @vercel/gatsby-plugin-vercel-builder
 
+## 2.2.99
+
+### Patch Changes
+
+- Updated dependencies [22e53a8]
+- Updated dependencies [75c70c6]
+  - @vercel/build-utils@15.14.0
+
+## 2.2.98
+
+### Patch Changes
+
+- Updated dependencies [a5dd3aa]
+- Updated dependencies [dcc9399]
+  - @vercel/build-utils@15.13.0
+
+## 2.2.97
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+- Updated dependencies [9e9c9e6]
+  - @vercel/build-utils@15.12.1
+
+## 2.2.96
+
+### Patch Changes
+
+- Updated dependencies [247d749]
+- Updated dependencies [ffcf491]
+  - @vercel/build-utils@15.12.0
+
+## 2.2.95
+
+### Patch Changes
+
+- Updated dependencies [683841a]
+  - @vercel/build-utils@15.11.0
+
+## 2.2.94
+
+### Patch Changes
+
+- Updated dependencies [be58945]
+- Updated dependencies [bfbd4ee]
+- Updated dependencies [b0e7468]
+  - @vercel/build-utils@15.10.0
+
+## 2.2.93
+
+### Patch Changes
+
+- Updated dependencies [d4d8d04]
+  - @vercel/build-utils@15.9.0
+
+## 2.2.92
+
+### Patch Changes
+
+- Updated dependencies [a2c81d5]
+- Updated dependencies [fe950dd]
+  - @vercel/build-utils@15.8.0
+
+## 2.2.91
+
+### Patch Changes
+
+- Updated dependencies [4f832e2]
+- Updated dependencies [04322ca]
+  - @vercel/build-utils@15.7.0
+
+## 2.2.90
+
+### Patch Changes
+
+- Updated dependencies [5bb1bbf]
+- Updated dependencies [f64d637]
+  - @vercel/build-utils@15.6.0
+
+## 2.2.89
+
+### Patch Changes
+
+- Updated dependencies [200bff2]
+- Updated dependencies [a35a659]
+- Updated dependencies [88289f2]
+  - @vercel/build-utils@15.5.0
+
+## 2.2.88
+
+### Patch Changes
+
+- Updated dependencies [f32d550]
+  - @vercel/build-utils@15.4.2
+
+## 2.2.87
+
+### Patch Changes
+
+- Updated dependencies [5101269]
+- Updated dependencies [9d50eb8]
+- Updated dependencies [160d952]
+  - @vercel/build-utils@15.4.1
+
+## 2.2.86
+
+### Patch Changes
+
+- Updated dependencies [4a4ac86]
+- Updated dependencies [d92b1fb]
+- Updated dependencies [598ca10]
+  - @vercel/build-utils@15.4.0
+
+## 2.2.85
+
+### Patch Changes
+
+- Updated dependencies [a995013]
+- Updated dependencies [e29c83e]
+- Updated dependencies [e9320e2]
+- Updated dependencies [ffeca14]
+- Updated dependencies [a7f771b]
+  - @vercel/build-utils@15.3.0
+
+## 2.2.84
+
+### Patch Changes
+
+- Updated dependencies [8e49a01]
+  - @vercel/build-utils@15.2.1
+
+## 2.2.83
+
+### Patch Changes
+
+- Updated dependencies [cd2647b]
+  - @vercel/build-utils@15.2.0
+
+## 2.2.82
+
+### Patch Changes
+
+- Updated dependencies [11a7991]
+  - @vercel/build-utils@15.1.1
+
 ## 2.2.81
 
 ### Patch Changes

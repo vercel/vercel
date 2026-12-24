@@ -38,13 +38,15 @@ export const pyProjectProjectSchema = z.object({
   maintainers: z.array(personSchema).optional(),
   license: licenseSchema.optional(),
   classifiers: z.array(z.string()).optional(),
-  urls: z.record(z.string()).optional(),
+  urls: z.record(z.string(), z.string()).optional(),
   dependencies: z.array(z.string()).optional(),
-  'optional-dependencies': z.record(z.array(z.string())).optional(),
+  'optional-dependencies': z.record(z.string(), z.array(z.string())).optional(),
   dynamic: z.array(z.string()).optional(),
   'requires-python': z.string().optional(),
-  scripts: z.record(z.string()).optional(),
-  entry_points: z.record(z.record(z.string())).optional(),
+  scripts: z.record(z.string(), z.string()).optional(),
+  entry_points: z
+    .record(z.string(), z.record(z.string(), z.string()))
+    .optional(),
 });
 
 export const dependencyGroupIncludeSchema = z.object({
@@ -57,6 +59,7 @@ export const dependencyGroupEntrySchema = z.union([
 ]);
 
 export const pyProjectDependencyGroupsSchema = z.record(
+  z.string(),
   z.array(dependencyGroupEntrySchema)
 );
 

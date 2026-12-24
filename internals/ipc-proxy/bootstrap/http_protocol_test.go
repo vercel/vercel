@@ -281,7 +281,6 @@ func TestHTTPBackendFailureDoesNotReplayOrAppendResponse(t *testing.T) {
 					if err != nil || response.StatusCode != 502 {
 						t.Fatalf("header reset: status=%d body=%q error=%v", response.StatusCode, body, err)
 					}
-					assertCompletionIDs(t, inv, 1)
 				} else {
 					if response.StatusCode != 200 {
 						t.Fatalf("body response status=%d", response.StatusCode)
@@ -302,11 +301,8 @@ func TestHTTPBackendFailureDoesNotReplayOrAppendResponse(t *testing.T) {
 					if !aborted || !bytes.HasPrefix(prefix, got) || bytes.Contains(got, []byte("HTTP/1.1 502")) {
 						t.Fatalf("truncation not preserved: bytes=%d error=%v", len(got), bodyErr)
 					}
-					// The original lifecycle wrapper misses end IPC when
-					// ReverseProxy panics with ErrAbortHandler. Keep HTTP abort
-					// and no-replay coverage here; completion coverage belongs
-					// with the separate lifecycle fix, not a missing-end assertion.
 				}
+				assertCompletionIDs(t, inv, 1)
 				if calls.Load() != 1 {
 					t.Fatalf("mutation replayed %d times", calls.Load())
 				}

@@ -1,10 +1,14 @@
 import {
   validateProxyConfig,
   validateProxy,
+  validateResolvedProxy,
+  resolveProxy,
   getProxyBuilder,
   detectBuilders,
   REGEX_NON_VERCEL_PLATFORM_FILES,
 } from '../src/detect-builders';
+
+const topLevelOptions = { field: 'proxy', level: 'project' } as const;
 
 beforeEach(() => {
   process.env.VERCEL_PYTHON_PROXY = '1';
@@ -22,57 +26,80 @@ describe('validateProxyConfig', () => {
   // --- valid entrypoints ---
 
   it('accepts a .ts entrypoint', () => {
-    expect(validateProxyConfig({ entrypoint: 'proxy.ts' })).toBeNull();
+    expect(
+      validateProxyConfig({ entrypoint: 'proxy.ts' }, topLevelOptions)
+    ).toBeNull();
   });
 
   it('accepts a .js entrypoint', () => {
-    expect(validateProxyConfig({ entrypoint: 'proxy.js' })).toBeNull();
+    expect(
+      validateProxyConfig({ entrypoint: 'proxy.js' }, topLevelOptions)
+    ).toBeNull();
   });
 
   it('accepts a nested .ts entrypoint', () => {
-    expect(validateProxyConfig({ entrypoint: 'routing/proxy.ts' })).toBeNull();
+    expect(
+      validateProxyConfig({ entrypoint: 'routing/proxy.ts' }, topLevelOptions)
+    ).toBeNull();
   });
 
   it('accepts a Python module:attr entrypoint', () => {
-    expect(validateProxyConfig({ entrypoint: 'proxy:app' })).toBeNull();
+    expect(
+      validateProxyConfig({ entrypoint: 'proxy:app' }, topLevelOptions)
+    ).toBeNull();
   });
 
   // --- matchers ---
 
   it('accepts a string matcher with a JS entrypoint', () => {
     expect(
-      validateProxyConfig({ entrypoint: 'proxy.ts', matcher: '/api/*' })
+      validateProxyConfig(
+        { entrypoint: 'proxy.ts', matcher: '/api/*' },
+        topLevelOptions
+      )
     ).toBeNull();
   });
 
   it('accepts an array matcher with a JS entrypoint', () => {
     expect(
-      validateProxyConfig({
-        entrypoint: 'proxy.ts',
-        matcher: ['/api/*', '/admin/*'],
-      })
+      validateProxyConfig(
+        {
+          entrypoint: 'proxy.ts',
+          matcher: ['/api/*', '/admin/*'],
+        },
+        topLevelOptions
+      )
     ).toBeNull();
   });
 
   it('accepts a matcher with a Python entrypoint', () => {
     expect(
-      validateProxyConfig({ entrypoint: 'proxy:app', matcher: '/api/*' })
+      validateProxyConfig(
+        { entrypoint: 'proxy:app', matcher: '/api/*' },
+        topLevelOptions
+      )
     ).toBeNull();
   });
 
   it('rejects a matcher missing the leading slash', () => {
-    const result = validateProxyConfig({
-      entrypoint: 'proxy.ts',
-      matcher: 'api/*',
-    });
+    const result = validateProxyConfig(
+      {
+        entrypoint: 'proxy.ts',
+        matcher: 'api/*',
+      },
+      topLevelOptions
+    );
     expect(result?.code).toBe('invalid_proxy_matcher');
   });
 
   it('rejects an empty matcher array', () => {
-    const result = validateProxyConfig({
-      entrypoint: 'proxy.ts',
-      matcher: [],
-    });
+    const result = validateProxyConfig(
+      {
+        entrypoint: 'proxy.ts',
+        matcher: [],
+      },
+      topLevelOptions
+    );
     expect(result?.code).toBe('invalid_proxy_matcher');
   });
 
@@ -80,31 +107,93 @@ describe('validateProxyConfig', () => {
 
   it('rejects when entrypoint is missing', () => {
     // @ts-expect-error — intentional bad input
-    expect(validateProxyConfig({ entrypoint: '' })?.code).toBe('invalid_proxy');
+    expect(validateProxyConfig({ entrypoint: '' }, topLevelOptions)?.code).toBe(
+      'invalid_proxy'
+    );
   });
 
   it('rejects a .mjs entrypoint', () => {
-    expect(validateProxyConfig({ entrypoint: 'proxy.mjs' })?.code).toBe(
-      'invalid_proxy_entrypoint'
-    );
+    expect(
+      validateProxyConfig({ entrypoint: 'proxy.mjs' }, topLevelOptions)?.code
+    ).toBe('invalid_proxy_entrypoint');
   });
 
   it('rejects a .d.ts file', () => {
-    expect(validateProxyConfig({ entrypoint: 'proxy.d.ts' })?.code).toBe(
-      'invalid_proxy_entrypoint'
-    );
+    expect(
+      validateProxyConfig({ entrypoint: 'proxy.d.ts' }, topLevelOptions)?.code
+    ).toBe('invalid_proxy_entrypoint');
   });
 
   it('rejects a bare .py path', () => {
-    const result = validateProxyConfig({ entrypoint: 'proxy.py' });
+    const result = validateProxyConfig(
+      { entrypoint: 'proxy.py' },
+      topLevelOptions
+    );
     expect(result?.code).toBe('invalid_proxy_entrypoint');
     expect(result?.message).toMatch(/module:attr/);
   });
 
   it('rejects module: with empty attribute', () => {
-    expect(validateProxyConfig({ entrypoint: 'proxy:' })?.code).toBe(
-      'invalid_proxy_entrypoint'
-    );
+    expect(
+      validateProxyConfig({ entrypoint: 'proxy:' }, topLevelOptions)?.code
+    ).toBe('invalid_proxy_entrypoint');
+  });
+
+  // --- field and root in messages ---
+
+  it.each([
+    [
+      { entrypoint: '' },
+      'The `services.api.proxy` property must contain an `entrypoint` string.',
+    ],
+    [
+      { entrypoint: '../proxy.ts' },
+      'The `services.api.proxy.entrypoint` path must be relative to the service root and cannot contain traversal, query, fragment, or control characters.',
+    ],
+    [
+      { entrypoint: 'proxy.mjs' },
+      'The `services.api.proxy.entrypoint` must be a `.js` or `.ts` file path, or a Python `module:attr`.',
+    ],
+    [
+      { entrypoint: 'proxy.py' },
+      'The `services.api.proxy.entrypoint` must use Python `module:attr` syntax, not a plain `.py` path.',
+    ],
+    [
+      { entrypoint: 'proxy.ts', matcher: 'api/*' },
+      'The `services.api.proxy.matcher` value must be a path matcher starting with `/`, or an array of path matchers starting with `/`.',
+    ],
+  ])('names the configured field in errors for %j', (proxy, message) => {
+    expect(
+      validateProxyConfig(proxy, {
+        field: 'services.api.proxy',
+        level: 'service',
+      })?.message
+    ).toBe(message);
+  });
+
+  it.each([
+    [
+      { entrypoint: '' },
+      'The `proxy` property must contain an `entrypoint` string.',
+    ],
+    [
+      { entrypoint: '../proxy.ts' },
+      'The `proxy.entrypoint` path must be relative to the project root and cannot contain traversal, query, fragment, or control characters.',
+    ],
+    [
+      { entrypoint: 'proxy.mjs' },
+      'The `proxy.entrypoint` must be a `.js` or `.ts` file path, or a Python `module:attr`.',
+    ],
+    [
+      { entrypoint: 'proxy.py' },
+      'The `proxy.entrypoint` must use Python `module:attr` syntax, not a plain `.py` path.',
+    ],
+    [
+      { entrypoint: 'proxy.ts', matcher: 'api/*' },
+      'The `proxy.matcher` value must be a path matcher starting with `/`, or an array of path matchers starting with `/`.',
+    ],
+  ])('keeps the top-level messages for %j', (proxy, message) => {
+    expect(validateProxyConfig(proxy, topLevelOptions)?.message).toBe(message);
   });
 });
 
@@ -115,13 +204,23 @@ describe('validateProxyConfig', () => {
 describe('validateProxy', () => {
   it('accepts a .ts entrypoint when the file exists', () => {
     expect(
-      validateProxy({ proxy: { entrypoint: 'proxy.ts' } }, ['proxy.ts'], null)
+      validateProxy(
+        { proxy: { entrypoint: 'proxy.ts' } },
+        ['proxy.ts'],
+        null,
+        topLevelOptions
+      )
     ).toBeNull();
   });
 
   it('accepts a .js entrypoint when the file exists', () => {
     expect(
-      validateProxy({ proxy: { entrypoint: 'proxy.js' } }, ['proxy.js'], null)
+      validateProxy(
+        { proxy: { entrypoint: 'proxy.js' } },
+        ['proxy.js'],
+        null,
+        topLevelOptions
+      )
     ).toBeNull();
   });
 
@@ -130,14 +229,20 @@ describe('validateProxy', () => {
       validateProxy(
         { proxy: { entrypoint: 'proxy:app' } },
         ['proxy.py', 'index.html'],
-        null
+        null,
+        topLevelOptions
       )
     ).toBeNull();
   });
 
   it('rejects when a .ts file is absent', () => {
     expect(
-      validateProxy({ proxy: { entrypoint: 'proxy.ts' } }, [], null)?.code
+      validateProxy(
+        { proxy: { entrypoint: 'proxy.ts' } },
+        [],
+        null,
+        topLevelOptions
+      )?.code
     ).toBe('proxy_entrypoint_not_found');
   });
 
@@ -145,45 +250,70 @@ describe('validateProxy', () => {
     const result = validateProxy(
       { proxy: { entrypoint: 'proxy:app' } },
       ['index.html'],
-      null
+      null,
+      topLevelOptions
     );
     expect(result?.code).toBe('proxy_entrypoint_not_found');
     expect(result?.message).toMatch(/proxy:app/);
   });
 
+  it('returns null when proxy is not configured', () => {
+    expect(validateProxy({}, ['proxy.py'], null, topLevelOptions)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// validateResolvedProxy
+// ---------------------------------------------------------------------------
+
+describe('validateResolvedProxy', () => {
+  const validate = (
+    options: Parameters<typeof resolveProxy>[1],
+    files: string[],
+    framework: string
+  ) => {
+    const proxy = resolveProxy(files, options);
+    if (!proxy) {
+      throw new Error('expected a proxy to resolve');
+    }
+    return validateResolvedProxy(proxy, framework, topLevelOptions);
+  };
+
+  it('accepts a JS proxy for Express', () => {
+    expect(
+      validate({ proxy: { entrypoint: 'proxy.ts' } }, ['proxy.ts'], 'express')
+    ).toBeNull();
+  });
+
   it('rejects a JS proxy for Next.js', () => {
     expect(
-      validateProxy(
-        { proxy: { entrypoint: 'proxy.ts' } },
-        ['proxy.ts'],
-        'nextjs'
-      )?.code
+      validate({ proxy: { entrypoint: 'proxy.ts' } }, ['proxy.ts'], 'nextjs')
+        ?.code
     ).toBe('proxy_framework_conflict');
   });
 
   it('rejects a JS proxy for Astro', () => {
     expect(
-      validateProxy(
-        { proxy: { entrypoint: 'proxy.ts' } },
-        ['proxy.ts'],
-        'astro'
-      )?.code
+      validate({ proxy: { entrypoint: 'proxy.ts' } }, ['proxy.ts'], 'astro')
+        ?.code
     ).toBe('proxy_framework_conflict');
   });
 
   it('rejects a Python proxy for Express', () => {
     expect(
-      validateProxy(
-        { proxy: { entrypoint: 'proxy:app' } },
-        ['proxy.py'],
-        'express'
-      )?.code
-    ).toBe('proxy_runtime_mismatch');
+      validate({ proxy: { entrypoint: 'proxy:app' } }, ['proxy.py'], 'express')
+    ).toEqual({
+      code: 'proxy_runtime_mismatch',
+      message:
+        'The `proxy.entrypoint` `proxy:app` uses the python runtime, ' +
+        'but the app uses the node runtime. ' +
+        'The proxy and app must use the same runtime.',
+    });
   });
 
   it('rejects a Python proxy for SvelteKit', () => {
     expect(
-      validateProxy(
+      validate(
         { proxy: { entrypoint: 'proxy:app' } },
         ['proxy.py'],
         'sveltekit-1'
@@ -196,16 +326,35 @@ describe('validateProxy', () => {
     'astro',
   ])('reports runtime mismatch before framework conflict for a Python proxy with %s', framework => {
     expect(
-      validateProxy(
-        { proxy: { entrypoint: 'proxy:app' } },
-        ['proxy.py'],
-        framework
-      )?.code
+      validate({ proxy: { entrypoint: 'proxy:app' } }, ['proxy.py'], framework)
+        ?.code
     ).toBe('proxy_runtime_mismatch');
   });
 
-  it('returns null when proxy is not configured', () => {
-    expect(validateProxy({}, ['proxy.py'], null)).toBeNull();
+  it('rejects root middleware for a Python app', () => {
+    expect(
+      validate(
+        { projectSettings: { framework: 'fastapi' } },
+        ['middleware.ts'],
+        'fastapi'
+      )
+    ).toEqual({
+      code: 'proxy_runtime_mismatch',
+      message:
+        'The middleware `middleware.ts` uses the node runtime, ' +
+        'but the app uses the python runtime. ' +
+        'The middleware and app must use the same runtime.',
+    });
+  });
+
+  it('allows root middleware for Astro', () => {
+    expect(
+      validate(
+        { projectSettings: { framework: 'astro' } },
+        ['middleware.ts'],
+        'astro'
+      )
+    ).toBeNull();
   });
 });
 

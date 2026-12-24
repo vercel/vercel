@@ -32,14 +32,38 @@ export function getDataPath(): string {
 
 /** Canonical platform cache directory for the Vercel CLI. */
 export function getCachePath(): string {
+  // The same path xdg-app-paths returns when XDG_CACHE_HOME is set. On
+  // Windows it resolves LOCALAPPDATA, else the home directory, before checking
+  // XDG_CACHE_HOME, so without this a set XDG_CACHE_HOME still throws where
+  // os.homedir() does (a sandbox user without a profile).
+  const xdgCacheHome = process.env.XDG_CACHE_HOME;
+  if (xdgCacheHome) return path.join(xdgCacheHome, 'com.vercel.cli');
   return getAppPaths('com.vercel.cli').cache();
+}
+
+/**
+ * The Windows data directory of xdg-app-paths 5.5, which installs resolved
+ * from this package's earlier `5` range: `%APPDATA%\xdg.data\com.vercel.cli`
+ * instead of 5.1.0's `%APPDATA%\com.vercel.cli\Data`. With XDG_DATA_HOME set,
+ * both versions use it, so there is nothing to fall back to.
+ */
+function getLegacyWindowsDataDirectory(): string | undefined {
+  if (process.platform !== 'win32' || process.env.XDG_DATA_HOME) {
+    return undefined;
+  }
+  const appData =
+    process.env.APPDATA || path.join(homedir(), 'AppData', 'Roaming');
+  return path.join(appData, 'xdg.data', 'com.vercel.cli');
 }
 
 export function getGlobalPathConfig(): string {
   const vercelDirectories = getDataDirectories('com.vercel.cli');
+  const legacyWindowsDirectory = getLegacyWindowsDataDirectory();
 
   const possibleConfigPaths = [
     ...vercelDirectories, // latest vercel directory
+    // config and auth written through xdg-app-paths 5.5 on Windows
+    ...(legacyWindowsDirectory ? [legacyWindowsDirectory] : []),
     path.join(homedir(), '.now'), // legacy config in user's home directory
     ...getDataDirectories('now'), // legacy XDG directory
   ];
@@ -56,6 +80,11 @@ export function getConfigFilePath(configDir: string): string {
 
 export function getAuthConfigFilePath(configDir: string): string {
   return path.join(configDir, 'auth.json');
+}
+
+/** Where a DPoP login is saved, apart from `auth.json` so older CLIs never read it. */
+export function getDpopAuthConfigFilePath(configDir: string): string {
+  return path.join(configDir, 'credentials.json');
 }
 
 // Reads a single key from the global config file without schema validation,

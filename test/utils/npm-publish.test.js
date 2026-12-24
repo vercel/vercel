@@ -9,6 +9,7 @@ const {
   readFile,
   realpath,
   rm,
+  symlink,
   writeFile,
 } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
@@ -18,6 +19,9 @@ const test = globalThis.test || require('node:test').test;
 const execFileAsync = promisify(execFile);
 const script = resolve(__dirname, '../../utils/npm-publish.sh');
 const sha = 'a'.repeat(40);
+const digest = bytes =>
+  `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+const builderIntegrity = digest('saved builder bytes');
 const integrity = createHash('sha512')
   .update('saved CLI bytes')
   .digest('base64');
@@ -39,7 +43,12 @@ async function fixture(check) {
     const manifest = {
       sourceSha: sha,
       packages: [
-        { name: '@vercel/node', version: '1.0.0', tarball: 'node.tgz' },
+        {
+          name: '@vercel/node',
+          version: '1.0.0',
+          tarball: 'node.tgz',
+          integrity: builderIntegrity,
+        },
         {
           name: 'vercel',
           version: '1.0.0',
@@ -63,6 +72,24 @@ fs.appendFileSync(path.join(root, 'calls.jsonl'), JSON.stringify(call) + '\\n');
 if (tool === 'curl') {
   const url = new URL(args.at(-1));
   if (url.origin !== 'https://registry.npmjs.org') throw new Error('Unexpected registry');
+  // The abbreviated packument npm install reads: lists every version, or
+  // config.packuments[name] responses in turn ({ status, versions }).
+  if (args.some(arg => arg.startsWith('Accept: application/vnd.npm.install-v1+json'))) {
+    const name = decodeURIComponent(url.pathname.slice(1));
+    if (name.includes('/') && !name.startsWith('@')) throw new Error('Unexpected packument');
+    const file = path.join(root, 'counts.json');
+    const counts = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : {};
+    const key = name + ' packument';
+    const index = counts[key] || 0;
+    counts[key] = index + 1;
+    fs.writeFileSync(file, JSON.stringify(counts));
+    const responses = config.packuments?.[name] || [{ versions: ['1.0.0'] }];
+    const response = responses[Math.min(index, responses.length - 1)];
+    const versions = Object.fromEntries((response.versions || []).map(v => [v, {}]));
+    fs.writeFileSync(args[args.indexOf('--output') + 1], JSON.stringify({ name, versions }));
+    process.stdout.write(String(response.status ?? 200));
+    process.exit(0);
+  }
   const [name, selector, extra] = url.pathname.slice(1).split('/').map(decodeURIComponent);
   if (extra || !selector || name.includes('tarball')) throw new Error('Unexpected download');
   const key = name + '@' + selector;
@@ -94,6 +121,7 @@ process.exit(config.publishExit || 0);
         GITHUB_ENV: join(root, 'github-env'),
         NPM_PUBLISH_ONLY: '',
         NPM_PUBLISH_EXCLUDE: '',
+        NPM_PUBLISH_RECEIPT: '',
         ...env,
       };
       // Windows treats PATH keys case-insensitively. Pass only one spelling to
@@ -145,9 +173,51 @@ const present = (version, distIntegrity, name = 'vercel') => ({
   },
 });
 
-test('publishes saved bytes in manifest order with scripts and retries disabled', async () => {
+test('a partial publish records only the packages confirmed before failure', async () => {
+  await fixture(async ({ root, run }) => {
+    const path = join(root, 'receipt.tsv');
+    const env = { NPM_PUBLISH_RECEIPT: path };
+    await writeFile(path, 'old run\n');
+    await assert.rejects(
+      run(
+        { lookups: { 'vercel@1.0.0': [present('1.0.0', registryIntegrity)] } },
+        env
+      ),
+      /different bytes/
+    );
+    assert.equal(
+      await readFile(path, 'utf8'),
+      `@vercel/node\t1.0.0\t${builderIntegrity}\n`
+    );
+    await assert.rejects(
+      run({ publishExit: 1 }, env),
+      /could not be confirmed/
+    );
+    assert.equal(await readFile(path, 'utf8'), '');
+  });
+});
+
+test('a filtered retry records the matching version once, even after a failed write', async () => {
+  await fixture(async ({ root, run }) => {
+    const path = join(root, 'receipt.tsv');
+    const env = { NPM_PUBLISH_RECEIPT: path, ...onlyCli };
+    const match = present('1.0.0', `sha512-${integrity}`);
+    for (const responses of [[{ status: 404 }, match], [match]]) {
+      await run(
+        { publishExit: 1, lookups: { 'vercel@1.0.0': responses } },
+        env
+      );
+      assert.equal(
+        await readFile(path, 'utf8'),
+        `vercel\t1.0.0\tsha512-${integrity}\n`
+      );
+    }
+  });
+});
+
+test('publishes saved bytes with scripts and retries disabled, CLI last', async () => {
   await fixture(async ({ root, payload, manifest, run, calls }) => {
-    manifest.packages.reverse(); // Never rediscover or alphabetize this order.
+    manifest.packages.reverse(); // vercel goes last whatever the manifest says.
     const { stdout } = await run({}, { NPM_CONFIG_TAG: 'unexpected-tag' });
     const all = await calls();
     const publishes = all.filter(call => call.tool === 'npm');
@@ -155,8 +225,8 @@ test('publishes saved bytes in manifest order with scripts and retries disabled'
     assert.deepEqual(
       publishes.map(call => call.args),
       [
-        ['vercel.tgz', 'canary'],
         ['node.tgz', 'latest'],
+        ['vercel.tgz', 'canary'],
       ].map(([file, tag]) => [
         'publish',
         join(payload, file),
@@ -171,7 +241,7 @@ test('publishes saved bytes in manifest order with scripts and retries disabled'
     );
     assert.deepEqual(
       publishes.map(call => call.bytes),
-      ['saved CLI bytes', 'saved builder bytes']
+      ['saved builder bytes', 'saved CLI bytes']
     );
     const physicalPayload = await realpath(payload);
     assert.ok(publishes.every(call => call.cwd === physicalPayload));
@@ -187,6 +257,279 @@ test('publishes saved bytes in manifest order with scripts and retries disabled'
     );
   });
 });
+
+test('after a partial publish and rebuild, a retry publishes only the missing original package', async () => {
+  const { findSavedPayload } = await import('../../utils/verify-release.mjs');
+  await fixture(async ({ root, payload, manifest, run, calls }) => {
+    await assert.rejects(
+      run({ lookups: { 'vercel@1.0.0': [{ status: 503 }] } }),
+      /Registry lookup failed: vercel@1.0.0/
+    );
+    const published = async () =>
+      (await calls())
+        .filter(call => call.tool === 'npm')
+        .map(call => call.bytes);
+    assert.deepEqual(await published(), ['saved builder bytes']);
+    const registry = {
+      lookups: {
+        '@vercel/node@1.0.0': [
+          present('1.0.0', builderIntegrity, '@vercel/node'),
+        ],
+      },
+    };
+
+    // The rebuild has a valid manifest for the same versions but different bytes.
+    const rebuilt = join(root, 'rebuilt');
+    await mkdir(rebuilt);
+    const packages = [];
+    for (const pkg of manifest.packages) {
+      const bytes = `rebuilt ${pkg.name}`;
+      await writeFile(join(rebuilt, pkg.tarball), bytes);
+      packages.push({ ...pkg, integrity: digest(bytes) });
+    }
+    await writeFile(
+      join(rebuilt, 'manifest.json'),
+      JSON.stringify({ ...manifest, packages })
+    );
+    await assert.rejects(
+      run(registry, {}, [rebuilt]),
+      /on npm with different bytes/
+    );
+
+    const responses = {
+      'actions/runs/88/jobs?filter=all&per_page=100&page=1': {
+        jobs: [
+          {
+            name: 'Copy release payloads from the preparation run',
+            conclusion: 'success',
+            run_attempt: 1,
+          },
+        ],
+      },
+      'actions/runs/88/artifacts?per_page=100&page=1': {
+        artifacts: [
+          {
+            id: 601,
+            name: 'release-payloads-attempt-1',
+            expired: false,
+            workflow_run: { id: 88 },
+          },
+        ],
+      },
+    };
+    const id = await findSavedPayload({
+      api: async path => responses[path],
+      runId: 88,
+      runAttempt: 2,
+    });
+    const { stdout } = await run(registry, {}, [
+      id === 601 ? payload : rebuilt,
+    ]);
+    assert.match(stdout, /Published 1 packages, skipped 1/);
+    assert.deepEqual(await published(), [
+      'saved builder bytes',
+      'saved CLI bytes',
+    ]);
+  });
+});
+
+test('publishes dependencies before native packages, and native packages before the CLI', async () => {
+  await fixture(async ({ payload, manifest, run, calls }) => {
+    const extra = [
+      '@vercel/vc-native-darwin-arm64',
+      '@vercel/vc-native',
+      '@vercel/vc-native-linux-x64',
+      '@vercel/cli-support',
+      '@vercel/build-utils',
+    ];
+    const [node, vercel] = manifest.packages;
+    manifest.packages = [
+      vercel,
+      ...extra.slice(0, 3).map(name => ({
+        name,
+        version: '1.0.0',
+        tarball: `${name.split('/')[1]}.tgz`,
+        integrity: digest(`saved ${name}`),
+      })),
+      node,
+      ...extra.slice(3).map(name => ({
+        name,
+        version: '1.0.0',
+        tarball: `${name.split('/')[1]}.tgz`,
+        integrity: digest(`saved ${name}`),
+      })),
+    ];
+    for (const name of extra) {
+      await writeFile(
+        join(payload, `${name.split('/')[1]}.tgz`),
+        `saved ${name}`
+      );
+    }
+    await run();
+    const order = (await calls())
+      .filter(call => call.tool === 'npm')
+      .map(call => call.args[1].split(/[\\/]/).pop());
+    // Manifest order within each group; a stop partway never leaves a native
+    // binary on npm without the Builders it pins.
+    assert.deepEqual(order, [
+      'node.tgz',
+      'build-utils.tgz',
+      'cli-support.tgz',
+      'vc-native-darwin-arm64.tgz',
+      'vc-native-linux-x64.tgz',
+      'vc-native.tgz',
+      'vercel.tgz',
+    ]);
+  });
+});
+
+// Adds native platform packages to the saved inventory, before vercel.
+async function addNativePackages(payload, manifest, names) {
+  for (const name of names) {
+    const tarball = `${name.split('/')[1]}.tgz`;
+    manifest.packages.unshift({
+      name,
+      version: '1.0.0',
+      tarball,
+      integrity: digest(`saved ${name}`),
+    });
+    await writeFile(join(payload, tarball), `saved ${name}`);
+  }
+}
+
+// The Accept header npm install (pacote) sends for the abbreviated packument.
+const npmInstallAccept =
+  'Accept: application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*';
+
+const packumentCalls = calls =>
+  calls.filter(
+    call => call.tool === 'curl' && call.args.includes(npmInstallAccept)
+  );
+
+test('publishes the CLI only once npm install resolves every native package', async () => {
+  await fixture(async ({ payload, manifest, run, calls }) => {
+    const natives = [
+      '@vercel/vc-native-darwin-arm64',
+      '@vercel/vc-native-linux-x64',
+    ];
+    await addNativePackages(payload, manifest, natives);
+    const { stdout } = await run(
+      {
+        // npm serves linux-x64 to npm install on the third look.
+        packuments: {
+          '@vercel/vc-native-linux-x64': [
+            { versions: [] },
+            { status: 404 },
+            { versions: ['1.0.0'] },
+          ],
+        },
+      },
+      { NPM_PUBLISH_WAIT_INTERVAL: '0' }
+    );
+    const all = await calls();
+    const lookups = packumentCalls(all).map(call =>
+      decodeURIComponent(new URL(call.args.at(-1)).pathname.slice(1))
+    );
+    assert.deepEqual(lookups.sort(), [
+      natives[0],
+      natives[1],
+      natives[1],
+      natives[1],
+    ]);
+    const vercelPublish = all.findIndex(
+      call => call.tool === 'npm' && call.args[1].endsWith('vercel.tgz')
+    );
+    const lastLookup = all.findLastIndex(
+      call => packumentCalls([call]).length === 1
+    );
+    assert.ok(vercelPublish > lastLookup, 'vercel publishes after the wait');
+    // The URL npm install fetches, so the lookup reads the same CDN entry.
+    assert.deepEqual(
+      [...new Set(packumentCalls(all).map(call => call.args.at(-1)))].sort(),
+      [
+        'https://registry.npmjs.org/@vercel%2fvc-native-darwin-arm64',
+        'https://registry.npmjs.org/@vercel%2fvc-native-linux-x64',
+      ]
+    );
+    assert.match(
+      stdout,
+      /waiting: npm install can't resolve @vercel\/vc-native-linux-x64@1\.0\.0 yet \(attempt 1 of 60\)/
+    );
+    assert.match(stdout, /Published 4 packages, skipped 0/);
+  });
+});
+
+test('does not publish the CLI when npm install never resolves a native package', async () => {
+  await fixture(async ({ root, payload, manifest, run, calls }) => {
+    await addNativePackages(payload, manifest, ['@vercel/vc-native-linux-x64']);
+    await assert.rejects(
+      run(
+        { packuments: { '@vercel/vc-native-linux-x64': [{ versions: [] }] } },
+        { NPM_PUBLISH_WAIT_ATTEMPTS: '2', NPM_PUBLISH_WAIT_INTERVAL: '0' }
+      ),
+      error =>
+        /Timed out waiting for npm install to resolve @vercel\/vc-native-linux-x64@1\.0\.0; vercel is not published/.test(
+          error.stderr
+        )
+    );
+    const all = await calls();
+    assert.equal(packumentCalls(all).length, 2);
+    assert.deepEqual(
+      all
+        .filter(call => call.tool === 'npm')
+        .map(call => call.args[1].split(/[\\/]/).pop()),
+      ['node.tgz', 'vc-native-linux-x64.tgz']
+    );
+    await assert.rejects(
+      readFile(join(root, '.vercel-cli-publish-integrity'), 'utf8')
+    );
+  });
+});
+
+test('does not wait for a native package the resume leaves unpublished', async () => {
+  await fixture(async ({ payload, manifest, run, calls }) => {
+    await addNativePackages(payload, manifest, [
+      '@vercel/vc-native-linux-arm64',
+      '@vercel/vc-native-linux-x64',
+    ]);
+    const { stdout } = await run(
+      // linux-arm64 is never on npm: waiting for it would time out.
+      { packuments: { '@vercel/vc-native-linux-arm64': [{ versions: [] }] } },
+      {
+        NPM_PUBLISH_EXCLUDE: '@vercel/vc-native-linux-arm64',
+        NPM_PUBLISH_WAIT_ATTEMPTS: '2',
+        NPM_PUBLISH_WAIT_INTERVAL: '0',
+      }
+    );
+    const all = await calls();
+    assert.deepEqual(
+      packumentCalls(all).map(call => call.args.at(-1)),
+      ['https://registry.npmjs.org/@vercel%2fvc-native-linux-x64']
+    );
+    assert.match(
+      stdout,
+      /not waiting: @vercel\/vc-native-linux-arm64@1\.0\.0 \(excluded by NPM_PUBLISH_EXCLUDE\)/
+    );
+    assert.deepEqual(
+      all
+        .filter(call => call.tool === 'npm')
+        .map(call => call.args[1].split(/[\\/]/).pop()),
+      ['node.tgz', 'vc-native-linux-x64.tgz', 'vercel.tgz']
+    );
+  });
+});
+
+for (const [label, env] of [
+  ['zero attempts', { NPM_PUBLISH_WAIT_ATTEMPTS: '0' }],
+  ['a fractional interval', { NPM_PUBLISH_WAIT_INTERVAL: '1.5' }],
+]) {
+  test(`rejects ${label} for the native package wait`, async () => {
+    await fixture(async ({ run, calls }) => {
+      await assert.rejects(run({}, env), error => error.code === 2);
+      assert.deepEqual(await calls(), []);
+    });
+  });
+}
 
 for (const retryKey of [
   'NPM_CONFIG_FETCH_RETRIES',
@@ -404,63 +747,127 @@ for (const version of ['1.0.0', '2.0.0-beta.1']) {
   });
 }
 
-for (const registry of ['sha512-saved-node', 'sha512-other-node']) {
-  test(`existing non-CLI version is skipped without comparing bytes (${registry})`, async () => {
+test('snapshot mode publishes every package with the snapshot tag without reading latest', async () => {
+  await fixture(async ({ manifest, run, calls }) => {
+    manifest.packages[0].version = '1.0.0-snapshot-0123456789ab';
+    manifest.packages[1].version = '1.0.0-snapshot-0123456789ab';
+    await run({}, { NPM_PUBLISH_TAG: 'snapshot' });
+    const all = await calls();
+    assert.ok(!all.some(call => call.args.at(-1)?.endsWith('/latest')));
+    const publishes = all.filter(call => call.tool === 'npm');
+    assert.equal(publishes.length, 2);
+    for (const publish of publishes)
+      assert.equal(publish.args.at(-1), 'snapshot');
+  });
+});
+
+for (const [label, env, version] of [
+  ['a real version in snapshot mode', { NPM_PUBLISH_TAG: 'snapshot' }, '1.0.0'],
+  [
+    'an unsupported forced tag',
+    { NPM_PUBLISH_TAG: 'latest' },
+    '1.0.0-snapshot-0123456789ab',
+  ],
+]) {
+  test(`refuses ${label} before registry operations`, async () => {
     await fixture(async ({ manifest, run, calls }) => {
-      manifest.packages[0].integrity = 'sha512-saved-node';
-      const lookups = {
-        '@vercel/node@1.0.0': [
-          {
-            status: 200,
-            body: {
-              name: '@vercel/node',
-              version: '1.0.0',
-              dist: { integrity: registry },
-            },
-          },
-        ],
-      };
-      assert.match(
-        (await run({ lookups }, notCli)).stdout,
-        /already published/
-      );
-      assert.ok(!(await calls()).some(call => call.tool === 'npm'));
+      manifest.packages[0].version = version;
+      manifest.packages[1].version = version;
+      await assert.rejects(run({}, env));
+      assert.deepEqual(await calls(), []);
     });
   });
 }
 
 for (const recovered of [false, true]) {
-  test(`non-CLI ${recovered ? 'recovery' : 'skip'} needs no registry integrity`, async () => {
-    await fixture(async ({ run, calls, root }) => {
-      const metadata = {
-        status: 200,
-        body: { name: '@vercel/node', version: '1.0.0' },
-      };
-      await run(
-        {
-          publishExit: recovered ? 1 : 0,
-          lookups: {
-            '@vercel/node@1.0.0': recovered
-              ? [{ status: 404 }, metadata]
-              : [metadata],
+  const label = recovered ? 'after a failed write' : 'on a retry';
+  for (const [description, actual] of [
+    ['matching', builderIntegrity],
+    ['different', registryIntegrity],
+    ['missing', undefined],
+  ]) {
+    test(`checks a ${description} library hash ${label}`, async () => {
+      await fixture(async ({ run, calls, root }) => {
+        const metadata = present('1.0.0', actual, '@vercel/node');
+        const result = run(
+          {
+            publishExit: recovered ? 1 : 0,
+            lookups: {
+              '@vercel/node@1.0.0': recovered
+                ? [{ status: 404 }, metadata]
+                : [metadata],
+            },
           },
-        },
-        { NPM_PUBLISH_EXCLUDE: 'vercel' }
-      );
-      assert.deepEqual(
-        (await calls()).map(call => call.tool),
-        recovered ? ['curl', 'curl', 'npm', 'curl'] : ['curl']
-      );
-      await assert.rejects(
-        readFile(join(root, '.vercel-cli-publish-integrity')),
-        { code: 'ENOENT' }
-      );
-      await assert.rejects(readFile(join(root, 'github-env')), {
-        code: 'ENOENT',
+          notCli
+        );
+        if (actual === builderIntegrity) {
+          assert.match((await result).stdout, /skip: @vercel\/node/);
+        } else {
+          await assert.rejects(result, error => {
+            assert.match(error.stderr, /on npm with different bytes/);
+            return true;
+          });
+        }
+        assert.deepEqual(
+          (await calls()).map(call => call.tool),
+          recovered ? ['curl', 'curl', 'npm', 'curl'] : ['curl']
+        );
+        await assert.rejects(
+          readFile(join(root, '.vercel-cli-publish-integrity')),
+          { code: 'ENOENT' }
+        );
+        await assert.rejects(readFile(join(root, 'github-env')), {
+          code: 'ENOENT',
+        });
       });
     });
-  });
+  }
 }
+
+test('checks the last tarball before the first write, even on a filtered retry', async () => {
+  await fixture(async ({ payload, run, calls }) => {
+    await writeFile(join(payload, 'vercel.tgz'), 'changed CLI bytes');
+    await assert.rejects(run({}, notCli), error => {
+      assert.match(
+        error.stderr,
+        /Saved tarball hash mismatch for vercel@1.0.0/
+      );
+      return true;
+    });
+    assert.deepEqual(await calls(), []);
+  });
+});
+
+test('stops before the launcher if npm has a different native package', async () => {
+  await fixture(async ({ manifest, payload, run, calls }) => {
+    const name = '@vercel/vc-native-linux-x64';
+    await addNativePackages(payload, manifest, [name]);
+    await assert.rejects(
+      run(
+        {
+          lookups: {
+            [name + '@1.0.0']: [present('1.0.0', registryIntegrity, name)],
+          },
+        },
+        { NPM_PUBLISH_EXCLUDE: '@vercel/node' }
+      ),
+      /on npm with different bytes/
+    );
+    assert.deepEqual(
+      (await calls()).map(call => call.tool),
+      ['curl']
+    );
+  });
+});
+
+test('rejects a symlink to a saved tarball before making a registry request', async () => {
+  await fixture(async ({ manifest, payload, run, calls }) => {
+    await symlink(join(payload, 'node.tgz'), join(payload, 'link.tgz'), 'file');
+    manifest.packages[0].tarball = 'link.tgz';
+    await assert.rejects(run(), /Expected a regular tarball/);
+    assert.deepEqual(await calls(), []);
+  });
+});
 
 for (const response of [
   { status: 404 },
@@ -534,6 +941,18 @@ for (const [label, mutate] of [
     'missing tarball',
     m => {
       m.packages[1].tarball = 'missing.tgz';
+    },
+  ],
+  [
+    'missing library integrity',
+    m => {
+      delete m.packages[0].integrity;
+    },
+  ],
+  [
+    'duplicate tarball',
+    m => {
+      m.packages[0].tarball = m.packages[1].tarball;
     },
   ],
   [

@@ -1,3 +1,4 @@
+import { getNodeExecPath } from '@vercel/build-utils';
 import { join } from 'node:path';
 import { run } from '../../util';
 import type { FileLock } from '../lock';
@@ -10,7 +11,7 @@ export function storeCommand(
   request: StoreCommandRequest,
   script = STORE_COMMAND_SCRIPT
 ): string[] {
-  return [process.execPath, script, JSON.stringify(request)];
+  return [getNodeExecPath(), script, JSON.stringify(request)];
 }
 
 /** Runs a store command while holding `lock` exclusively. */

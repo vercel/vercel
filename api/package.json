@@ -15,7 +15,7 @@
     "tar-fs": "2.0.0"
   },
   "devDependencies": {
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "@types/node-fetch": "2.5.4",
     "@types/tar-fs": "1.16.1",
     "@vercel/node": "workspace:*"

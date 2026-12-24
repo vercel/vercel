@@ -1,0 +1,15 @@
+{
+  "probes": [
+    {
+      "path": "/",
+      "status": 200,
+      "mustContain": "installed\nbuilt after installed with rack 3."
+    },
+    {
+      "logMustContain": "Running the install command: echo installed"
+    },
+    {
+      "logMustContain": "Running the build command: bundle exec ruby"
+    }
+  ]
+}

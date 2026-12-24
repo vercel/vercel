@@ -4,6 +4,7 @@ import { join } from 'path';
 import { intersects } from 'semver';
 import { Meta, debug, NowBuildError, Version } from '@vercel/build-utils';
 import { spawnSync } from 'child_process';
+import { mkdtempSync } from 'fs';
 import { tmpdir } from 'os';
 
 class RubyVersion extends Version {}
@@ -79,8 +80,6 @@ function makeLocalRubyEnv({
   rubyPath: string;
   gemPath: string;
 }) {
-  const gemHome = join(tmpdir(), `vercel-ruby-${major}${minor}-${process.pid}`);
-
   const matchedOption = allOptions.find(
     o => o.major === major && o.minor === minor && o.state !== 'discontinued'
   );
@@ -96,9 +95,13 @@ function makeLocalRubyEnv({
     });
   }
 
+  // Private, unpredictable: /tmp is shared with other local users.
+  const gemHome = mkdtempSync(join(tmpdir(), `vercel-ruby-${major}${minor}-`));
+
   return {
     major,
     gemHome,
+    temporaryGemHome: true,
     runtime: matchedOption.runtime,
     rubyPath,
     gemPath,
@@ -197,6 +200,7 @@ function getRubyPath(meta: Meta, gemfileContents: string) {
     const result = {
       major,
       gemHome,
+      temporaryGemHome: false,
       runtime,
       rubyPath: join(gemHome, 'bin', 'ruby'),
       gemPath: join(gemHome, 'bin', 'gem'),
@@ -226,8 +230,15 @@ function getRubyPath(meta: Meta, gemfileContents: string) {
 // process.env.GEM_HOME), and returns
 // the absolute path to it
 export async function installBundler(meta: Meta, gemfileContents: string) {
-  const { gemHome, rubyPath, gemPath, vendorPath, runtime, major } =
-    getRubyPath(meta, gemfileContents);
+  const {
+    gemHome,
+    rubyPath,
+    gemPath,
+    vendorPath,
+    runtime,
+    major,
+    temporaryGemHome,
+  } = getRubyPath(meta, gemfileContents);
 
   debug('installing bundler...');
   await execa(gemPath, ['install', 'bundler', '--no-document'], {
@@ -240,6 +251,7 @@ export async function installBundler(meta: Meta, gemfileContents: string) {
   return {
     major,
     gemHome,
+    temporaryGemHome,
     rubyPath,
     gemPath,
     vendorPath,

@@ -42,6 +42,7 @@ describe('ContainerImage', () => {
       regions: ['iad1'],
       functionFailoverRegions: ['cle1'],
       supportsCancellation: true,
+      perimeter: 'pmtr_0123456789abcdefghijklmnopqr',
     });
 
     expect(image).toMatchObject({
@@ -53,6 +54,17 @@ describe('ContainerImage', () => {
       regions: ['iad1'],
       functionFailoverRegions: ['cle1'],
       supportsCancellation: true,
+      perimeter: 'pmtr_0123456789abcdefghijklmnopqr',
     });
+  });
+  it('keeps the image source', () => {
+    const image = new ContainerImage({
+      files: {},
+      handler: `sha256:${'a'.repeat(64)}`,
+      runtime: 'container',
+      image: { type: 'oci-layout', path: 'image' },
+    });
+
+    expect(image.image).toEqual({ type: 'oci-layout', path: 'image' });
   });
 });

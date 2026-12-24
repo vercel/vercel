@@ -18,7 +18,7 @@
       "require": "./dist/opensearch.js"
     }
   },
-  "version": "0.2.23",
+  "version": "1.0.1",
   "repository": {
     "directory": "packages/aws",
     "type": "git",
@@ -45,7 +45,7 @@
     }
   },
   "engines": {
-    "node": ">= 20"
+    "node": ">= 22"
   },
   "scripts": {
     "pretest": "pnpm run build:code",

@@ -47,7 +47,7 @@ export function connectGitHubCredentials(
     appSlug: () => getGitHubAppSlug(connector, options),
     installationToken: () =>
       getToken(connector, { ...params, subject: { type: 'app' } }, options),
-    webhookVerifier: createConnectWebhookVerifier(),
+    webhookVerifier: createConnectWebhookVerifier({ connector }),
   };
 }
 

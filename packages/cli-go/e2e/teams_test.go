@@ -96,7 +96,7 @@ func TestTeams(t *testing.T) {
 		{Name: "ls 403", Args: []string{"teams", "ls"}, Files: auth, API: teamsAPI(jsonHandler{"GET /v2/teams": {Status: 403, Body: `{"error":{"code":"forbidden","message":"Not authorized"}}`}})},
 		{Name: "ls logged out", Args: []string{"teams", "ls"}, API: teamsAPI(nil)},
 		{Name: "ls logged out in CI", Args: []string{"teams", "ls"}, Env: map[string]string{"CI": "1"}, API: teamsAPI(nil)},
-		{Name: "ls logged out agent logs in first", Args: []string{"teams", "ls"}, Env: map[string]string{"AI_AGENT": "codex"}, HTTPS: withTeamsPage{login(func(s *oauthServer) { s.user = northstarUser })}},
+		{Name: "ls logged out agent logs in first", Args: []string{"teams", "ls"}, Env: map[string]string{"AI_AGENT": "codex"}, HTTPS: withTeamsPage{login(func(s *oauthServer) { s.user = northstarUser })}, Differs: []Difference{NoBanner}},
 		{Name: "team list alias", Args: []string{"team", "list"}, Files: auth, API: teamsAPI(nil)},
 
 		// teams switch
@@ -124,22 +124,22 @@ func TestTeams(t *testing.T) {
 
 		// Agents, in non-interactive mode, get text errors.
 		{Name: "agent switch unknown", Args: []string{"teams", "switch", "nope"}, Env: agentEnv, Files: auth, API: teamsAPI(nil),
-			Differs: []Difference{AgentText(unknownNope + nextList)}},
+			Differs: []Difference{NoBanner, AgentText(unknownNope + nextList)}},
 		{Name: "agent switch unknown on team", Args: []string{"teams", "switch", "nope"}, Env: agentEnv, Files: onTeam, API: teamsAPI(nil),
-			Differs: []Difference{AgentText(unknownNope + nextList)}},
+			Differs: []Difference{NoBanner, AgentText(unknownNope + nextList)}},
 		{Name: "non-interactive switch unknown", Args: []string{"teams", "switch", "nope", "--non-interactive"}, Files: auth, API: teamsAPI(nil),
-			Differs: []Difference{AgentText(unknownNope + "  List the teams you can switch to:\n    vercel teams list " + e2eContext + " --non-interactive\n")}},
+			Differs: []Difference{NoBanner, AgentText(unknownNope + "  List the teams you can switch to:\n    vercel teams list " + e2eContext + " --non-interactive\n")}},
 		{Name: "agent switch personal northstar", Args: []string{"teams", "switch", "melkey"}, Env: agentEnv, Files: auth, API: teamsAPI(northstar),
-			Differs: []Difference{AgentText("Error: You cannot set your Personal Account as the scope.\n")}},
+			Differs: []Difference{NoBanner, AgentText("Error: You cannot set your Personal Account as the scope.\n")}},
 		{Name: "agent switch without slug", Args: []string{"teams", "switch"}, Env: agentEnv, Files: auth, API: teamsAPI(nil),
-			Differs: []Difference{AgentText(missingSlug + nextSwitch), CheckedBeforeWork("", "")}},
+			Differs: []Difference{NoBanner, AgentText(missingSlug + nextSwitch), CheckedBeforeWork("", "")}},
 		{Name: "agent switch without slug on stale team", Args: []string{"teams", "switch"}, Env: agentEnv, Files: map[string]string{"cfg/auth.json": authSaved, "cfg/config.json": `{"currentTeam":"team_gone"}`}, API: teamsAPI(nil),
-			Differs: []Difference{AgentText(missingSlug + nextSwitch)}},
+			Differs: []Difference{NoBanner, AgentText(missingSlug + nextSwitch)}},
 		{Name: "agent ls unknown flag", Args: []string{"teams", "ls", "--bogus"}, Env: agentEnv, Files: auth, API: teamsAPI(nil),
-			Differs: []Difference{InputCheckedFirst, AgentText("✗ unknown or unexpected option: --bogus\n  Vercel CLI 61.1.0 accepts: --api, --count, --cwd, --debug, --format, --global-config, --help, --json, --limit, --local-config, --next, --no-color, --non-interactive, --scope, --since, --team, --token, --until, --version.\n")}},
+			Differs: []Difference{NoBanner, InputCheckedFirst, AgentText("✗ unknown or unexpected option: --bogus\n  Vercel CLI 61.1.0 accepts: --api, --count, --cwd, --debug, --format, --global-config, --help, --json, --limit, --local-config, --next, --no-color, --non-interactive, --scope, --since, --team, --token, --until, --version.\n")}},
 		{Name: "agent ls missing flag value", Args: []string{"teams", "ls", "--limit"}, Env: agentEnv, Files: auth, API: teamsAPI(nil),
-			Differs: []Difference{InputCheckedFirst, AgentText("Error: option requires argument: --limit\n")}},
-		{Name: "agent ls invalid limit", Args: []string{"teams", "ls", "--limit", "0"}, Env: agentEnv, Files: auth, API: teamsAPI(nil), Differs: []Difference{CheckedBeforeWork("", "")}},
+			Differs: []Difference{NoBanner, InputCheckedFirst, AgentText("Error: option requires argument: --limit\n")}},
+		{Name: "agent ls invalid limit", Args: []string{"teams", "ls", "--limit", "0"}, Env: agentEnv, Files: auth, API: teamsAPI(nil), Differs: []Difference{NoBanner, CheckedBeforeWork("", "")}},
 
 		// The group.
 		{Name: "no subcommand", Args: []string{"teams"}, Files: auth, API: teamsAPI(nil), Differs: []Difference{InputCheckedFirst}},

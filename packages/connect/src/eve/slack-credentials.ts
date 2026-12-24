@@ -61,7 +61,7 @@ export function connectSlackCredentials(
   return {
     botToken: () =>
       getToken(connector, { ...params, subject: { type: 'app' } }, options),
-    webhookVerifier: createConnectWebhookVerifier(),
+    webhookVerifier: createConnectWebhookVerifier({ connector }),
     vercelConnect: {
       connector,
       requirement: {

@@ -6,9 +6,11 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { copyFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { platforms as mountHelperPlatforms } from '../packages/drives-mount/scripts/platforms.mjs';
 import { platforms } from '../packages/vc-native/scripts/platforms.mjs';
+import { cliTarballChangelog } from './cli-tarball-changelog.mjs';
 
 const exec = promisify(execFile);
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -19,6 +21,7 @@ export async function packRelease({
   outputDirectory,
   root = repoRoot,
   run = exec,
+  fetch = globalThis.fetch,
 }) {
   const candidate = JSON.parse(
     await readFile(join(candidateDirectory, 'manifest.json'), 'utf8')
@@ -50,7 +53,7 @@ export async function packRelease({
   if (cli) {
     assert.equal(cli.version, candidate.cliVersion);
     const native = join(root, 'packages/vc-native');
-    const binaries = join(root, 'packages/cli/dist-bin');
+    const binaries = join(root, 'internals/cli-core/dist-bin');
     const assets = join(outputDirectory, 'native');
     await mkdir(binaries, { recursive: true });
     await mkdir(assets);
@@ -58,11 +61,9 @@ export async function packRelease({
       const source = join(binaryDirectory, asset);
       await copyFile(source, join(binaries, asset));
       await copyFile(source, join(assets, asset));
-      const hash = createHash('sha256');
-      for await (const chunk of createReadStream(source)) hash.update(chunk);
       await writeFile(
         join(assets, `${asset}.sha256`),
-        `${hash.digest('hex')}  ${asset}\n`
+        `${await sha256File(source)}  ${asset}\n`
       );
     }
     // Only these data files come from H. The staging script stays from main.
@@ -77,28 +78,25 @@ export async function packRelease({
     await run(process.execPath, [join(native, 'scripts/stage-packages.mjs')], {
       env: { ...process.env, VERCEL_VC_NATIVE_VERSION: cli.version },
     });
+    const history = await readFile(
+      join(candidateDirectory, 'cli-changelog.md'),
+      'utf8'
+    );
     for (const name of [...platforms.map(p => p.name), '@vercel/vc-native']) {
       const cwd = join(native, 'dist-native', name.replace('@vercel/', ''));
-      const { stdout } = await run(
-        'npm',
-        [
-          'pack',
-          '--ignore-scripts',
-          '--json',
-          '--pack-destination',
-          resolve(npm),
-        ],
-        { cwd }
-      );
-      const [packed] = JSON.parse(stdout);
-      nativePackages.push({
-        name,
-        version: cli.version,
-        tarball: packed.filename,
-        size: packed.size,
-        integrity: packed.integrity,
-      });
+      const notes = cliTarballChangelog(name, cli.version, history);
+      await writeFile(join(cwd, 'CHANGELOG.md'), notes);
+      nativePackages.push(await pack(run, cwd, npm, name, cli.version, notes));
     }
+    nativePackages.push(
+      ...(await packMountHelper({
+        root,
+        npm,
+        cliVersion: cli.version,
+        run,
+        fetch,
+      }))
+    );
     await copyFile(
       join(candidateDirectory, 'cli-changelog.md'),
       join(outputDirectory, 'cli-changelog.md')
@@ -121,6 +119,75 @@ export async function packRelease({
     `${JSON.stringify(manifest, null, 2)}\n`
   );
   return manifest;
+}
+
+// npm-publish.sh only accepts snapshot versions in a snapshot.
+async function packMountHelper({ root, npm, cliVersion, run, fetch }) {
+  const releaseFile = join(
+    root,
+    'internals/cli-core/src/util/drives/mount-helper-release.ts'
+  );
+  const { version, sha256 } = (await import(pathToFileURL(releaseFile).href))
+    .MOUNT_HELPER_RELEASE;
+  if (!version || /[-.]snapshot-[a-f0-9]{12}$/.test(cliVersion)) return [];
+  const published = await Promise.all(
+    mountHelperPlatforms.map(async ({ name }) => {
+      const res = await fetch(`https://registry.npmjs.org/${name}/${version}`);
+      if (res.status === 404) return false;
+      if (res.ok) return true;
+      throw new Error(
+        `Registry lookup failed: ${name}@${version} (HTTP ${res.status})`
+      );
+    })
+  );
+  if (published.every(Boolean)) return [];
+  const helper = join(root, 'packages/drives-mount');
+  await run(
+    process.execPath,
+    [join(helper, 'scripts/stage-packages.mjs'), '--release'],
+    { env: { ...process.env, VERCEL_DRIVES_MOUNT_VERSION: version } }
+  );
+  const packages = [];
+  for (const { name } of mountHelperPlatforms) {
+    const cwd = join(helper, 'dist-npm', name.replace('@vercel/', ''));
+    const actual = await sha256File(join(cwd, 'bin/drives-mount'));
+    if (actual !== sha256[name]) {
+      throw new Error(
+        `${name}@${version} built with SHA-256 ${actual}, not ${sha256[name]} from mount-helper-release.ts. Build it with the Go version in packages/drives-mount/go.mod.`
+      );
+    }
+    packages.push(await pack(run, cwd, npm, name, version));
+  }
+  return packages;
+}
+
+async function pack(run, cwd, npm, name, version, changelog) {
+  const { stdout } = await run(
+    'npm',
+    ['pack', '--ignore-scripts', '--json', '--pack-destination', resolve(npm)],
+    { cwd }
+  );
+  const [packed] = JSON.parse(stdout);
+  if (changelog !== undefined) {
+    assert.equal(
+      packed.files.find(file => file.path === 'CHANGELOG.md')?.size,
+      Buffer.byteLength(changelog),
+      `Missing or incomplete changelog for ${name}`
+    );
+  }
+  return {
+    name,
+    version,
+    tarball: packed.filename,
+    size: packed.size,
+    integrity: packed.integrity,
+  };
+}
+
+async function sha256File(path) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
 }
 
 if (

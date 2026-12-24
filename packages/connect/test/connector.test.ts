@@ -35,6 +35,22 @@ describe('getConnectorMetadata', () => {
     vi.restoreAllMocks();
   });
 
+  it('fetches connector metadata with the headers of a header function', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(CONNECTOR));
+    const getAuthHeaders = vi.fn(async () => ({
+      authorization: 'Bearer vca_function',
+    }));
+
+    await getConnectorMetadata('snowflake/analytics', { getAuthHeaders });
+
+    expect(getVercelOidcToken).not.toHaveBeenCalled();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(getAuthHeaders).toHaveBeenCalledWith('GET', url);
+    expect((init.headers as Record<string, string>).authorization).toBe(
+      'Bearer vca_function'
+    );
+  });
+
   it('fetches connector metadata with the explicit Vercel token', async () => {
     fetchMock.mockResolvedValue(jsonResponse(CONNECTOR));
 

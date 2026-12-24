@@ -1,0 +1,41 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`advertises template subcommands and deployment flags in generated help 1`] = `
+"▲ vercel templates <command> [options]
+Find, inspect, and deploy Vercel templates
+
+Commands:
+  search <query>        Search the Vercel template catalog
+  inspect <slug-or-id>  Get template details and deployment requirements
+  deploy <slug-or-id>   Create a GitHub repository and deploy an application template
+
+Options:
+  --json  Output as JSON
+
+Global Options: See \`vercel --help\`
+"
+`;
+
+exports[`advertises template subcommands and deployment flags in generated help 2`] = `
+"▲ vercel templates deploy <slug-or-id> [options]
+Create a GitHub repository and deploy an application template
+
+Options:
+  --config <FILE>      Read deployment inputs from a JSON file
+  --json               Output as JSON
+  --prod               Explicitly select Production (used by new projects)
+  --public             Create a public repository (default: private)
+  --repo <OWNER/NAME>  Create the GitHub repository OWNER/NAME
+  --resume <RUN_ID>    Resume a recorded run by ID
+  -y, --yes            Confirm creation after resolving required inputs
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Deploy a template
+    vercel templates deploy nextjs-boilerplate --repo acme/site
+
+  Deploy without prompts
+    vercel templates deploy nextjs-boilerplate --repo acme/site --config template-inputs.json --yes --non-interactive --json
+"
+`;

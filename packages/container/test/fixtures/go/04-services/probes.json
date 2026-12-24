@@ -18,7 +18,7 @@
     {
       "path": "/api",
       "status": 200,
-      "mustContain": "\"go\":\"go1.26."
+      "mustContain": "\"go\":\"go1.27.3\""
     },
     {
       "path": "/api/users/123",
@@ -28,7 +28,7 @@
     {
       "path": "/admin",
       "status": 200,
-      "mustContain": "\"go\":\"go1.25.8\",\"path\":\"/\",\"service\":\"admin\""
+      "mustContain": "\"go\":\"go1.27.3\",\"path\":\"/\",\"service\":\"admin\""
     },
     {
       "path": "/admin/health",

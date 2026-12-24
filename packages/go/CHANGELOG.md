@@ -1,5 +1,191 @@
 # @vercel/go
 
+## 39.0.0
+
+### Patch Changes
+
+- 22e53a8: Parallelize GitHub Actions E2E test suites across and within runners:
+
+  - Harden `test/lib/deployment/` helpers: isolate failure page dumps to unique temp files, coalesce token refresh requests, and add jittered HTTP 429 `Retry-After` backoff for Vercel API requests. Project names stay the fixture directory basename so deployments keep using the existing e2e projects.
+  - Add shared `vitest.e2e.config.mts` (`maxWorkers: 4`, `maxConcurrency: 8`, overridable via `E2E_MAX_WORKERS` / `E2E_MAX_CONCURRENCY`) for I/O-bound remote deployment suites and convert `@vercel/build-utils` and `@vercel/remix-builder` deployment loops to `it.concurrent`.
+  - Split monolithic `internals/cli-core` `test/build-integration/index.test.ts` into 5 thematic test files (7 total) and split `test/dev/integration-{1..9}.test.ts` into 21 balanced files (23 total).
+  - Expand and stripe fixture groups in `@vercel/python`, `@vercel/static-build`, `@vercel/container`, `@vercel-internals/service-topology`, `@vercel/node`, `@vercel/go`, and `@vercel/rust`, and shard `test-e2e-artifacts` suites (`examples`, `@vercel/container`, `@vercel-internals/service-topology`, `@vercel/rust`) via Vitest `--shard` in `utils/chunk-tests.js`.
+  - Start `@vercel/next` builder shards first in the artifact matrix (capped at 75 parallel jobs), and pack Windows `test-build-integration` files into at most 4 jobs per Node version.
+
+- Updated dependencies [22e53a8]
+- Updated dependencies [75c70c6]
+  - @vercel/build-utils@15.14.0
+
+## 38.0.0
+
+### Patch Changes
+
+- Updated dependencies [a5dd3aa]
+- Updated dependencies [dcc9399]
+  - @vercel/build-utils@15.13.0
+
+## 37.0.1
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+- Updated dependencies [9e9c9e6]
+  - @vercel/build-utils@15.12.1
+
+## 37.0.0
+
+### Patch Changes
+
+- Updated dependencies [247d749]
+- Updated dependencies [ffcf491]
+  - @vercel/build-utils@15.12.0
+
+## 36.0.0
+
+### Patch Changes
+
+- Updated dependencies [683841a]
+  - @vercel/build-utils@15.11.0
+
+## 35.0.0
+
+### Patch Changes
+
+- Updated dependencies [be58945]
+- Updated dependencies [bfbd4ee]
+- Updated dependencies [b0e7468]
+  - @vercel/build-utils@15.10.0
+
+## 34.0.0
+
+### Patch Changes
+
+- Updated dependencies [d4d8d04]
+  - @vercel/build-utils@15.9.0
+
+## 33.0.0
+
+### Patch Changes
+
+- 12cfca2: The fallback Go toolchain download now lands in a per-account cache under `XDG_CACHE_HOME` (default `~/.cache`) created with owner-only permissions, instead of a predictable directory in the system temp dir. A cache directory that is a symlink or owned by another account is refused, and downloaded compilers are run by absolute path.
+- Updated dependencies [a2c81d5]
+- Updated dependencies [fe950dd]
+  - @vercel/build-utils@15.8.0
+
+## 32.0.0
+
+### Patch Changes
+
+- Updated dependencies [4f832e2]
+- Updated dependencies [04322ca]
+  - @vercel/build-utils@15.7.0
+
+## 31.0.0
+
+### Patch Changes
+
+- Updated dependencies [5bb1bbf]
+- Updated dependencies [f64d637]
+  - @vercel/build-utils@15.6.0
+
+## 30.0.0
+
+### Patch Changes
+
+- Updated dependencies [200bff2]
+- Updated dependencies [a35a659]
+- Updated dependencies [88289f2]
+  - @vercel/build-utils@15.5.0
+
+## 29.0.2
+
+### Patch Changes
+
+- Updated dependencies [f32d550]
+  - @vercel/build-utils@15.4.2
+
+## 29.0.1
+
+### Patch Changes
+
+- Updated dependencies [5101269]
+- Updated dependencies [9d50eb8]
+- Updated dependencies [160d952]
+  - @vercel/build-utils@15.4.1
+
+## 29.0.0
+
+### Patch Changes
+
+- Updated dependencies [4a4ac86]
+- Updated dependencies [d92b1fb]
+- Updated dependencies [598ca10]
+  - @vercel/build-utils@15.4.0
+
+## 28.0.2
+
+### Patch Changes
+
+- 06baad2: Add a `@vercel/go/dist/toolchain` entry with the Go toolchain and cache helpers, built separately from the Go builder. `@vercel/next` now bundles these helpers from source instead of the whole Go builder. Download Go toolchains with Node's built-in `fetch` instead of `node-fetch`, which nearly halves the size of the bundled Go builder.
+- 06baad2: Add experimental packaging for precompiled Go App Router HTTP server outputs on the Next.js Adapter path. Go outputs deploy as separate executable functions alongside existing Node.js functions. Compilation remains owned by Next.js; Go route bundling and guaranteed post-response work are not supported.
+
+  Omit generated Next.js route-parameter queries for Go handlers that parse the request pathname directly.
+
+  Use Next.js's public Go output types and resolve App Router source directories independently of the Node launcher.
+
+  Use the released `@next-community/adapter-vercel@0.0.1-beta.36` instead of a temporary distribution patch.
+
+- 06baad2: Expose Go toolchain helpers from `@vercel/go` for Next.js adapter builds without changing the standalone Go cache hook. Prepare Go route dependencies before offline Next.js adapter compilation, and persist module and build caches through the Next.js builder cache lifecycle.
+
+## 28.0.1
+
+### Patch Changes
+
+- ea0f4fe: Pass the schedule expression to schedule commands as `VERCEL_SCHEDULE_EXPRESSION`.
+
+## 28.0.0
+
+### Patch Changes
+
+- 21c9c54: Add an opt-in optimized Linux HTTP proxy for standalone Go and Rust servers behind `VERCEL_EXPERIMENTAL_IPC_PROXY=1`. Keep the original proxy as the default. The experimental path reuses connections, header storage, and IPC encoding with bounded buffering and net/http handling for streaming, trailers, and protocol upgrades.
+
+  Preserve queued backend responses when socket errors arrive, and close incomplete uploads during response handoff so their remaining body cannot become another request.
+
+  Complete valid requests rejected by compatibility admission so a 503 does not leave their invocation waiting for an IPC completion.
+
+  Close admission rejections without a final HTTP response when invocation metadata cannot be validated, including fragmented large headers, so the runtime reports a transport failure instead of awaiting a missing completion.
+
+- 21c9c54: Add opt-in, repeatable IPC proxy overhead benchmarks comparing direct, original and experimental HTTP paths, including latency distributions, process resource costs, real IPC completions and portable serialization microbenchmarks.
+- c751f7c: Keep uploads flowing when the experimental proxy hands off informational responses, preserve connection half-closes for upgraded protocols, and back off accepting connections after file-descriptor exhaustion.
+- Updated dependencies [a995013]
+- Updated dependencies [e29c83e]
+- Updated dependencies [e9320e2]
+- Updated dependencies [ffeca14]
+- Updated dependencies [a7f771b]
+  - @vercel/build-utils@15.3.0
+
+## 27.0.1
+
+### Patch Changes
+
+- Updated dependencies [8e49a01]
+  - @vercel/build-utils@15.2.1
+
+## 27.0.0
+
+### Patch Changes
+
+- Updated dependencies [cd2647b]
+  - @vercel/build-utils@15.2.0
+
+## 26.0.1
+
+### Patch Changes
+
+- aa36689: Complete IPC invocations when proxied responses abort or handlers panic, while preserving completion at the handshake for upgraded connections.
+- Updated dependencies [11a7991]
+  - @vercel/build-utils@15.1.1
+
 ## 26.0.0
 
 ### Minor Changes

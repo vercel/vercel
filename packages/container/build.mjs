@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { resolveGo } from '@vercel-internals/ipc-proxy/go-toolchain.mjs';
 import { buildBuilder } from '../../utils/build-builder.mjs';
+import { tsc } from '../../utils/build.mjs';
 
 await buildBuilder({
   entryPoints: {
@@ -8,6 +9,7 @@ await buildBuilder({
     'buildah-store-command': 'src/buildah-store-cache/command/main.ts',
   },
 });
+await tsc();
 // Container functions target linux/amd64. A static binary needs neither Go
 // nor a C library in the user's image.
 const { goBin, env } = await resolveGo();

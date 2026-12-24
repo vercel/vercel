@@ -321,6 +321,25 @@ def create():
         assert_eq!(find_app_or_handler_impl(source), None);
     }
 
+    #[test]
+    fn test_app_in_module_with_lazy_imports() {
+        let source = r#"
+lazy import json
+lazy from pathlib import Path
+from flask import Flask
+app = Flask(__name__)
+"#;
+        assert_eq!(find_app_or_handler_impl(source), Some("app".to_string()));
+    }
+
+    #[test]
+    fn test_lazy_import_app_aliased() {
+        let source = r#"
+lazy from server import application as app
+"#;
+        assert_eq!(find_app_or_handler_impl(source), Some("app".to_string()));
+    }
+
     // -------------------------------------------------------------------------
     // contains_top_level_callable_impl
     // -------------------------------------------------------------------------
@@ -385,6 +404,18 @@ def outer():
         assert!(!contains_top_level_callable_impl(source, "cleanup"));
     }
 
+    #[test]
+    fn test_contains_top_level_callable_with_lazy_imports() {
+        let source = r#"
+lazy import json
+lazy from tasks import cleanup
+def handler(request):
+    return json.dumps({})
+"#;
+        assert!(contains_top_level_callable_impl(source, "handler"));
+        assert!(contains_top_level_callable_impl(source, "cleanup"));
+    }
+
     // -------------------------------------------------------------------------
     // get_string_constant_impl
     // -------------------------------------------------------------------------
@@ -417,5 +448,14 @@ def outer():
     fn test_get_string_constant_non_string_value() {
         let source = r#"COUNT = 42"#;
         assert_eq!(get_string_constant_impl(source, "COUNT"), None);
+    }
+
+    #[test]
+    fn test_get_string_constant_with_lazy_imports() {
+        let source = "lazy import json\nVERSION = \"1.0.0\"";
+        assert_eq!(
+            get_string_constant_impl(source, "VERSION"),
+            Some("1.0.0".to_string())
+        );
     }
 }

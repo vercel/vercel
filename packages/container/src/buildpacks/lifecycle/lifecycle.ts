@@ -9,6 +9,7 @@ import {
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  lstatSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -30,19 +31,37 @@ import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { extract as extractTar } from 'tar';
 import type { RegistryCredentials } from '../../engines/types';
 import { DIGEST_RE } from '../../engines/types';
+import {
+  createOciLayoutStagingDir,
+  extractVerifiedOciLayout,
+  layoutRefPath,
+  OciRegistryPuller,
+} from '../../oci-layout';
 import type { RunError } from '../../util';
-import { debug } from '../../util';
+import { debug, done, elapsed, shortDigest, withSpan } from '../../util';
 import type { PinnedArchive } from '../distribution';
-import { vercelBuildpackArtifact, LIFECYCLE } from '../distribution';
-import type { BuildpackRuntime, RuntimeImage } from '../registry';
+import {
+  buildpackImageCredentials,
+  vercelBuildpackArtifact,
+  LIFECYCLE,
+} from '../distribution';
+import type {
+  BuildpackGroup,
+  BuildpackRuntime,
+  RuntimeImage,
+} from '../registry';
 import type { NodeToolchain } from '../node-toolchain';
 
-export interface LifecycleRegistryBuildParams {
+export type LifecycleOutputTarget =
+  | { kind: 'registry'; imageRef: string }
+  | { kind: 'oci-layout' };
+
+export interface LifecycleBuildParams {
   /** A materialized, self-contained snapshot of the filtered source files. */
   workPath: string;
   buildEnv?: Record<string, string>;
   image: RuntimeImage;
-  imageRef: string;
+  output: LifecycleOutputTarget;
   /** The same credentials `engine.login()` validated. */
   credentials: RegistryCredentials;
   /** Buildah can overlap registry setup; omit if already prepared. */
@@ -52,6 +71,10 @@ export interface LifecycleRegistryBuildParams {
   entrypoint?: string;
   /** Passed to the buildpack as `VERCEL_COMMAND`. */
   command?: string[];
+  /** Passed to the buildpack as `VERCEL_INSTALL_COMMAND`. */
+  installCommand?: string;
+  /** Passed to the buildpack as `VERCEL_BUILD_COMMAND`. */
+  buildCommand?: string;
   /**
    * Where this application's CNB directory cache is persisted. Absent when
    * caching is disabled; the creator then runs with `-skip-restore`.
@@ -59,20 +82,15 @@ export interface LifecycleRegistryBuildParams {
   cache?: { dir: string };
 }
 
-export interface LifecycleRegistryBuildResult {
-  imageRef: string;
-  digest: string;
-  buildImage: string;
-  runImage: string;
-  runtimeVersion: string;
+export function isOciLayoutTarget(
+  target: LifecycleOutputTarget
+): target is { kind: 'oci-layout' } {
+  return target.kind === 'oci-layout';
 }
 
-/** The interface every lifecycle runner implements. */
-export type LifecycleRunner = (
-  buildpack: BuildpackRuntime,
-  params: LifecycleRegistryBuildParams,
-  span?: Span
-) => Promise<LifecycleRegistryBuildResult>;
+export type LifecycleOutput =
+  | { kind: 'registry'; digest: string }
+  | { kind: 'oci-layout'; directory: string; manifestDigest: string };
 
 // The lifecycle refuses to run as root. 1001 rather than the conventional
 // 1000, which stock images often assign to their default user. Must match the
@@ -88,10 +106,21 @@ export const BUILD_USER = `${BUILD_USER_ID}:${BUILD_GROUP_ID}`;
  * vercel/buildpacks.
  */
 export const CNB_PLATFORM_API = '0.15';
+/**
+ * Registry credentials reach the creator only through `CNB_REGISTRY_AUTH`, so
+ * its Amazon and Azure keychains never find any, and their cloud credential
+ * lookups can wait on an EC2 metadata endpoint the build can't reach.
+ */
+const CREATOR_KEYCHAIN_ENV = {
+  CNB_REGISTRY_AUTH_KEYCHAIN_SKIP_AMAZON: 'true',
+  CNB_REGISTRY_AUTH_KEYCHAIN_SKIP_AZURE: 'true',
+} as const;
 export const ORDER_MOUNT_DIR = '/platform/order';
 export const ORDER_FILE = `${ORDER_MOUNT_DIR}/order.toml`;
 /** The lifecycle's `-cache-dir`, a fresh writable directory per invocation. */
 export const CACHE_MOUNT_DIR = '/cache';
+export const LAYOUT_MOUNT_DIR = '/layout';
+export const LAYOUT_OUTPUT_IMAGE_REF = 'localhost/app:build';
 
 // Env names become file names under /platform/env; reject anything that
 // could escape the directory.
@@ -102,20 +131,51 @@ const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * filtered sources, never the live work tree or restored build caches.
  */
 export async function stageWorkspace(
-  { files, workPath }: Pick<BuildOptions, 'files' | 'workPath'>,
+  {
+    files,
+    workPath,
+    repoRootPath,
+  }: Pick<BuildOptions, 'files' | 'workPath'> & { repoRootPath?: string },
   destinationDir: string
 ): Promise<void> {
+  const repoRoot = resolve(repoRootPath ?? workPath);
+  const serviceRoot = resolve(workPath);
+  const serviceRelative = relative(repoRoot, serviceRoot);
+  if (lstatSync(serviceRoot).isSymbolicLink()) {
+    throw new Error(
+      'Buildpack service root must not be reached through a symbolic link.'
+    );
+  }
+  if (
+    serviceRelative &&
+    serviceRelative !== '.' &&
+    serviceRelative !== '..' &&
+    !serviceRelative.startsWith(`..${sep}`) &&
+    !isAbsolute(serviceRelative)
+  ) {
+    let current = repoRoot;
+    for (const part of serviceRelative.split(sep)) {
+      if (!part || part === '.') continue;
+      current = join(current, part);
+      if (lstatSync(current).isSymbolicLink()) {
+        throw new Error(
+          'Buildpack service root must not be reached through a symbolic link.'
+        );
+      }
+    }
+  }
+
   const staged: Files = Object.create(null);
   const symlinks = new Set<string>();
   for (const [name, file] of Object.entries(files)) {
-    const portable = name.replace(/\\/g, '/');
-    const normalized = posix.normalize(portable).replace(/\/$/, '');
+    const normalized = posix.normalize(name).replace(/\/$/, '');
     if (
       !normalized ||
       normalized === '.' ||
+      name.includes('\\') ||
       win32.isAbsolute(name) ||
-      posix.isAbsolute(portable) ||
-      portable.split('/').includes('..') ||
+      posix.isAbsolute(name) ||
+      name.split('/').includes('..') ||
       normalized in staged
     ) {
       throw new Error(`Invalid buildpack source path ${JSON.stringify(name)}.`);
@@ -138,7 +198,13 @@ export async function stageWorkspace(
         `Buildpack source symlink ${name} has an absolute target.`
       );
     }
-    target = target.replace(/\\/g, '/');
+    if (sep === '\\') {
+      target = target.replace(/\\/g, '/');
+    } else if (target.includes('\\')) {
+      throw new Error(
+        `Buildpack source symlink ${name} has a target staging would reinterpret.`
+      );
+    }
     const resolved = posix.join(posix.dirname(normalized), target);
     if (resolved === '..' || resolved.startsWith('../')) {
       throw new Error(
@@ -221,8 +287,9 @@ export async function stageWorkspace(
  * Write the CNB platform environment. The platform API delivers user env as a
  * directory of files (name = variable, content = value); the lifecycle does
  * not forward its own process env to buildpacks, so `--env` would not work.
- * The platform owns `VERCEL_NODE_HOME`, `VERCEL_ENTRYPOINT`, and
- * `VERCEL_COMMAND`, so the project's build env can't set them.
+ * The platform owns `VERCEL_NODE_HOME`, `VERCEL_ENTRYPOINT`, `VERCEL_COMMAND`,
+ * the command variables, and `VERCEL_OUTPUT_FILE` (set by the buildpack for a
+ * build command), so the project's build env can't set them.
  */
 export function writePlatformEnvDir(
   buildEnv: Record<string, string> | undefined,
@@ -232,6 +299,8 @@ export function writePlatformEnvDir(
     entrypoint?: string;
     /** The default process argv, starting with the executable's name. */
     command?: string[];
+    installCommand?: string;
+    buildCommand?: string;
   },
   parentDir: string = tmpdir()
 ): string {
@@ -239,6 +308,9 @@ export function writePlatformEnvDir(
   delete environment.VERCEL_NODE_HOME;
   delete environment.VERCEL_ENTRYPOINT;
   delete environment.VERCEL_COMMAND;
+  delete environment.VERCEL_INSTALL_COMMAND;
+  delete environment.VERCEL_BUILD_COMMAND;
+  delete environment.VERCEL_OUTPUT_FILE;
   if (config.nodeHome) {
     environment.VERCEL_NODE_HOME = config.nodeHome;
   }
@@ -247,6 +319,12 @@ export function writePlatformEnvDir(
   }
   if (config.command) {
     environment.VERCEL_COMMAND = JSON.stringify(config.command);
+  }
+  if (config.installCommand) {
+    environment.VERCEL_INSTALL_COMMAND = config.installCommand;
+  }
+  if (config.buildCommand) {
+    environment.VERCEL_BUILD_COMMAND = config.buildCommand;
   }
   const dir = mkdtempSync(join(parentDir, 'vercel-cnb-env-'));
   chmodSync(dir, 0o755);
@@ -312,10 +390,10 @@ export function describeCreatorExitCode(
 export function lifecycleFailure(
   error: unknown,
   context: {
-    buildpack: BuildpackRuntime;
+    buildpack: BuildpackGroup;
     /** How the lifecycle ran, such as `docker`. */
     via: string;
-    buildImage: string;
+    buildImage?: string;
     workPath: string;
     span?: Span;
   }
@@ -331,7 +409,7 @@ export function lifecycleFailure(
   return Object.assign(
     new Error(
       [
-        `${context.buildpack.runtime} buildpack build failed via ${context.via} (${context.buildImage}).`,
+        `${context.buildpack.runtime} buildpack build failed via ${context.via}${context.buildImage ? ` (${context.buildImage})` : ''}.`,
         ...(hint
           ? [`The lifecycle exited with code ${exitCode}: ${hint}.`]
           : []),
@@ -345,8 +423,67 @@ export function lifecycleFailure(
   );
 }
 
+/** Kept distinct so runners do not wrap a pull error as a lifecycle failure. */
+export class RunImagePullFailure extends Error {
+  constructor(buildpack: BuildpackGroup, runImage: string, reason: unknown) {
+    super(
+      [
+        `${buildpack.runtime} buildpack run image pull failed (${runImage}).`,
+        '',
+        `Underlying error: ${reason instanceof Error ? reason.message : String(reason)}`,
+      ].join('\n')
+    );
+  }
+}
+
+export async function pullRunImageLayout(
+  runImage: string,
+  credentials: RegistryCredentials,
+  layoutDir: string,
+  span?: Span
+): Promise<void> {
+  await withSpan(
+    span,
+    'container.buildpack.pull_run_image',
+    { 'buildpack.run_image': runImage },
+    () =>
+      new OciRegistryPuller({
+        credentials: buildpackImageCredentials(credentials),
+      }).pullToLayout(runImage, layoutRefPath(layoutDir, runImage))
+  );
+}
+
+export async function stageOciLayoutOutput(
+  layoutDir: string,
+  buildStart: number,
+  span?: Span
+): Promise<Extract<LifecycleOutput, { kind: 'oci-layout' }>> {
+  const directory = await createOciLayoutStagingDir();
+  try {
+    const { manifestDigest } = await withSpan(
+      span,
+      'container.buildpack.verify_layout',
+      undefined,
+      () =>
+        extractVerifiedOciLayout(layoutDir, LAYOUT_OUTPUT_IMAGE_REF, directory)
+    );
+    done(
+      `built and saved ${shortDigest(manifestDigest)} in ${elapsed(buildStart)}`
+    );
+    span?.setAttributes({ 'image.digest': manifestDigest });
+    return { kind: 'oci-layout', directory, manifestDigest };
+  } catch (error) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch {
+      debug(`Could not remove staged OCI layout directory ${directory}.`);
+    }
+    throw error;
+  }
+}
+
 export function writeOrderDir(
-  buildpack: BuildpackRuntime,
+  buildpack: BuildpackGroup,
   parentDir: string = tmpdir()
 ): string {
   const order = {
@@ -373,10 +510,84 @@ export function writeOrderDir(
  * container and cannot read the host engine's auth store, so the credentials
  * `engine.login()` validated are handed to it explicitly.
  */
-export function cnbRegistryAuth(credentials: RegistryCredentials): string {
+function cnbRegistryAuth(credentials: RegistryCredentials): string {
   const { registry, username, token } = credentials;
   const basic = Buffer.from(`${username}:${token}`).toString('base64');
   return JSON.stringify({ [registry]: `Basic ${basic}` });
+}
+
+/** Where the creator exports the image it builds. */
+export type CreatorExportTarget =
+  | { kind: 'registry'; imageRef: string; credentials: RegistryCredentials }
+  | {
+      kind: 'oci-layout';
+      imageRef: string;
+      /**
+       * The creator's `-layout-dir`. The creator never pulls in this mode, so
+       * the run image must already be in this directory. The image is written
+       * beside it. Both sit at the path `layoutRefPath` gives their reference.
+       */
+      layoutDir: string;
+    };
+
+export function creatorExportTarget(
+  output: LifecycleOutputTarget,
+  credentials: RegistryCredentials
+): CreatorExportTarget {
+  return isOciLayoutTarget(output)
+    ? {
+        kind: 'oci-layout',
+        imageRef: LAYOUT_OUTPUT_IMAGE_REF,
+        layoutDir: LAYOUT_MOUNT_DIR,
+      }
+    : { kind: 'registry', imageRef: output.imageRef, credentials };
+}
+
+/**
+ * The creator's trailing arguments and the environment its export needs. A
+ * registry export authenticates through `CNB_REGISTRY_AUTH`; a layout export
+ * needs no credentials.
+ */
+export function creatorExport(target: CreatorExportTarget): {
+  args: string[];
+  env: Record<string, string>;
+} {
+  if (target.kind === 'oci-layout') {
+    return {
+      args: ['-layout', `-layout-dir=${target.layoutDir}`, target.imageRef],
+      // lifecycle 0.21.18 guards `-layout` behind experimental mode and fails
+      // when it is unset. `quiet` allows it without logging a warning into
+      // every build.
+      env: { CNB_EXPERIMENTAL_MODE: 'quiet' },
+    };
+  }
+  return {
+    args: [target.imageRef],
+    env: {
+      CNB_REGISTRY_AUTH: cnbRegistryAuth(target.credentials),
+      ...CREATOR_KEYCHAIN_ENV,
+    },
+  };
+}
+
+/** Forward `CNB_REGISTRY_AUTH` via the child env so credentials stay off argv. */
+export function creatorContainerEnv(
+  target: CreatorExportTarget,
+  baseEnv: NodeJS.ProcessEnv = process.env
+): { envArgs: string[]; env: NodeJS.ProcessEnv } {
+  const { env: exportEnv } = creatorExport(target);
+  const envArgs: string[] = [];
+  const env: NodeJS.ProcessEnv = { ...baseEnv };
+  delete env.CNB_REGISTRY_AUTH;
+  for (const [name, value] of Object.entries(exportEnv)) {
+    if (name === 'CNB_REGISTRY_AUTH') {
+      envArgs.push('--env', name);
+      env[name] = value;
+    } else {
+      envArgs.push('--env', `${name}=${value}`);
+    }
+  }
+  return { envArgs, env };
 }
 
 export function distributionUrls(buildpack: BuildpackRuntime): {
@@ -528,7 +739,7 @@ export async function fetchBuildpackage(
 
 /** Fetch the lifecycle and every buildpack in the group into `cnbDir`. */
 export async function fetchDistribution(
-  buildpack: BuildpackRuntime,
+  buildpack: BuildpackGroup,
   cnbDir: string
 ): Promise<void> {
   await Promise.all([
@@ -564,7 +775,7 @@ export async function fetchDistribution(
  */
 export function creatorArgs(
   image: RuntimeImage,
-  imageRef: string,
+  target: CreatorExportTarget,
   options: { cacheDir?: string; debug?: boolean; parallelExport?: boolean } = {}
 ): string[] {
   return [
@@ -579,6 +790,6 @@ export function creatorArgs(
       : ['-skip-restore']),
     `-run-image=${image.runImage}`,
     '-report=/platform-output/report.toml',
-    imageRef,
+    ...creatorExport(target).args,
   ];
 }

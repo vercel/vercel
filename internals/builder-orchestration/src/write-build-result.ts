@@ -4,10 +4,12 @@ import {
   basename,
   dirname,
   extname,
+  isAbsolute,
   join,
   relative,
   resolve,
   posix,
+  sep,
 } from 'path';
 import {
   type Builder,
@@ -27,7 +29,9 @@ import {
   downloadFile,
   type EdgeFunction,
   type ContainerImage,
+  type ContainerImageOciLayout,
   type BuildResultBuildOutput,
+  type Span,
   getLambdaOptionsFromFunction,
   normalizePath,
   type TriggerEvent,
@@ -42,6 +46,7 @@ import {
 } from '@vercel/build-utils';
 import pipe from 'promisepipe';
 import { merge } from './merge';
+import { CONTAINER_IGNORE_FILES } from './static-builder';
 import { unzip } from './unzip';
 import {
   fileNameSymbol,
@@ -85,6 +90,7 @@ interface FunctionConfiguration {
   functionFailoverRegions?: Lambda['functionFailoverRegions'];
   experimentalTriggers?: TriggerEvent[];
   supportsCancellation?: boolean;
+  perimeter?: string;
 }
 
 export interface WriteBuildResultArgs {
@@ -100,6 +106,7 @@ export interface WriteBuildResultArgs {
   service?: Service;
   nestServiceOutput?: boolean;
   stripServiceRoutePrefix?: boolean;
+  span?: Span;
 }
 
 async function writeBuildResult(
@@ -119,6 +126,7 @@ async function writeBuildResult(
     service,
     nestServiceOutput = false,
     stripServiceRoutePrefix = false,
+    span,
   } = args;
   const writeOutputDir =
     service && nestServiceOutput
@@ -148,6 +156,7 @@ async function writeBuildResult(
       rootOutputDir: outputDir,
       stripServiceRoutePrefix,
       outputManager,
+      span,
     });
   } else if (version === 3) {
     return writeBuildResultV3({
@@ -247,37 +256,22 @@ export function getV3OutputPath(
   build: Pick<Builder, 'src' | 'config'>,
   service?: Service
 ): string {
+  let src = build.src;
   if (service && isExperimentalServiceV2(service)) {
-    return 'index';
-  }
-  if (service && typeof service.runtime === 'string') {
+    // A service's own function is "index". Its proxy is named by its
+    // entrypoint in the service root, like a project proxy.
+    if (build.config?.middleware !== true) {
+      return 'index';
+    }
+    if (typeof src === 'string') {
+      src = posix.relative(service.root, src);
+    }
+  } else if (service && typeof service.runtime === 'string') {
     return stripDuplicateSlashes(getInternalServiceFunctionPath(service.name));
   }
-  const src = build.src;
   if (typeof src !== 'string') {
     throw new Error(`Expected "build.src" to be a string`);
   }
-  // A schedule function is written where the schedule plan put it, not where
-  // its first source file happens to live.
-  const scheduleOutputPath = build.config?.scheduleFunction?.outputPath;
-  if (scheduleOutputPath) {
-    const normalizedOutputPath = posix.normalize(
-      scheduleOutputPath.replace(/\\/g, '/')
-    );
-    if (
-      posix.isAbsolute(normalizedOutputPath) ||
-      /^[A-Za-z]:\//.test(normalizedOutputPath) ||
-      normalizedOutputPath === '.' ||
-      normalizedOutputPath === '..' ||
-      normalizedOutputPath.startsWith('../')
-    ) {
-      throw new Error(
-        `Invalid schedule function output path "${scheduleOutputPath}"`
-      );
-    }
-    return stripDuplicateSlashes(normalizedOutputPath);
-  }
-
   const ext = extname(src);
   return stripDuplicateSlashes(
     build.config?.zeroConfig ? src.substring(0, src.length - ext.length) : src
@@ -351,6 +345,7 @@ async function writeBuildResultV2(args: {
   rootOutputDir: string;
   stripServiceRoutePrefix: boolean;
   outputManager: WriteBuildResultOutput;
+  span?: Span;
 }) {
   const {
     repoRootPath,
@@ -364,6 +359,7 @@ async function writeBuildResultV2(args: {
     rootOutputDir,
     stripServiceRoutePrefix,
     outputManager,
+    span,
   } = args;
   if ('buildOutputPath' in buildResult) {
     await mergeBuilderOutput(
@@ -371,7 +367,8 @@ async function writeBuildResultV2(args: {
       buildResult,
       workPath,
       rootOutputDir,
-      outputManager
+      outputManager,
+      span
     );
     return;
   }
@@ -388,7 +385,7 @@ async function writeBuildResultV2(args: {
     );
   }
 
-  const existingFunctions = new Map<Lambda | EdgeFunction, string>();
+  const existingFunctions: ExistingFunctions = new Map();
   const overrides: Record<string, PathOverride> = {};
   const functionConfiguration = build.src
     ? await resolveFunctionConfiguration(build.src, vercelConfig, service)
@@ -406,7 +403,8 @@ async function writeBuildResultV2(args: {
         outputDir,
         output,
         normalizedPath,
-        functionConfiguration
+        functionConfiguration,
+        existingFunctions
       );
     } else if (isLambda(output)) {
       injectServiceEnvVars(
@@ -497,6 +495,7 @@ async function writeBuildResultV2(args: {
         outputDir,
         output,
         normalizedPath,
+        undefined,
         existingFunctions,
         standalone
       );
@@ -544,7 +543,11 @@ async function writeBuildResultV3(args: {
   const { output } = buildResult;
   const routesJsonPath = join(workPath, '.vercel', 'routes.json');
 
-  if (isBackendBuilder(build) || build.use === '@vercel/python') {
+  if (
+    (isBackendBuilder(build) || build.use === '@vercel/python') &&
+    // Introspected routes describe an app, not its proxy.
+    build.config?.middleware !== true
+  ) {
     if (existsSync(routesJsonPath)) {
       try {
         const newOutput: Record<string, Lambda | EdgeFunction> = {
@@ -646,6 +649,7 @@ async function writeBuildResultV3(args: {
       outputDir,
       output,
       path,
+      functionConfiguration,
       undefined,
       standalone
     );
@@ -725,21 +729,24 @@ async function writeStaticFile(
   await downloadFile(file, dest);
 }
 
+/** Function outputs already written, mapped to the output path they were written to. */
+type ExistingFunctions = Map<Lambda | EdgeFunction | ContainerImage, string>;
+
 /**
- * If the `fn` Lambda or Edge function has already been written to
+ * If the `fn` function has already been written to
  * the filesystem at a different location, then create a symlink
  * to the previous location instead of copying the files again.
  *
  * @param outputPath The path of the `.vercel/output` directory
  * @param dest The path of destination function's `.func` directory
- * @param fn The Lambda or EdgeFunction instance to create the symlink for
- * @param existingFunctions Map of `Lambda`/`EdgeFunction` instances that have previously been written
+ * @param fn The function instance to create the symlink for
+ * @param existingFunctions Function instances that have previously been written
  */
 async function writeFunctionSymlink(
   outputDir: string,
   dest: string,
-  fn: Lambda | EdgeFunction,
-  existingFunctions: Map<Lambda | EdgeFunction, string>
+  fn: Lambda | EdgeFunction | ContainerImage,
+  existingFunctions: ExistingFunctions
 ) {
   const existingPath = existingFunctions.get(fn);
 
@@ -762,7 +769,8 @@ async function writeContainerImage(
   outputDir: string,
   containerImage: ContainerImage,
   path: string,
-  functionConfiguration?: FunctionConfiguration
+  functionConfiguration?: FunctionConfiguration,
+  existingFunctions?: ExistingFunctions
 ) {
   const dest = join(outputDir, 'functions', `${path}.func`);
   // For `runtime: 'container'` the OCI image reference is carried in `handler`;
@@ -772,6 +780,21 @@ async function writeContainerImage(
     throw new Error(
       `Container image output for "${path}" is missing "handler".`
     );
+  }
+
+  if (existingFunctions) {
+    // An OCI layout's files can only be moved once.
+    if (
+      await writeFunctionSymlink(
+        outputDir,
+        dest,
+        containerImage,
+        existingFunctions
+      )
+    ) {
+      return;
+    }
+    existingFunctions.set(containerImage, path);
   }
 
   const architecture =
@@ -786,19 +809,27 @@ async function writeContainerImage(
   const functionFailoverRegions =
     functionConfiguration?.functionFailoverRegions ??
     containerImage.functionFailoverRegions;
-  const experimentalTriggers =
+  const triggers =
     functionConfiguration?.experimentalTriggers ??
     containerImage.experimentalTriggers;
   const supportsCancellation =
     functionConfiguration?.supportsCancellation ??
     containerImage.supportsCancellation;
+  const perimeter =
+    functionConfiguration?.perimeter ?? containerImage.perimeter;
+
+  const { image } = containerImage;
 
   await fs.mkdirp(dest);
+  if (image?.type === 'oci-layout') {
+    await moveOciLayout(path, dest, image, containerImage.files);
+  }
   await fs.writeJSON(
     join(dest, '.vc-config.json'),
     {
       handler,
       runtime: 'container',
+      ...(image ? { image } : {}),
       environment: containerImage.environment ?? {},
       ...(containerImage.command ? { command: containerImage.command } : {}),
       ...(architecture !== undefined ? { architecture } : {}),
@@ -810,10 +841,51 @@ async function writeContainerImage(
       ...(functionFailoverRegions !== undefined
         ? { functionFailoverRegions }
         : {}),
-      ...(experimentalTriggers !== undefined ? { experimentalTriggers } : {}),
+      ...(triggers !== undefined ? { triggers } : {}),
       ...(supportsCancellation !== undefined ? { supportsCancellation } : {}),
+      ...(perimeter !== undefined ? { perimeter } : {}),
     },
     { spaces: 2 }
+  );
+}
+
+/**
+ * Moves rather than copies the layout, since image layers can be gigabytes.
+ * Every file is checked before any moves, so a rejected layout stays intact.
+ */
+async function moveOciLayout(
+  path: string,
+  functionDir: string,
+  layout: ContainerImageOciLayout,
+  files: Files
+): Promise<void> {
+  const layoutDir = resolve(functionDir, layout.path);
+  if (!isStrictlyInside(functionDir, layoutDir)) {
+    throw new Error(
+      `Container image output for "${path}" has layout path "${layout.path}", which must be a directory inside the function's directory.`
+    );
+  }
+  const fsRefs: [string, FileFsRef][] = [];
+  for (const [name, file] of Object.entries(files)) {
+    if (file.type !== 'FileFsRef') {
+      throw new Error(
+        `Container image output for "${path}" has layout file "${name}" of type "${file.type}". Layout files must be FileFsRefs.`
+      );
+    }
+    fsRefs.push([name, file]);
+  }
+  for (const [name, file] of fsRefs) {
+    await fs.move(file.fsPath, join(layoutDir, name));
+  }
+}
+
+function isStrictlyInside(parent: string, child: string): boolean {
+  const rel = relative(parent, child);
+  return (
+    rel !== '' &&
+    rel !== '..' &&
+    !rel.startsWith(`..${sep}`) &&
+    !isAbsolute(rel)
   );
 }
 
@@ -822,7 +894,8 @@ async function writeEdgeFunction(
   outputDir: string,
   edgeFunction: EdgeFunction,
   path: string,
-  existingFunctions?: Map<Lambda | EdgeFunction, string>,
+  functionConfiguration?: Pick<FunctionConfiguration, 'perimeter'>,
+  existingFunctions?: ExistingFunctions,
   standalone: boolean = false
 ) {
   const dest = join(outputDir, 'functions', `${path}.func`);
@@ -854,6 +927,7 @@ async function writeEdgeFunction(
     runtime: 'edge',
     ...edgeFunction,
     entrypoint: normalizePath(edgeFunction.entrypoint),
+    perimeter: functionConfiguration?.perimeter ?? edgeFunction.perimeter,
     filePathMap,
     files: undefined,
     type: undefined,
@@ -874,7 +948,7 @@ async function writeEdgeFunction(
  * @param lambda The `Lambda` instance
  * @param path The URL path where the `Lambda` can be accessed from
  * @param functionConfiguration (optional) Extra configuration to apply to the function's `.vc-config.json` file
- * @param existingFunctions (optional) Map of `Lambda`/`EdgeFunction` instances that have previously been written
+ * @param existingFunctions (optional) Function instances that have previously been written
  */
 async function writeLambda(
   repoRootPath: string,
@@ -882,7 +956,7 @@ async function writeLambda(
   lambda: Lambda,
   path: string,
   functionConfiguration?: FunctionConfiguration,
-  existingFunctions?: Map<Lambda | EdgeFunction, string>,
+  existingFunctions?: ExistingFunctions,
   standalone: boolean = false
 ) {
   const dest = join(outputDir, 'functions', `${path}.func`);
@@ -922,10 +996,11 @@ async function writeLambda(
   const functionFailoverRegions =
     functionConfiguration?.functionFailoverRegions ??
     lambda.functionFailoverRegions;
-  const experimentalTriggers =
+  const triggers =
     functionConfiguration?.experimentalTriggers ?? lambda.experimentalTriggers;
   const supportsCancellation =
     functionConfiguration?.supportsCancellation ?? lambda.supportsCancellation;
+  const perimeter = functionConfiguration?.perimeter ?? lambda.perimeter;
 
   const config = {
     ...lambda,
@@ -937,8 +1012,10 @@ async function writeLambda(
     maxConcurrency,
     regions,
     functionFailoverRegions,
-    experimentalTriggers,
+    triggers,
+    experimentalTriggers: undefined,
     supportsCancellation,
+    perimeter,
     filePathMap,
     type: undefined,
     files: undefined,
@@ -984,28 +1061,38 @@ async function mergeBuilderOutput(
   buildResult: BuildResultBuildOutput,
   workPath: string,
   rootOutputDir: string,
-  outputManager: WriteBuildResultOutput
+  outputManager: WriteBuildResultOutput,
+  span?: Span
 ) {
   const absOutputDir = resolve(outputDir);
   const absRootOutputDir = resolve(rootOutputDir);
-  const { ig } = await getVercelIgnore(workPath);
-  const filter = ig.createFilter();
+  const { ig } = await traceStep(span, 'vc.builder.getVercelIgnore', () =>
+    getVercelIgnore(workPath)
+  );
+  const filter = ig.add(CONTAINER_IGNORE_FILES).createFilter();
 
   if (absOutputDir === buildResult.buildOutputPath) {
+    span?.setAttributes({ mergeMode: 'clean-ignored-files' });
     const staticDir = join(outputDir, 'static');
-    try {
-      await cleanIgnoredFiles(staticDir, staticDir, filter, outputManager);
-    } catch (err: any) {
-      if (err.code !== 'ENOENT') throw err;
-    }
+    await traceStep(span, 'vc.builder.cleanIgnoredFiles', async () => {
+      try {
+        await cleanIgnoredFiles(staticDir, staticDir, filter, outputManager);
+      } catch (err: any) {
+        if (err.code !== 'ENOENT') throw err;
+      }
+    });
     return;
   }
 
   if (resolve(buildResult.buildOutputPath) === absRootOutputDir) {
-    await relocateBuildOutputApiEntries(rootOutputDir, outputDir, workPath);
+    span?.setAttributes({ mergeMode: 'relocate-output-entries' });
+    await traceStep(span, 'vc.builder.relocateBuildOutputApiEntries', () =>
+      relocateBuildOutputApiEntries(rootOutputDir, outputDir, workPath)
+    );
     return;
   }
 
+  span?.setAttributes({ mergeMode: 'merge' });
   const ignoreFilter = (path: string) => {
     const normalizedPath = path.replace(/\\/g, '/');
     if (normalizedPath.startsWith('static/')) {
@@ -1014,7 +1101,17 @@ async function mergeBuilderOutput(
     return true;
   };
 
-  await merge(buildResult.buildOutputPath, outputDir, ignoreFilter);
+  await traceStep(span, 'vc.builder.mergeBuildOutput', () =>
+    merge(buildResult.buildOutputPath, outputDir, ignoreFilter)
+  );
+}
+
+function traceStep<T>(
+  span: Span | undefined,
+  name: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  return span ? span.child(name).trace(fn) : fn();
 }
 
 async function relocateBuildOutputApiEntries(
@@ -1023,7 +1120,7 @@ async function relocateBuildOutputApiEntries(
   workPath: string
 ) {
   const { ig } = await getVercelIgnore(workPath);
-  const filter = ig.createFilter();
+  const filter = ig.add(CONTAINER_IGNORE_FILES).createFilter();
 
   await fs.mkdirp(outputDir);
   await Promise.all(

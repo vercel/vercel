@@ -68,16 +68,16 @@ export async function esbuild(
 }
 
 export async function tsc() {
-  const rootNodeModulesBin = fileURLToPath(
-    new URL('../node_modules/.bin', import.meta.url)
+  const tscPath = fileURLToPath(
+    new URL('../node_modules/typescript/bin/tsc', import.meta.url)
   );
-  await execa('tsc', ['--declaration', '--emitDeclarationOnly'], {
-    stdio: 'inherit',
-    env: {
-      ...process.env,
-      PATH: `${rootNodeModulesBin}${path.delimiter}${process.env.PATH}`,
-    },
-  });
+  await execa(
+    process.execPath,
+    [tscPath, '--declaration', '--emitDeclarationOnly'],
+    {
+      stdio: 'inherit',
+    }
+  );
 }
 
 // If the script is invoked directly, do the

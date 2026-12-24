@@ -1,0 +1,15 @@
+{
+  "probes": [
+    {
+      "path": "/",
+      "status": 200,
+      "bodyMustBe": "installed, built by the-build-command\n"
+    },
+    {
+      "logMustContain": "Running the install command: mkdir -p installed/src"
+    },
+    {
+      "logMustContain": "Using the executable cargo built at target/release/server"
+    }
+  ]
+}

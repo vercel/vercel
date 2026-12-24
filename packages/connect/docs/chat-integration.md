@@ -28,6 +28,7 @@ types, so installing it never pulls in the Chat SDK.
 | `connectLinearAdapter`   | `@chat-adapter/linear`      | `accessToken`               | `linear/acme-linear`     |
 | `connectLinqAdapter`     | `@linqapp/chat-sdk-adapter` | `credentials`               | `linq/my-agent`          |
 | `connectNotionAdapter`   | `@chat-adapter/notion`      | `token`                     | `notion/acme-notion`     |
+| `connectResendAdapter`   | `@resend/chat-sdk-adapter`  | `apiKey`                    | `resend/acme-resend`     |
 | `connectTelegramAdapter` | `@chat-adapter/telegram`    | `botToken`                  | `telegram/acme-telegram` |
 | `connectSendblueAdapter` | `chat-adapter-sendblue`     | `accessToken`               | `sendblue/acme-agent`    |
 | `connectTeamsAdapter`    | `@chat-adapter/teams`       | `appId`, `token`            | `microsoft-teams/my-bot` |
@@ -44,9 +45,9 @@ Each helper has the signature `(connector, params?, options?)`:
 ## Setup
 
 The trigger-forwarding steps below apply to Slack, Discord, GitHub, Linear, Linq,
-Sendblue, and Microsoft Teams. Notion and Telegram Connect are outbound-only:
-create and attach the connector without triggers, then use each provider's
-native webhook verification or polling.
+Resend, Sendblue, and Microsoft Teams. The Notion and Telegram helpers are
+outbound-only: create and attach the connector without triggers, then use each
+provider's native webhook verification or polling.
 
 ### 1. Create a connector with triggers
 
@@ -178,6 +179,29 @@ secret and verifies the provider webhook before forwarding it;
 the helper's `webhookVerifier` validates Connect's OIDC token, so the adapter
 uses that trusted forwarding path instead of direct Linq HMAC verification.
 
+### Resend
+
+```ts
+import { createResendAdapter } from '@resend/chat-sdk-adapter';
+import { connectResendAdapter } from '@vercel/connect/chat';
+
+createResendAdapter({
+  ...connectResendAdapter('resend/acme-resend'),
+  fromAddress: 'bot@acme.com',
+});
+```
+
+Use a Resend adapter release that supports a lazy `apiKey` and
+`webhookVerifier`; the helper requires both capabilities. The helper resolves
+the app-scoped Connect token through `apiKey` whenever the adapter calls the
+Resend API. `fromAddress` (and optionally `fromName`) still come from your
+adapter config.
+
+Connect retains the Resend webhook signing secret and verifies the Svix
+signature before forwarding the event to `/api/webhooks/resend`; the helper's
+`webhookVerifier` validates Connect's OIDC token instead. Omit `RESEND_API_KEY`
+and `RESEND_WEBHOOK_SECRET` when using this helper.
+
 ### Sendblue
 
 ```ts
@@ -274,18 +298,25 @@ createTelegramAdapter({
 ```
 
 The helper supplies only the outbound `botToken`; it does not include a
-`webhookVerifier`. Connect does not forward Telegram triggers, so keep
+`webhookVerifier`, because the Telegram adapter has no option for one. Keep
 `TELEGRAM_WEBHOOK_SECRET_TOKEN` for native webhook verification or use polling
 mode. Omit `TELEGRAM_BOT_TOKEN` when using this helper.
+
+Don't enable triggers on this connector: Connect would register its own
+webhook, and a Telegram bot has only one. eve's Telegram channel supports
+Connect triggers through `connectTelegramCredentials` from
+`@vercel/connect/eve`.
 
 ## Custom webhook verification
 
 Trigger-capable platform helpers attach a default verifier that matches the
-deployment's project and environment automatically (`projectId` defaults to
-`VERCEL_PROJECT_ID`, `environment` to `VERCEL_TARGET_ENV` then `VERCEL_ENV`), so
-production, preview, and development each accept only their own tokens. You only
-need to build a custom verifier to add extra constraints — for example to accept
-several environments or pin an explicit project id:
+deployment's project, environment, and connector automatically (`projectId`
+defaults to `VERCEL_PROJECT_ID`, `environment` to `VERCEL_TARGET_ENV` then
+`VERCEL_ENV`, and `connector` to the connector argument you passed), so
+production, preview, and development each accept only trigger-forwarded tokens
+signed for that connector. You only need to build a custom verifier to add extra
+constraints — for example to accept several environments or pin an explicit
+project id:
 
 ```ts
 import {
@@ -295,15 +326,29 @@ import {
 
 createSlackAdapter({
   ...connectSlackAdapter('slack/acme-slack'),
-  // Accept both production and preview deployments of this project.
+  // Accept both production and preview deployments of this project while
+  // keeping delivery pinned to the same connector.
   webhookVerifier: createConnectWebhookVerifier({
+    connector: 'slack/acme-slack',
     environment: ['production', 'preview'],
   }),
 });
 ```
 
+Keep `connector` set when overriding `webhookVerifier` so tokens signed for
+another connector attached to the same project are still rejected.
+Project-scoped connector UID aliases match Connect's signed
+`trigger.projectUid` claim directly.
+
 Avoid hardcoding `environment: 'production'` unless you only ever forward to
 production — it would reject preview and development deployments.
+
+To accept several projects, list them explicitly (`projectId: ['prj_a',
+'prj_b']`) or pair `projectId: '*'` with a trusted `ownerId`.
+`createConnectWebhookVerifier` throws when `projectId` is `'*'` without
+`ownerId`, even if you pass an `audience`. The verifier always rejects tokens
+re-minted by Vercel's audience exchange (tokens with an `act` claim), whatever
+`audience` you configure.
 
 ## Notes and limitations
 

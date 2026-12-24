@@ -21,14 +21,14 @@ for (const fixture of fs.readdirSync(fixturesPath)) {
     // this is currently failing due to the remix artifact being pruned
     continue;
   }
-  it(`should build ${fixture}`, async () => {
+  it.concurrent(`should build ${fixture}`, async () => {
     await expect(
       testDeployment(join(fixturesPath, fixture))
     ).resolves.toBeDefined();
   });
 }
 
-it(`should build remix example`, async () => {
+it.concurrent(`should build remix example`, async () => {
   const example = exampleAbsolute('remix');
   await expect(testDeployment(example)).resolves.toBeDefined();
 });

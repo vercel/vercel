@@ -1,0 +1,29 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`billing invoices upcoming > registers offline help under both group spellings 1`] = `
+"▲ vercel billing invoices upcoming [options]
+Show upcoming invoice estimates and their line items
+
+Options:
+  --json  Output as JSON
+
+Global Options: See \`vercel --help\`
+
+Examples:
+  Show upcoming charges for the current team
+    vercel billing invoices upcoming
+
+  Show upcoming charges for a specific team
+    vercel billing invoices upcoming --scope acme
+
+  Read upcoming invoice estimates as JSON
+    vercel billing invoices upcoming --json
+
+Notes:
+  Requires a team with an active paid subscription and access to invoices.
+  Amounts are estimates and may change until the end of the billing period.
+  Upcoming invoices have no invoice ID or downloadable PDF.
+  JSON returns { invoices: [...], pagination: { next: null } }. An empty
+  invoices array means no upcoming invoice is available.
+"
+`;

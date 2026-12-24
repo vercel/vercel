@@ -23,3 +23,8 @@ export type { AddCacheTagApi } from './addcachetag/types';
 export { upgradeWebSocket, experimental_upgradeWebSocket } from './websocket';
 export type { UpgradeWebSocketOptions } from './websocket';
 export type { WebSocket, RawData as WebSocketData } from 'ws';
+export {
+  unstable_getAffinityId,
+  unstable_getAffinityHeaders,
+} from './affinity';
+export type { GetAffinityHeadersOptions } from './affinity';

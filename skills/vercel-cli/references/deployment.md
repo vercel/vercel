@@ -20,6 +20,18 @@ Use the CLI's authenticated preview access when available instead of disabling D
 
 When deployment completion is part of the task, inspect or wait for `Ready` or `Error`; starting a build is not proof of success.
 
+## Share a Protected Deployment
+
+For a client or other external viewer who needs a link without Vercel login, create a shareable link for the exact deployment. Resolve the requested environment or branch to a deployment first; use its deployment ID and hostname to keep access tied to that deployment rather than a moving alias.
+
+Use `vercel api` to send `PATCH /aliases/<deployment-id>/protection-bypass` with JSON body `{}` (for example, `printf '{}' | vercel api /aliases/<deployment-id>/protection-bypass -X PATCH --input -`), scoped to the owning team. In the response's `protectionBypass` map, take the key whose value has `scope: "shareable-link"`. Return `https://<deployment-host>/?_vercel_share=<secret>` to the user, not the plain protected URL or dashboard instructions. Anyone with this link can view the deployment; treat the secret as an access credential.
+
+Hobby allows one shareable link per account. Creating one revokes shareable links on other deployments or aliases in that account; confirm that replacement is acceptable before proceeding.
+
+For a stable public preview domain, use a Deployment Protection Exception instead: send the same PATCH to `/aliases/<alias-id-or-host>/protection-bypass` with `{"override":{"scope":"alias-protection-override","action":"create"}}`. Everyone can reach that domain, including future deployments assigned to it. Confirm that public access is intended; production aliases are rejected.
+
+Vercel Authentication and Deployment Protection settings are project-wide. Do not use `vercel project protection disable --sso` or `PATCH /v9/projects/<project-id>` with `{"ssoProtection":null}` to share one deployment: that removes Vercel Authentication across the project's deployments, not just the requested one. Other configured protection methods can still apply. Prefer the deployment-scoped shareable link or preview-domain exception unless the user explicitly requests a project-wide change.
+
 ## CI Builds and Artifact Transfer
 
 For a local CI build, retrieve project settings and environment data, build for that environment, then deploy the resulting output through the prebuilt path. Keep the project/team and environment consistent across those steps. Validate repository mappings rather than allowing a CI command to link the wrong monorepo project.

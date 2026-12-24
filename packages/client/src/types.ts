@@ -5,11 +5,13 @@ import type {
   ProjectSettings,
   Cron,
   VercelJsonSchedules,
+  VercelJsonSubscribers,
   ExperimentalServices,
   ExperimentalServiceGroups,
   ExperimentalServicesV2,
   Services,
   Daemons,
+  ProxyConfig,
 } from '@vercel/build-utils';
 import type { Header, Route, Redirect, Rewrite } from '@vercel/routing-utils';
 
@@ -28,10 +30,7 @@ export interface Dictionary<T> {
   [key: string]: T;
 }
 
-export interface ProxyConfig {
-  entrypoint: string;
-  matcher?: string | string[];
-}
+export type { ProxyConfig };
 
 export const VALID_ARCHIVE_FORMATS = ['tgz'] as const;
 export type ArchiveFormat = (typeof VALID_ARCHIVE_FORMATS)[number];
@@ -55,14 +54,76 @@ export interface DeploymentAliasAssignedEvent {
   aliasWarning: DeploymentAliasWarning | null;
 }
 
+/**
+ * Builds the auth headers for one API request. Return every header the
+ * request needs to authenticate, such as `authorization` and a `dpop` proof
+ * (RFC 9449), which is signed for one method and URL. `onResponse` is given
+ * each response's headers, so a DPoP proof can carry the server's latest
+ * `DPoP-Nonce`.
+ */
+export interface GetAuthHeaders {
+  (
+    method: string,
+    url: string
+  ): Record<string, string> | Promise<Record<string, string>>;
+  onResponse?: (
+    url: string,
+    headers: { get(name: string): string | null }
+  ) => void;
+  /**
+   * Called when a request fails with HTTP 401 or 403 and was not already
+   * retried as a DPoP nonce/clock challenge. Return `true` if the auth
+   * provider updated its credentials (for example, reloaded a newer saved
+   * login) and the request should be resent once.
+   */
+  onAuthError?: (
+    res: {
+      status: number;
+      clone(): { json(): Promise<unknown> };
+    },
+    authorization?: string
+  ) => boolean | Promise<boolean>;
+}
+
+/** A deployment creation request that ended. */
+export interface CreationRequest {
+  /** The byte length of the request body as sent. */
+  bytes: number;
+  /** The byte length of the body before compression. */
+  decodedBytes: number;
+  gzip: boolean;
+  /** The response status. Not set when there was no response. */
+  status?: number;
+}
+
+/** Details about a rate-limit or service-unavailable wait before a retry. */
+export interface RetryAfterWaitInfo {
+  status: number;
+  waitMs: number;
+  retryAfterMs: number;
+  attempt: number;
+  maxRetries: number;
+}
+
 export interface VercelClientOptions {
   token: string;
+  /**
+   * Builds the auth headers for each API request, retries included. When
+   * unset, requests send `authorization: Bearer <token>`.
+   */
+  getAuthHeaders?: GetAuthHeaders;
   path: string | string[];
   debug?: boolean;
   teamId?: string;
   apiUrl?: string;
   force?: boolean;
   prebuilt?: boolean;
+  /**
+   * The project has no deployments yet, so the server has none of its files.
+   * A deployment of up to 1 MB is then sent inline, which skips the
+   * missing-files round trip without sending files the server already has.
+   */
+  firstDeployment?: boolean;
   vercelOutputDir?: string;
   rootDirectory?: string | null;
   withCache?: boolean;
@@ -79,15 +140,42 @@ export interface VercelClientOptions {
    */
   bulkRedirectsPath?: string | null;
   /**
+   * When the upload is a plain HTML site with no top-level `index.html`, also
+   * send its page as `index.html`, so `/` serves it instead of a 404. Applies
+   * only with exactly one `.html` or `.htm` file, at the top level, and no
+   * `package.json`, root `middleware.js` or `middleware.ts`, or `api/` or
+   * `public/` files. Both names share one upload.
+   * Ignored for prebuilt and archived deployments.
+   */
+  servePageAtRoot?: boolean;
+  /**
    * When true, creates an experimental manual deployment. This mode requires
    * that the user later continues the deployment with an API call.
    */
   manual?: boolean;
   /**
+   * Called before each deployment creation request, to measure it, with the
+   * byte length of the body before compression. The function that it returns
+   * is called when the request ends.
+   */
+  onCreationRequest?: (
+    decodedBytes: number
+  ) => ((request: CreationRequest) => void) | void;
+  /**
    * Aborted with a `DeploymentAliasAssignedEvent` when an existing deployment
    * event stream observes alias assignment.
    */
   aliasAssignedSignal?: AbortSignal;
+  /**
+   * Fail immediately instead of waiting to retry rate-limited (429) or
+   * Retry-After responses.
+   */
+  noRetry?: boolean;
+  /**
+   * Called before sleeping on a rate-limited (429) or service-unavailable (503)
+   * deployment status response.
+   */
+  onRetryAfterWait?: (info: RetryAfterWaitInfo) => void;
 }
 
 /** @deprecated Use VercelClientOptions instead. */
@@ -119,7 +207,8 @@ export interface Deployment {
     | 'READY'
     | 'QUEUED'
     | 'CANCELED'
-    | 'ERROR';
+    | 'ERROR'
+    | 'BLOCKED';
   state?:
     | 'INITIALIZING'
     | 'ANALYZING'
@@ -128,7 +217,15 @@ export interface Deployment {
     | 'READY'
     | 'QUEUED'
     | 'CANCELED'
-    | 'ERROR';
+    | 'ERROR'
+    | 'BLOCKED';
+  /** Why the deployment is in its `readyState`, such as a `BLOCKED` reason. */
+  readyStateReason?: string;
+  errorLink?: string;
+  /** Set when the deployment will never build, such as a `BLOCKED` one. */
+  alwaysRefuseToBuild?: boolean;
+  /** Set when the commit author's team access blocked the deployment. */
+  seatBlock?: DeploymentSeatBlock;
   ready?: number;
   createdAt: number;
   createdIn: string;
@@ -159,6 +256,12 @@ export interface Deployment {
   expiration?: number;
   proposedExpiration?: number;
   undeletedAt?: number;
+}
+
+export interface DeploymentSeatBlock {
+  blockCode: 'TEAM_ACCESS_REQUIRED' | 'COMMIT_AUTHOR_REQUIRED' | (string & {});
+  userId?: string;
+  isVerified?: boolean;
 }
 
 export interface DeploymentBuild {
@@ -226,7 +329,10 @@ export interface VercelConfig {
   crons?: Cron[];
   /** Schedules keyed by name. */
   schedules?: VercelJsonSchedules;
+  /** Queue subscribers keyed by consumer group name. */
+  subscribers?: VercelJsonSubscribers;
   bunVersion?: string;
+  publishContainerImages?: boolean;
   proxy?: ProxyConfig;
   /**
    * Path to a file containing bulk redirects (relative to the project root).

@@ -1,3 +1,4 @@
+import type { RegistryCredentials } from '../engines/types';
 import { info } from '../util';
 import distributionJson from './distribution.json';
 import type { BuildpackRuntime } from './registry';
@@ -24,6 +25,14 @@ export interface PinnedBuildpack {
   url?: string;
 }
 
+/** Images published by vercel/buildpacks, named by their Bake targets. */
+export type BuildpackImageName =
+  | 'go-build'
+  | 'go-build-static'
+  | 'rust-build'
+  | 'run'
+  | 'run-static';
+
 /**
  * The shape of `distribution.json`. Bumps edit that file only; assigning it
  * to this type checks the edit.
@@ -34,12 +43,49 @@ export interface Distribution {
   lifecycle: { version: string; sha256: string };
   /** Packaged buildpacks by release name (the Blob path segment). */
   buildpacks: Readonly<Record<string, Omit<PinnedBuildpack, 'name'>>>;
+  /**
+   * Build and run images from a vercel/buildpacks `publish-images` run. Copy
+   * the digests from that run's `index.json`; the tag only records the run.
+   */
+  images: {
+    registry: string;
+    tag: string;
+    digests: Readonly<Record<BuildpackImageName, string>>;
+  };
 }
 
 export const distribution: Distribution = distributionJson;
 
 export const BUILDPACK_DIST_BASE_URL = distribution.baseUrl;
 export const LIFECYCLE_VERSION = distribution.lifecycle.version;
+
+function buildpackImage(name: BuildpackImageName): string {
+  const { registry, digests } = distribution.images;
+  return `${registry}/${name}@${digests[name]}`;
+}
+
+/** Digest-pinned image references for the Go and Rust buildpacks. */
+export const BUILDPACK_IMAGES = {
+  goBuild: buildpackImage('go-build'),
+  goBuildStatic: buildpackImage('go-build-static'),
+  rustBuild: buildpackImage('rust-build'),
+  run: buildpackImage('run'),
+  runStatic: buildpackImage('run-static'),
+} as const;
+
+// Fixed host for buildpack images even when VERCEL_VCR_REGISTRY overrides push.
+export const BUILDPACK_IMAGE_REGISTRY =
+  distribution.images.registry.split('/')[0];
+
+export function buildpackImageCredentials(
+  identity: Pick<RegistryCredentials, 'username' | 'token'>
+): RegistryCredentials {
+  return {
+    registry: BUILDPACK_IMAGE_REGISTRY,
+    username: identity.username,
+    token: identity.token,
+  };
+}
 
 /**
  * The CNB lifecycle binary, shared by every buildpack.

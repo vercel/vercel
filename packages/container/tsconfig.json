@@ -1,10 +1,10 @@
 {
   "compilerOptions": {
     "outDir": "./dist",
-    "types": ["node", "vitest/globals"],
+    "types": ["node"],
     "resolveJsonModule": true,
     "skipLibCheck": true
   },
   "extends": "../../tsconfig.base.json",
-  "include": ["src/**/*", "test/**/*"]
+  "include": ["src/**/*"]
 }

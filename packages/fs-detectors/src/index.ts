@@ -7,8 +7,11 @@ export {
   getProxyBuilder,
   validateProxyConfig,
   validateProxy,
+  resolveProxy,
+  validateResolvedProxy,
   type Options as DetectBuildersOptions,
   type ProxyConfig,
+  type ResolvedProxy,
 } from './detect-builders';
 export {
   detectServices,

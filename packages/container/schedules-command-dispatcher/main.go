@@ -64,7 +64,7 @@ func (d *dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // The builder sets the command on the function rather than in the image, so
 // schedules can share an image.
-const commandEnv = "VERCEL_SCHEDULE_COMMAND"
+const commandEnv = "VERCEL_SCHEDULE_RUN_COMMAND"
 
 // parseCommand reads the command's JSON argument array.
 func parseCommand(value string) ([]string, error) {

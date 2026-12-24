@@ -2,14 +2,14 @@ import { getContext } from '../get-context';
 import { CacheOptions, RuntimeCache } from './types';
 import { InMemoryCache } from './in-memory-cache';
 import { BuildCache } from './build-client';
+import { sha256Hex } from './key-hash';
 
-const defaultKeyHashFunction = (key: string) => {
-  let hash = 5381;
-  for (let i = 0; i < key.length; i++) {
-    hash = (hash * 33) ^ key.charCodeAt(i);
-  }
-  return (hash >>> 0).toString(16); // Convert the hash to a string
-};
+/**
+ * Hashes cache keys with SHA-256 (hex). Collisions would silently return or
+ * overwrite another key's value, so the key space must be large enough that
+ * collisions are negligible even with many millions of keys.
+ */
+const defaultKeyHashFunction = sha256Hex;
 
 const defaultNamespaceSeparator = '$';
 
@@ -19,8 +19,8 @@ let buildCacheInstance: BuildCache | null = null;
 /**
  * Retrieves the Vercel Runtime Cache.
  *
- * Keys are hashed to ensure they are unique and consistent. The hashing function can be overridden by providing a custom
- * `keyHashFunction` in the `cacheOptions` parameter.
+ * Keys are hashed with SHA-256 to ensure they are unique and consistent. The hashing function can be overridden by
+ * providing a custom `keyHashFunction` in the `cacheOptions` parameter.
  *
  * To specify a namespace for the cache keys, you can pass a `namespace` option in the `cacheOptions` parameter. If
  * a namespace is provided, the cache keys will be prefixed with the namespace followed by a separator (default is `$`). The
@@ -50,38 +50,42 @@ export const getCache = (cacheOptions?: CacheOptions): RuntimeCache => {
 
 function createKeyTransformer(
   cacheOptions?: CacheOptions
-): (key: string) => string {
+): (key: string) => Promise<string> {
   const hashFunction = cacheOptions?.keyHashFunction || defaultKeyHashFunction;
 
-  return (key: string) => {
-    if (!cacheOptions?.namespace) return hashFunction(key);
+  return async (key: string) => {
+    const hashed = await hashFunction(key);
+    if (!cacheOptions?.namespace) return hashed;
 
     const separator =
       cacheOptions.namespaceSeparator || defaultNamespaceSeparator;
-    return `${cacheOptions.namespace}${separator}${hashFunction(key)}`;
+    return `${cacheOptions.namespace}${separator}${hashed}`;
   };
 }
 
 function wrapWithKeyTransformation(
   resolveCache: () => RuntimeCache,
-  makeKey: (key: string) => string
+  makeKey: (key: string) => Promise<string>
 ): RuntimeCache {
   return {
-    get: (key: string) => {
-      return resolveCache().get(makeKey(key));
+    get: async (key: string) => {
+      const cache = resolveCache();
+      return cache.get(await makeKey(key));
     },
-    set: (
+    set: async (
       key: string,
       value: unknown,
       options?: { name?: string; tags?: string[]; ttl?: number }
     ) => {
-      return resolveCache().set(makeKey(key), value, {
+      const cache = resolveCache();
+      return cache.set(await makeKey(key), value, {
         ...options,
         name: options?.name ?? key,
       });
     },
-    delete: (key: string) => {
-      return resolveCache().delete(makeKey(key));
+    delete: async (key: string) => {
+      const cache = resolveCache();
+      return cache.delete(await makeKey(key));
     },
     expireTag: (tag: string | string[]) => {
       return resolveCache().expireTag(tag);

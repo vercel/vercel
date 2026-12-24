@@ -2,6 +2,9 @@
   "name": "vercel-monorepo",
   "version": "0.0.0",
   "private": true,
+  "engines": {
+    "node": ">= 22"
+  },
   "license": "Apache-2.0",
   "packageManager": "pnpm@10.29.3",
   "devDependencies": {
@@ -9,7 +12,7 @@
     "@changesets/cli": "2.27.8",
     "@neondatabase/serverless": "1.1.0",
     "@svitejs/changesets-changelog-github-compact": "1.1.0",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "@vercel/build-utils": "workspace:*",
     "@vercel/style-guide": "4.0.2",
     "async-retry": "1.2.3",
@@ -48,8 +51,7 @@
     "test-unit": "vitest run --config vitest.config.mts --dir test && turbo --no-update-notifier run test-unit",
     "test-e2e": "turbo --no-update-notifier run test-e2e",
     "test-dev": "turbo --no-update-notifier run test-dev",
-    "test-testserver": "pnpm --filter vercel run test-testserver",
-    "build-binary-node": "node packages/cli/scripts/build-binary-node.mjs",
+    "build-binary-node": "node internals/cli-core/scripts/build-binary-node.mjs",
     "lint": "biome lint api internals packages test utils",
     "format": "biome format --write api internals packages test utils",
     "format:check": "biome format api internals packages test utils",

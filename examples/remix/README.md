@@ -14,11 +14,18 @@ npx create-remix@latest --template vercel/vercel/examples/remix
 
 _Live Example: https://remix-run-template.vercel.app_
 
-You can also deploy using the [Vercel CLI](https://vercel.com/docs/cli):
+On macOS or Linux (x64 or arm64), install the standalone [Vercel CLI](https://vercel.com/docs/cli#installing-vercel-cli) with Bash, curl, and tar.
+
+```bash
+curl -fsSL https://vercel.com/setup.sh | bash
+```
+
+On Windows, use `npm i -g vercel@latest` with Node.js 22 or later instead.
+
+Open a new terminal and deploy your project.
 
 ```sh
-npm i -g vercel
-vercel
+vercel deploy
 ```
 
 ## Development

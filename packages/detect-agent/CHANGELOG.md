@@ -1,5 +1,17 @@
 # @vercel/detect-agent
 
+## 2.0.0
+
+### Major Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+
+## 1.2.8
+
+### Patch Changes
+
+- 8123965: Detect GitHub Copilot CLI from `COPILOT_CLI` and `COPILOT_AGENT_SESSION_ID`, which Copilot CLI sets on the commands it runs, instead of `COPILOT_MODEL`, `COPILOT_ALLOW_ALL` and `COPILOT_GITHUB_TOKEN`. Those are settings people export in their shell profile (`vercel ai-gateway setup` writes `COPILOT_MODEL`), so a plain terminal was reported as Copilot and destructive commands stopped asking for confirmation.
+
 ## 1.2.7
 
 ### Patch Changes

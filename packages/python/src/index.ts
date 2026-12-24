@@ -1,4 +1,5 @@
 import assert from 'assert';
+import { randomBytes } from 'crypto';
 import fs from 'fs';
 import {
   join,
@@ -31,6 +32,7 @@ import {
   debug,
   NowBuildError,
   execCommand,
+  markBuildStep,
   scanParentDirs,
   getEnvForPackageManager,
   isPythonFramework,
@@ -43,11 +45,11 @@ import {
   getLambdaOptionsFromFunction,
   type BuildOptions,
   type BuildResultVX,
-  type ScheduleFunctionBuildConfig,
   type BuildVX,
   type Config,
   type DevSubscriber,
   type Files,
+  type Schedules,
   type GetDevSidecarsOptions,
   type ServiceQueueTopic,
   type ShouldServe,
@@ -87,10 +89,13 @@ import {
 } from './uv';
 import { resolvePythonVersion, pythonVersionString } from './version';
 import { generateProjectManifest } from './diagnostics';
+import { DependencyScanner } from './dependency-scanner';
 import { buildCronRouteTable, getServiceCrons } from './crons';
 import {
+  GENERATED_SCHEDULE_HANDLER_PATH,
+  type ScheduleFunction,
   createScheduleHandlerModule,
-  getGeneratedScheduleHandlerPath,
+  introspectSchedules,
 } from './schedules';
 import { startDevServer } from './start-dev-server';
 import {
@@ -99,6 +104,7 @@ import {
   createVenvEnv,
   getVenvPythonBin,
   getSeedPackagesMissingFromLock,
+  getPyprojectAsyncLibrary,
 } from './utils';
 import { validateBuildArch } from './platform-info';
 import { runQuirks } from './quirks';
@@ -132,6 +138,10 @@ import {
   type BytecodeCollectionResult,
 } from './compileall';
 import { InstalledPythonDistributions } from './installed-distributions';
+import {
+  getMissingAsgiAccelerators,
+  installAsgiAccelerators,
+} from './asgi-accelerators';
 import {
   apschedulerSubscriberIdentities,
   createQueueHandlerModule,
@@ -372,8 +382,10 @@ const frameworkHooks: Partial<Record<PythonFramework, FrameworkHook>> = {
         message: `Failed to read Django application settings from ${djangoPath}/manage.py:\n${detail}`,
       });
     }
-    debug(`Django settings: ${JSON.stringify(settingsResult)}`);
     const { djangoSettings, settingsModule, djangoVersion } = settingsResult;
+    debug(
+      `Django settings: module=${settingsModule}, version=${djangoVersion?.join('.') ?? 'unknown'}`
+    );
     if (djangoVersion) {
       console.log(`Django ${djangoVersion.join('.')} detected`);
     }
@@ -622,20 +634,15 @@ function getTargetPlatform(isDev: boolean): TargetPlatform {
 
 function getMatchingFunction(
   config: BuildOptions['config'],
-  entrypoint: string | undefined,
-  isScheduleEntrypoint = false
+  entrypoint: string | undefined
 ) {
   if (!entrypoint) {
     return;
   }
-  // Schedule entrypoints match `functions` keys by their full path, like
-  // every other runtime, and the same way `resolvePython` in
-  // `@vercel-internals/runtimes` groups them. Other Python builds also accept
-  // the path without `.py`.
-  const candidates =
-    entrypoint.endsWith('.py') && !isScheduleEntrypoint
-      ? [entrypoint, entrypoint.slice(0, -'.py'.length)]
-      : [entrypoint];
+  // Python builds also accept the path without `.py`.
+  const candidates = entrypoint.endsWith('.py')
+    ? [entrypoint, entrypoint.slice(0, -'.py'.length)]
+    : [entrypoint];
   return findMatchingFunction(config?.functions, candidates);
 }
 
@@ -655,7 +662,7 @@ async function getPythonLambdaOptions({
   entrypoint: string;
   isScheduleEntrypoint?: boolean;
 }) {
-  const match = getMatchingFunction(config, entrypoint, isScheduleEntrypoint);
+  const match = getMatchingFunction(config, entrypoint);
   const lambdaOptions = await getLambdaOptionsFromFunction({
     sourceFile: match?.sourceFile ?? entrypoint,
     config,
@@ -839,6 +846,8 @@ async function runUvManagedInstall({
   lockCacheKey,
   pythonPlatform,
   extraSyncParams,
+  dependencyScanner,
+  installSpan,
 }: {
   workPath: string;
   rootDir: string;
@@ -850,6 +859,8 @@ async function runUvManagedInstall({
   lockCacheKey: string;
   pythonPlatform: string | undefined;
   extraSyncParams?: { onlyGroup?: string; noInstallProject?: boolean };
+  dependencyScanner: DependencyScanner | undefined;
+  installSpan: Span;
 }): Promise<UvProjectInfo> {
   // Compute the path where we stash a copy of the generated uv.lock
   // so `uv lock` can validate it on the next build instead of
@@ -870,7 +881,8 @@ async function runUvManagedInstall({
     requireBinaryWheels: false,
     cachedLockPath,
   });
-  const { projectDir, lockPath, lockFileProvidedByUser } = result;
+  const { projectDir, lockPath, lockFileProvidedByUser, workspacePackage } =
+    result;
 
   // `ensureUvProject` would have produced a `pyproject.toml` or `uv.lock`
   // so we can use `uv sync` to install dependencies into the active
@@ -878,12 +890,22 @@ async function runUvManagedInstall({
   // Use --frozen for user-provided lock files (respects exact versions),
   // --locked for generated lock files (validates consistency).
   if (extraSyncParams !== undefined) {
+    // Committed lockfiles were scanned before install.
+    if (!lockFileProvidedByUser) {
+      await dependencyScanner?.scanGeneratedLockfile({
+        span: installSpan,
+        rootDir,
+        projectDir,
+        pythonPackage,
+      });
+    }
     await uv.sync({
       venvPath,
       projectDir,
       frozen: lockFileProvidedByUser,
       locked: !lockFileProvidedByUser,
       pythonPlatform,
+      workspacePackage,
       ...extraSyncParams,
     });
   }
@@ -904,6 +926,7 @@ async function packFunctionBundle({
   uvLockPath,
   uvProjectDir,
   projectName,
+  workspacePackage,
   pythonVersion,
   hasCustomCommand,
   alwaysBundlePackages,
@@ -921,6 +944,8 @@ async function packFunctionBundle({
   uvLockPath: string | null;
   uvProjectDir: string | null;
   projectName: string | undefined;
+  /** The uv workspace member the function's dependencies were synced for. */
+  workspacePackage?: string;
   pythonVersion: ReturnType<typeof resolvePythonVersion>['pythonVersion'];
   hasCustomCommand: boolean;
   alwaysBundlePackages: string[];
@@ -950,7 +975,7 @@ async function packFunctionBundle({
   const predefinedExcludes = [
     '.git/**',
     '.gitignore',
-    '.vercel/**',
+    '**/.vercel/**',
     '.pnpm-store/**',
     '**/node_modules/**',
     '**/.next/**',
@@ -1001,6 +1026,7 @@ async function packFunctionBundle({
         uvLockPath,
         uvProjectDir,
         projectName,
+        workspacePackage,
         pythonVersion,
         hasCustomCommand,
         alwaysBundlePackages,
@@ -1426,6 +1452,7 @@ async function buildProxyMiddleware({
   config,
   meta,
   builderSpan,
+  dependencyScanner,
 }: {
   workPath: string;
   repoRootPath: string | undefined;
@@ -1434,6 +1461,7 @@ async function buildProxyMiddleware({
   config: Config;
   meta: NonNullable<BuildOptions['meta']>;
   builderSpan: Span;
+  dependencyScanner: DependencyScanner | undefined;
 }): Promise<BuildResultVX> {
   const target = getTargetPlatform(meta.isDev ?? false);
 
@@ -1480,13 +1508,35 @@ async function buildProxyMiddleware({
       meta,
     });
 
-  const { projectDir, lockPath: uvLockPath } = await builderSpan
+  // Install only the proxy's dependency group into the proxy venv;
+  // the project itself is neither built nor installed.
+  // If the group is absent the proxy has no extra deps — skip sync.
+  // Group names are normalized on read, so `vercel.proxy` is keyed
+  // as `vercel-proxy`.
+  const proxySyncParams =
+    'vercel-proxy' in
+    (pythonPackage?.manifest?.data?.['dependency-groups'] ?? {})
+      ? { onlyGroup: 'vercel.proxy', noInstallProject: true }
+      : undefined;
+
+  const {
+    projectDir,
+    lockPath: uvLockPath,
+    workspacePackage,
+  } = await builderSpan
     .child(BUILDER_INSTALLER_STEP, {
       runtime: 'python',
       'python.cache.restored': restoredCache,
     })
-    .trace(() =>
-      runUvManagedInstall({
+    .trace(async installSpan => {
+      if (proxySyncParams) {
+        await dependencyScanner?.scanCommittedLockfiles({
+          span: installSpan,
+          rootDir,
+          pythonPackage,
+        });
+      }
+      return runUvManagedInstall({
         workPath,
         rootDir,
         venvPath,
@@ -1496,18 +1546,11 @@ async function buildProxyMiddleware({
         uvCacheDir,
         lockCacheKey: 'uv.lock',
         pythonPlatform: target.uvPlatform,
-        // Install only the proxy's dependency group into the proxy venv;
-        // the project itself is neither built nor installed.
-        // If the group is absent the proxy has no extra deps — skip sync.
-        // Group names are normalized on read, so `vercel.proxy` is keyed
-        // as `vercel-proxy`.
-        extraSyncParams:
-          'vercel-proxy' in
-          (pythonPackage?.manifest?.data?.['dependency-groups'] ?? {})
-            ? { onlyGroup: 'vercel.proxy', noInstallProject: true }
-            : undefined,
-      })
-    );
+        extraSyncParams: proxySyncParams,
+        dependencyScanner,
+        installSpan,
+      });
+    });
 
   const pipPlatformArgs = target.uvPlatform
     ? ['--python-platform', target.uvPlatform]
@@ -1557,6 +1600,7 @@ async function buildProxyMiddleware({
     uvLockPath,
     uvProjectDir: projectDir,
     projectName,
+    workspacePackage,
     pythonVersion,
     hasCustomCommand: false,
     alwaysBundlePackages: [],
@@ -1649,6 +1693,9 @@ export const build: BuildVX = async ({
     rawEntrypoint === '<detect>' ? undefined : rawEntrypoint;
 
   const builderSpan = parentSpan ?? new Span({ name: 'vc.builder' });
+  const dependencyScanner = await DependencyScanner.load({
+    span: builderSpan,
+  });
 
   if (config?.middleware === true && entrypoint) {
     return buildProxyMiddleware({
@@ -1659,6 +1706,7 @@ export const build: BuildVX = async ({
       config,
       meta,
       builderSpan,
+      dependencyScanner,
     });
   }
 
@@ -1743,14 +1791,9 @@ export const build: BuildVX = async ({
   // Entrypoint discovery
   let detected: DetectedPythonEntrypoint | undefined;
 
-  // Schedule entrypoints are scripts the platform runs once per firing. The
-  // orchestrator already resolved their source files and packed every
-  // entrypoint with the same `functions` config into this build, so the
-  // first one stands in for the function's config and has no app variable
-  // to detect.
-  const scheduleFunction: ScheduleFunctionBuildConfig | undefined =
-    config?.scheduleFunction;
-  const scheduleEntrypoint = scheduleFunction?.entrypoints[0];
+  // A Python schedule's service serves the schedules that its module
+  // declares with `@schedule`, so it has no app variable to detect.
+  const schedulesModule = config?.schedulesModule;
   const handlerFunction =
     typeof config?.handlerFunction === 'string'
       ? config.handlerFunction
@@ -1775,13 +1818,8 @@ export const build: BuildVX = async ({
       });
     }
     entrypoint = undefined;
-  } else if (scheduleEntrypoint) {
-    detected = {
-      entrypoint: {
-        entrypoint: scheduleEntrypoint.sourceFile,
-        variableName: '',
-      },
-    };
+  } else if (schedulesModule && entrypoint) {
+    detected = { entrypoint: { entrypoint, variableName: '' } };
   } else {
     detected =
       (await detectPythonEntrypoint(
@@ -1870,6 +1908,7 @@ export const build: BuildVX = async ({
   let uvLockPath: string | null = null;
   let uvProjectDir: string | null = null;
   let projectName: string | undefined;
+  let workspacePackage: string | undefined;
   let usedUvManagedInstall = false;
 
   await builderSpan
@@ -1878,8 +1917,14 @@ export const build: BuildVX = async ({
       runtime: 'python',
       'python.cache.restored': restoredCache,
     })
-    .trace(async () => {
+    .trace(async installSpan => {
+      markBuildStep('INSTALLING_DEPENDENCIES');
+      const scanContext = { span: installSpan, rootDir, pythonPackage };
+      await dependencyScanner?.scanCommittedLockfiles(scanContext);
+
       if (projectInstallCommand) {
+        await dependencyScanner?.scanRequirements(scanContext);
+
         // Custom commands may not prune removed packages, so always
         // start from a fresh venv to avoid stale dependency accumulation.
         await fs.promises.rm(venvPath, { recursive: true, force: true });
@@ -1915,7 +1960,7 @@ export const build: BuildVX = async ({
       }
 
       if (!assumeDepsInstalled) {
-        const { projectDir, lockPath } = await runUvManagedInstall({
+        const installed = await runUvManagedInstall({
           workPath,
           rootDir,
           venvPath,
@@ -1926,10 +1971,13 @@ export const build: BuildVX = async ({
           lockCacheKey: service?.name ? `uv.lock.${service.name}` : 'uv.lock',
           pythonPlatform: target.uvPlatform,
           extraSyncParams: {},
+          dependencyScanner,
+          installSpan,
         });
 
-        uvLockPath = lockPath;
-        uvProjectDir = projectDir;
+        uvLockPath = installed.lockPath;
+        uvProjectDir = installed.projectDir;
+        workspacePackage = installed.workspacePackage;
 
         // Get the project name from the already-discovered package info
         projectName = pythonPackage?.manifest?.data?.project?.name;
@@ -1948,6 +1996,7 @@ export const build: BuildVX = async ({
         buildCommand: projectBuildCommand || undefined,
       })
       .trace(async () => {
+        markBuildStep('BUILDING');
         if (projectBuildCommand) {
           console.log(`Running "${projectBuildCommand}"`);
           await execCommand(projectBuildCommand, {
@@ -2120,6 +2169,21 @@ export const build: BuildVX = async ({
     });
   }
 
+  const asgiAccelerators = await installAsgiAccelerators({
+    names: getMissingAsgiAccelerators({
+      installedDistributions: await InstalledPythonDistributions.load({
+        venvPath,
+        pythonMajor: pythonVersion.major,
+        pythonMinor: pythonVersion.minor,
+      }),
+      env: baseEnv,
+    }),
+    uv,
+    venvPath,
+    projectDir: join(workPath, entryDirectory),
+    pipPlatformArgs,
+  });
+
   // Run quirks: detect dependencies that need special handling (e.g. prisma)
   // and perform fix-up routines before bundling.
   const quirksResult = await runQuirks({ venvPath, pythonEnv, workPath });
@@ -2253,8 +2317,26 @@ export const build: BuildVX = async ({
     });
   }
 
+  let schedules:
+    | { schedules: Schedules; functions: ScheduleFunction[] }
+    | undefined;
+  if (schedulesModule) {
+    assert(service?.name, 'a Python schedule builds as a service');
+    schedules = await introspectSchedules({
+      moduleName: schedulesModule.module,
+      service: service.name,
+      uv,
+      venvPath,
+      projectDir: workPath,
+    });
+  }
+
   const vendorDir = resolveVendorDir();
 
+  const asyncLibrary = await getPyprojectAsyncLibrary(workPath);
+  const asyncLibraryTrampolineEnv = asyncLibrary
+    ? [`"__VC_ASYNC_LIBRARY": "${asyncLibrary}"`]
+    : [];
   let crons: Awaited<ReturnType<typeof getServiceCrons>>;
   let runtimeTrampoline: string | undefined;
   if (entrypoint) {
@@ -2274,7 +2356,7 @@ export const build: BuildVX = async ({
       }
     }
 
-    if (!scheduleEntrypoint) {
+    if (!schedulesModule) {
       const moduleName = entrypointToModule(entrypoint);
       // Since `vercel dev` renames source files, we must reference the original
       const suffix = meta.isDev && !entrypoint.endsWith('.py') ? '.py' : '';
@@ -2295,7 +2377,7 @@ export const build: BuildVX = async ({
       // Injected into os.environ.update() in the Python trampoline source,
       // not lambdaEnv, because the platform rejects env var names with
       // leading underscores.
-      const extraTrampolineEnv: string[] = [];
+      const extraTrampolineEnv: string[] = [...asyncLibraryTrampolineEnv];
       if (crons?.length) {
         // Single-quote the JSON so embedded double quotes don't need escaping
         // in the surrounding Python dict literal. Backslashes would be
@@ -2361,8 +2443,7 @@ export const build: BuildVX = async ({
 
   const functionConfig = getMatchingFunction(
     config,
-    entrypoint,
-    scheduleEntrypoint !== undefined
+    entrypoint
   )?.functionConfig;
   const includeFilesPatterns = [
     ...normalizeGlobs(config?.includeFiles),
@@ -2401,8 +2482,23 @@ export const build: BuildVX = async ({
   // otherwise it tries to create one at runtime, which fails
   // due Lambda's read-only filesystem
   if (config.framework === 'fasthtml') {
-    const { SESSKEY = '' } = process.env;
-    initialFiles['.sesskey'] = new FileBlob({ data: `"${SESSKEY}"` });
+    const sessKey = process.env.SESSKEY;
+    const projectSessKeyPath = join(workPath, '.sesskey');
+    const projectSessKey = fs.existsSync(projectSessKeyPath)
+      ? fs.readFileSync(projectSessKeyPath, 'utf8').trim()
+      : '';
+    if (sessKey) {
+      initialFiles['.sesskey'] = new FileBlob({ data: `"${sessKey}"` });
+    } else if (projectSessKey) {
+      initialFiles['.sesskey'] = new FileFsRef({ fsPath: projectSessKeyPath });
+    } else {
+      console.log(
+        'FastHTML: SESSKEY is not set, so sessions reset on every deployment. Set SESSKEY to keep them.'
+      );
+      initialFiles['.sesskey'] = new FileBlob({
+        data: randomBytes(32).toString('hex'),
+      });
+    }
   }
 
   const { pycachePrefix, files, installedDistributions } =
@@ -2412,6 +2508,7 @@ export const build: BuildVX = async ({
       uvLockPath,
       uvProjectDir,
       projectName,
+      workspacePackage,
       pythonVersion,
       hasCustomCommand,
       alwaysBundlePackages: [
@@ -2419,6 +2516,7 @@ export const build: BuildVX = async ({
         ...(shouldInstallVercelWorkers
           ? ['vercel-workers', 'vercel_workers']
           : []),
+        ...asgiAccelerators,
       ],
       initialFiles,
       additionalExcludes: [
@@ -2439,6 +2537,18 @@ export const build: BuildVX = async ({
       },
       largeFunctionLabel: entrypoint ?? rawEntrypoint,
     });
+
+  if (
+    asyncLibrary === 'trio' &&
+    installedDistributions.getInstalledVersion('trio') === null
+  ) {
+    throw new NowBuildError({
+      code: 'PYTHON_ASYNC_LIBRARY_NOT_INSTALLED',
+      message:
+        '"tool.vercel.async_library" is "trio", but "trio" is not installed. ' +
+        'Add "trio" to your project\'s dependencies.',
+    });
+  }
 
   if (pycachePrefix) {
     lambdaEnv.PYTHONPYCACHEPREFIX = pycachePrefix;
@@ -2599,6 +2709,7 @@ export const build: BuildVX = async ({
         architecture: target.architecture,
         environment: lambdaEnv,
         experimentalTriggers,
+        maxDuration: 'max',
         supportsResponseStreaming: true,
       });
       queueRoutePaths.push(outputPath);
@@ -2632,6 +2743,7 @@ export const build: BuildVX = async ({
       architecture: target.architecture,
       environment: legacyWorkerEnv,
       experimentalTriggers,
+      maxDuration: 'max',
       supportsResponseStreaming: true,
     });
   }
@@ -2656,40 +2768,50 @@ export const build: BuildVX = async ({
     }
   }
 
-  if (scheduleFunction && scheduleEntrypoint) {
+  if (schedulesModule && entrypoint && schedules) {
     const lambdaOptions = await getPythonLambdaOptions({
       config,
-      entrypoint: scheduleEntrypoint.sourceFile,
+      entrypoint,
       isScheduleEntrypoint: true,
     });
-    const generatedPath = getGeneratedScheduleHandlerPath(
-      scheduleFunction.outputPath
-    );
-    const scheduleLambda = new Lambda({
-      files: {
-        ...files,
-        [generatedPath]: new FileBlob({
-          data: createScheduleHandlerModule(scheduleFunction),
-        }),
-        [`${handlerPyFilename}.py`]: new FileBlob({
-          data: createRuntimeTrampoline({
-            moduleName: generatedPythonPathToModule(generatedPath),
-            entrypoint: generatedPath,
-            vendorDir,
-            variableName: 'app',
-          }),
-        }),
-      },
-      handler: `${handlerPyFilename}.vc_handler`,
-      runtime: pythonVersion.runtime,
-      ...lambdaOptions,
-      architecture: target.architecture,
-      environment: { ...lambdaEnv },
-      supportsResponseStreaming: true,
+    const trampoline = new FileBlob({
+      data: createRuntimeTrampoline({
+        moduleName: generatedPythonPathToModule(
+          GENERATED_SCHEDULE_HANDLER_PATH
+        ),
+        entrypoint: GENERATED_SCHEDULE_HANDLER_PATH,
+        vendorDir,
+        variableName: 'app',
+        extraEnv: asyncLibraryTrampolineEnv,
+      }),
     });
+    const output: Record<string, Lambda> = {};
+    for (const fn of schedules.functions) {
+      output[fn.path] = new Lambda({
+        files: {
+          ...files,
+          [GENERATED_SCHEDULE_HANDLER_PATH]: new FileBlob({
+            data: createScheduleHandlerModule({
+              moduleName: schedulesModule.module,
+              service: service!.name!,
+              schedules: fn.schedules,
+            }),
+          }),
+          [`${handlerPyFilename}.py`]: trampoline,
+        },
+        handler: `${handlerPyFilename}.vc_handler`,
+        runtime: pythonVersion.runtime,
+        ...lambdaOptions,
+        ...(fn.maxDuration !== undefined && { maxDuration: fn.maxDuration }),
+        ...(fn.regions !== undefined && { regions: fn.regions }),
+        architecture: target.architecture,
+        environment: { ...lambdaEnv },
+        supportsResponseStreaming: true,
+      });
+    }
     return {
       resultVersion: 2,
-      result: { output: { [scheduleFunction.outputPath]: scheduleLambda } },
+      result: { output, schedules: schedules.schedules },
     };
   }
 

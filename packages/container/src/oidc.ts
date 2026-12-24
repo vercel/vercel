@@ -1,6 +1,6 @@
 import type { Span } from '@vercel/build-utils';
 import { createHash } from 'node:crypto';
-import { DEBUG, debug, done, readString, step } from './util';
+import { DEBUG, debug, done, readString, resolveApiUrl, step } from './util';
 
 export interface OidcClaims {
   owner?: string;
@@ -109,9 +109,7 @@ async function mintProjectOidcToken(params: {
   teamId?: string;
   authToken: string;
 }): Promise<string> {
-  const apiUrl = (
-    readString(process.env.VERCEL_API_URL) ?? 'https://api.vercel.com'
-  ).replace(/\/+$/, '');
+  const apiUrl = resolveApiUrl();
   const query = new URLSearchParams({ source: 'vercel-container-build' });
   if (params.teamId) {
     query.set('teamId', params.teamId);

@@ -1,0 +1,6 @@
+{
+  "name": "with-services-install-ordering",
+  "version": "0.0.0",
+  "private": true,
+  "workspaces": ["services/*", "libs/shared"]
+}

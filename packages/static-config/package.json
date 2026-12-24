@@ -1,6 +1,6 @@
 {
   "name": "@vercel/static-config",
-  "version": "3.4.4",
+  "version": "3.4.5",
   "license": "Apache-2.0",
   "main": "./dist/index",
   "repository": {
@@ -15,7 +15,8 @@
     "type-check": "tsc --noEmit"
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "dependencies": {
     "ajv": "8.6.3",
@@ -25,7 +26,7 @@
   },
   "devDependencies": {
     "@swc/core": "1.2.182",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "vitest": "4.1.10"
   }
 }

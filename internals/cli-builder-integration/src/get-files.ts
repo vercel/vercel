@@ -71,8 +71,8 @@ export async function staticFiles(
   const search = resolve(path, source);
 
   // Compile list of ignored patterns and files
-  const { ig } = await getVercelIgnore(path);
-  const filter = ig.createFilter();
+  const { isIgnored } = await getVercelIgnore(path);
+  const filter = (relativePath: string) => !isIgnored(relativePath);
 
   const prefixLength = path.length + 1;
 

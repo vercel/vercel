@@ -1,8 +1,9 @@
 {
   "name": "@vercel/container",
-  "version": "23.0.0",
+  "version": "36.0.0",
   "license": "Apache-2.0",
   "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "homepage": "https://vercel.com/docs",
   "repository": {
     "type": "git",
@@ -11,13 +12,14 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc --noEmit && tsc -p test/tsconfig.json --noEmit",
     "test": "vitest run --config ../../vitest.config.mts",
-    "test-unit": "node test-go.mjs && vitest run --config ../../vitest.config.mts test/unit.test.ts test/diagnostics.test.ts test/workspace.test.ts test/lifecycle-docker.test.ts test/ruby-version.test.ts test/go-version.test.ts test/rust-version.test.ts test/docker-push.test.ts test/cache.test.ts test/buildah-store-cache.test.ts test/buildah-store-command.test.ts test/buildah-debug.test.ts test/schedules-command.test.ts",
-    "test-e2e": "vitest run --config ../../vitest.config.mts test/e2e.test.ts"
+    "test-unit": "node test-go.mjs && vitest run --config ../../vitest.config.mts test/unit.test.ts test/build-context.test.ts test/diagnostics.test.ts test/workspace.test.ts test/lifecycle-docker.test.ts test/ruby-version.test.ts test/go-version.test.ts test/rust-version.test.ts test/docker-push.test.ts test/cache.test.ts test/buildah-store-cache.test.ts test/buildah-store-command.test.ts test/buildah-debug.test.ts test/buildah-squash-export.test.ts test/schedules-command.test.ts test/build-user.test.ts test/storage-driver.test.ts test/executable-image.test.ts test/oci-layout.test.ts test/oci-layout-pull.test.ts test/executable-image-lifecycle.test.ts",
+    "test-e2e": "vitest run --config ../../vitest.e2e.config.mts test/e2e-"
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "dependencies": {
     "smol-toml": "1.5.2",
@@ -29,7 +31,8 @@
   "devDependencies": {
     "@vercel-internals/ipc-proxy": "workspace:*",
     "@vercel/build-utils": "workspace:*",
-    "@types/node": "20.11.0",
+    "@vercel/client": "workspace:*",
+    "@types/node": "22.19.19",
     "vitest": "4.1.10"
   },
   "publishConfig": {

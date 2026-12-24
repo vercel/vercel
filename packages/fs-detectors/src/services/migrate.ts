@@ -1,14 +1,15 @@
 import { posix as posixPath } from 'path';
 import type { HasField, Rewrite } from '@vercel/routing-utils';
-import type {
-  BuilderFunctions,
-  ExperimentalService,
-  ExperimentalServiceConfig,
-  ExperimentalServiceGroups,
-  ExperimentalServices,
-  ServiceBinding,
-  ServiceConfig,
-  Services,
+import {
+  SERVICE_NAME_PATTERN,
+  type BuilderFunctions,
+  type ExperimentalService,
+  type ExperimentalServiceConfig,
+  type ExperimentalServiceGroups,
+  type ExperimentalServices,
+  type ServiceBinding,
+  type ServiceConfig,
+  type Services,
 } from '@vercel/build-utils';
 import { frameworkList } from '@vercel/frameworks';
 import type { DetectorFilesystem } from '../detectors/filesystem';
@@ -193,11 +194,11 @@ export function planExperimentalServicesMigration(
       continue;
     }
     const name = legacyName.toLowerCase();
-    if (name.length > 64 || !/^[a-z]([a-z_-]*[a-z])?$/.test(name)) {
+    if (name.length > 64 || !new RegExp(SERVICE_NAME_PATTERN).test(name)) {
       plan.errors.push({
         code: 'INVALID_SERVICE_NAME',
         serviceName: legacyName,
-        message: `Service name "${legacyName}" is not valid for \`services\`. Names must be 1-64 characters, start and end with a lowercase letter, and contain only lowercase letters, hyphens, and underscores. Rename it in \`experimentalServices\` first.`,
+        message: `Service name "${legacyName}" is not valid for \`services\`. Names must be 1-64 characters, start with a lowercase letter, end with a lowercase letter or digit, and contain only lowercase letters, digits, hyphens, and underscores. Rename it in \`experimentalServices\` first.`,
       });
       continue;
     }

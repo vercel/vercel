@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { findAppOrHandler } from '../src';
+import { containsTopLevelCallable, findAppOrHandler } from '../src';
 
 describe('findAppOrHandler', () => {
   describe('app detection', () => {
@@ -85,6 +85,22 @@ from server import application as app
 from server import callable as application
 `;
       expect(await findAppOrHandler(source)).toBe('application');
+    });
+
+    it('detects app in a module that uses lazy imports', async () => {
+      const source = `
+lazy import json
+from flask import Flask
+app = Flask(__name__)
+`;
+      expect(await findAppOrHandler(source)).toBe('app');
+    });
+
+    it('detects lazily imported app', async () => {
+      const source = `
+lazy from server import app
+`;
+      expect(await findAppOrHandler(source)).toBe('app');
     });
 
     it('does not detect nested app assignment', async () => {
@@ -230,5 +246,16 @@ result = server.app.run()
 `;
       expect(await findAppOrHandler(source)).toBeNull();
     });
+  });
+});
+
+describe('containsTopLevelCallable', () => {
+  it('finds a handler in a module that uses lazy imports', async () => {
+    const source = `
+lazy import json
+def handler(request):
+    return json.dumps({})
+`;
+    expect(await containsTopLevelCallable(source, 'handler')).toBe(true);
   });
 });

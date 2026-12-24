@@ -1,14 +1,14 @@
 {
   "private": true,
   "name": "@vercel-internals/types",
-  "version": "3.0.32",
+  "version": "3.0.53",
   "types": "index.d.ts",
   "main": "index.d.ts",
   "files": [
     "*.d.ts"
   ],
   "dependencies": {
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "@vercel/cli-config": "workspace:*",
     "@vercel-internals/constants": "workspace:*",
     "@vercel/build-utils": "workspace:*",

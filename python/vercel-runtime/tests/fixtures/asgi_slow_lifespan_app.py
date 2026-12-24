@@ -4,6 +4,8 @@ import asyncio
 import os
 import pathlib
 
+import sniffio
+
 
 async def app(scope, receive, send):
     if scope["type"] == "lifespan":
@@ -11,7 +13,12 @@ async def app(scope, receive, send):
             message = await receive()
             if message["type"] == "lifespan.startup":
                 seconds = float(os.environ["LIFESPAN_STARTUP_SECONDS"])
-                await asyncio.sleep(seconds)
+                if sniffio.current_async_library() == "trio":
+                    import trio
+
+                    await trio.sleep(seconds)
+                else:
+                    await asyncio.sleep(seconds)
                 pathlib.Path(os.environ["LIFESPAN_MARKER_PATH"]).touch()
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":

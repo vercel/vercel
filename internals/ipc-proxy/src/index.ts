@@ -35,6 +35,26 @@ export function getBootstrapDir(): string {
   return join(__dirname, '..', 'bootstrap');
 }
 
+export interface StandaloneExecutableFile {
+  fsPath: string;
+  mode: number;
+}
+
+// Filesystem descriptors let consumers write Build Output API functions without
+// constructing a Lambda or loading both executables into memory.
+export function getStandaloneExecutableFiles(options: {
+  userServerPath: string;
+  architecture: LambdaArchitecture;
+}): Record<'executable' | 'user-server', StandaloneExecutableFile> {
+  return {
+    executable: {
+      fsPath: getProxyBinaryPath(options.architecture),
+      mode: 0o755,
+    },
+    'user-server': { fsPath: options.userServerPath, mode: 0o755 },
+  };
+}
+
 export interface CreateStandaloneLambdaOptions {
   userServerPath: string;
   architecture: LambdaArchitecture;
@@ -60,19 +80,28 @@ export async function createStandaloneLambda(
     supportsResponseStreaming = true,
   } = options;
 
-  const proxyPath = getProxyBinaryPath(architecture);
+  const executableFiles = getStandaloneExecutableFiles({
+    userServerPath,
+    architecture,
+  });
 
   const [proxyData, userServerData] = await Promise.all([
-    readFile(proxyPath),
-    readFile(userServerPath),
+    readFile(executableFiles.executable.fsPath),
+    readFile(executableFiles['user-server'].fsPath),
   ]);
 
   return new Lambda({
     ...lambdaOptions,
     files: {
       ...includedFiles,
-      executable: new FileBlob({ mode: 0o755, data: proxyData }),
-      'user-server': new FileBlob({ mode: 0o755, data: userServerData }),
+      executable: new FileBlob({
+        mode: executableFiles.executable.mode,
+        data: proxyData,
+      }),
+      'user-server': new FileBlob({
+        mode: executableFiles['user-server'].mode,
+        data: userServerData,
+      }),
     },
     handler: 'executable',
     runtime: 'executable',

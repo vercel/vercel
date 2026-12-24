@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { BUILDPACK_IMAGES } from '../src/buildpacks/distribution';
 import { rust } from '../src/buildpacks/rust';
 
 const { files } = vi.hoisted(() => ({ files: new Map<string, string>() }));
@@ -13,17 +14,20 @@ vi.mock('node:fs', () => ({
 
 const workPath = join('/', 'project');
 
-function resolve(projectFiles: Record<string, string> = {}) {
+function resolve(
+  projectFiles: Record<string, string> = {},
+  buildEnv?: Record<string, string>
+) {
   for (const [name, contents] of Object.entries(projectFiles)) {
     files.set(join(workPath, name), contents);
   }
-  return rust.resolveImage(workPath);
+  return rust.resolveImage(workPath, buildEnv);
 }
 
 const image = (version: string) => ({
   version,
-  buildImage: `docker.io/library/rust:${version}-bookworm`,
-  runImage: 'gcr.io/distroless/cc-debian12',
+  buildImage: BUILDPACK_IMAGES.rustBuild,
+  runImage: BUILDPACK_IMAGES.run,
 });
 
 beforeEach(() => {
@@ -36,8 +40,28 @@ describe('Rust buildpack descriptor', () => {
     expect(rust.projectMarkers).toEqual(['Cargo.toml']);
   });
 
-  it('uses the latest stable image when nothing pins a version', async () => {
+  it('pins the VCR build and run images by digest', () => {
+    expect(BUILDPACK_IMAGES.rustBuild).toMatch(
+      /^vcr\.vercel\.com\/vercel\/buildpacks\/rust-build@sha256:[0-9a-f]{64}$/
+    );
+    expect(BUILDPACK_IMAGES.run).toMatch(
+      /^vcr\.vercel\.com\/vercel\/buildpacks\/run@sha256:[0-9a-f]{64}$/
+    );
+  });
+
+  it('uses default version metadata when nothing pins a version', async () => {
     expect(await resolve()).toEqual(image('1'));
+  });
+
+  it.each([
+    undefined,
+    '0',
+    '1',
+    'true',
+  ])('keeps the same images with CGO_ENABLED=%j', async cgoEnabled => {
+    const buildEnv =
+      cgoEnabled === undefined ? undefined : { CGO_ENABLED: cgoEnabled };
+    expect(await resolve({}, buildEnv)).toEqual(image('1'));
   });
 });
 

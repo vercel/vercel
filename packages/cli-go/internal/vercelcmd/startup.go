@@ -106,13 +106,22 @@ func (s *startup) readLocalConfig(context.Context) error {
 	return nil
 }
 
+// detectMode comes before printEarly: the banner follows the mode.
+func (s *startup) detectMode(context.Context) error {
+	s.mode.AgentName = detectAgent(s.getenv)
+	s.mode.NonInteractive = nonInteractive(s.env.Args, s.mode.AgentName != "", s.env.StdinTTY)
+	s.mode.CI = s.getenv("CI") != ""
+	return nil
+}
+
 func (s *startup) printEarly(context.Context) error {
 	name := s.inv.Name
-	if printsBanner(name, s.env.Args) {
+	versionOnly := name == "" && s.inv.Bool(cli.FlagVersion)
+	if printsBanner(name, s.env.Args, s.mode.NonInteractive, versionOnly) {
 		s.ios.Print(s.ios.ColorScheme().Dim("Vercel CLI "+build.Version) + "\n")
 	}
 	switch {
-	case name == "" && s.inv.Bool(cli.FlagVersion):
+	case versionOnly:
 		fmt.Fprintln(s.ios.Out, build.Version)
 	case name == "" && s.inv.Bool(cli.FlagHelp), name == "help" && len(s.inv.Args) == 0:
 		fmt.Fprint(s.ios.Out, cli.RootHelp(s.root, s.ios.TerminalWidth(), s.ios.ColorScheme()))
@@ -122,11 +131,9 @@ func (s *startup) printEarly(context.Context) error {
 	return cli.Silent(0)
 }
 
-func (s *startup) detectMode(context.Context) error {
-	s.mode.AgentName = detectAgent(s.getenv)
-	s.mode.NonInteractive = nonInteractive(s.env.Args, s.mode.AgentName != "", s.env.StdinTTY)
+// reportMode prints the mode for --debug after the banner, as upstream.
+func (s *startup) reportMode(context.Context) error {
 	s.ios.Debug(modeDebug(s.mode, s.inv.Bool(cli.FlagNonInteractive), s.env))
-	s.mode.CI = s.getenv("CI") != ""
 	return nil
 }
 

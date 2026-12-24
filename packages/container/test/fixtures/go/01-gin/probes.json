@@ -3,7 +3,7 @@
     {
       "path": "/",
       "status": 200,
-      "mustContain": "framework:gin version:go1.25.3 ",
+      "mustContain": "framework:gin version:go1.27.3 ",
       "responseHeaders": {
         "content-type": "/text\\/html/"
       }
@@ -20,7 +20,7 @@
     {
       "path": "/api/data",
       "status": 200,
-      "mustContain": "\"framework\":\"gin\",\"version\":\"go1.25.3\"",
+      "mustContain": "\"framework\":\"gin\",\"version\":\"go1.27.3\"",
       "responseHeaders": {
         "content-type": "/application\\/json/"
       }

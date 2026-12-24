@@ -44,6 +44,13 @@ export class EdgeFunction {
   /** The framework */
   framework?: FunctionFramework;
 
+  /**
+   * ID of the perimeter (`pmtr_...`) configured for this function. Edge
+   * Functions cannot run inside a perimeter; the field is kept so the
+   * deployment can reject it instead of ignoring it.
+   */
+  perimeter?: string;
+
   constructor(params: Omit<EdgeFunction, 'type'>) {
     this.type = 'EdgeFunction';
     this.name = params.name;
@@ -54,5 +61,6 @@ export class EdgeFunction {
     this.regions = params.regions;
     this.framework = params.framework;
     this.environment = params.environment;
+    this.perimeter = params.perimeter;
   }
 }

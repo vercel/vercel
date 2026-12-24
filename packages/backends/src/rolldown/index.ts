@@ -4,8 +4,8 @@ import { Colors as c } from '../cervel/utils.js';
 import { resolveEntrypointAndFormat } from './resolve-format.js';
 import { build as rolldownBuild } from 'rolldown';
 import { builtinModules } from 'node:module';
-import { join, dirname, relative, extname } from 'node:path';
-import { existsSync } from 'node:fs';
+import { join, dirname, relative, extname, resolve } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { type Files, FileBlob, isBackendFramework } from '@vercel/build-utils';
 import { nft } from './nft.js';
@@ -21,12 +21,27 @@ export const rolldown = async (
   > & {
     span?: Span;
     defaultFormat?: 'esm' | 'cjs';
+    /**
+     * Entrypoints to bundle together instead of `entrypoint`. They must share
+     * its extension, which decides the module format.
+     */
+    entrypoints?: string[];
   }
 ) => {
   const files: Files = {};
   const { format, extension } = await resolveEntrypointAndFormat(args);
   const localBuildFiles = new Set<string>();
   let handler: string | null = null;
+  const inputs = args.entrypoints ?? [args.entrypoint];
+  // Rolldown names each entry by its real path.
+  const inputsByModule = new Map<string, string[]>();
+  for (const input of args.entrypoints ?? []) {
+    const key = realpathSync(resolve(args.workPath, input));
+    const list = inputsByModule.get(key) ?? [];
+    list.push(input);
+    inputsByModule.set(key, list);
+  }
+  const entries: Record<string, { handler: string; exports: string[] }> = {};
 
   // Cache for package.json contents
   const packageJsonCache = new Map<string, any>();
@@ -280,7 +295,7 @@ module.exports = requireFromContext('${pkgName}');
 
   const runRolldown = () =>
     rolldownBuild({
-      input: args.entrypoint,
+      input: inputs,
       write: false,
       cwd: args.workPath,
       platform: 'node',
@@ -313,6 +328,14 @@ module.exports = requireFromContext('${pkgName}');
     if (file.type === 'chunk') {
       if (file.isEntry) {
         handler = file.fileName;
+        const matched = file.facadeModuleId
+          ? inputsByModule.get(file.facadeModuleId)
+          : undefined;
+        if (matched) {
+          for (const input of matched) {
+            entries[input] = { handler: file.fileName, exports: file.exports };
+          }
+        }
       }
       files[file.fileName] = new FileBlob({
         data: file.code,
@@ -337,8 +360,20 @@ module.exports = requireFromContext('${pkgName}');
   }
   console.log(
     c.gray(
-      `${c.bold(c.cyan('✓'))} Build complete — Using ${c.bold(args.entrypoint)} as the root entrypoint.`
+      inputs.length > 1
+        ? `${c.bold(c.cyan('✓'))} Build complete — Using ${inputs.map(input => c.bold(input)).join(', ')} as the entrypoints.`
+        : `${c.bold(c.cyan('✓'))} Build complete — Using ${c.bold(args.entrypoint)} as the root entrypoint.`
     )
   );
-  return { files, handler, framework, localBuildFiles };
+  return {
+    files,
+    handler,
+    framework,
+    localBuildFiles,
+    /**
+     * The bundled file and ESM exports of each of `entrypoints`. Exports are
+     * empty for a CommonJS module.
+     */
+    entries,
+  };
 };

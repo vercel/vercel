@@ -1,7 +1,8 @@
-from fastapi import FastAPI, BackgroundTasks
 import asyncio
-import os
 import logging
+
+from fastapi import BackgroundTasks, FastAPI
+from vercel.cache import get_cache
 
 
 logger = logging.getLogger(__name__)
@@ -13,17 +14,10 @@ def read_root():
     return {"message": "Hello, World!"}
 
 
-def _token_path(ns: str, token: str) -> str:
-    return os.path.join("/tmp/logs", ns, f"bg-{token}")
-
-
-async def _bg_write_file(ns: str, token: str):
-    logger.info(f"[background] Writing file for token: {token}")
+async def _mark_complete(ns: str, token: str):
     await asyncio.sleep(3)
-    path = _token_path(ns, token)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(token)
+    cache = get_cache(namespace=ns, sync=False)
+    await cache.set(token, token, options={"ttl": 300})
 
 
 async def _bg_crash(ns: str, token: str):
@@ -34,24 +28,24 @@ async def _bg_crash(ns: str, token: str):
 
 @app.get("/bg-file")
 async def bg_file(ns: str, token: str, background_tasks: BackgroundTasks):
-    logger.info(f"Queuing file for token: {token}")
-    background_tasks.add_task(_bg_write_file, ns, token)
+    logger.info(f"Queuing task for token: {token}")
+    background_tasks.add_task(_mark_complete, ns, token)
     return {"status": "queued", "token": token}
 
 
 @app.get("/bg-files-sequential")
 async def bg_files_sequential(ns: str, token: str, count: int, background_tasks: BackgroundTasks):
-    logger.info(f"Queuing {count} sequential files for token: {token}")
+    logger.info(f"Queuing {count} sequential tasks for token: {token}")
     for i in range(count):
-        background_tasks.add_task(_bg_write_file, ns, f"{token}-{i}")
+        background_tasks.add_task(_mark_complete, ns, f"{token}-{i}")
     return {"status": "queued", "token": token, "count": count}
 
 
 @app.get("/bg-files-concurrent")
 async def bg_files_concurrent(ns: str, token: str, count: int, background_tasks: BackgroundTasks):
-    logger.info(f"Queuing {count} concurrent files for token: {token}")
+    logger.info(f"Queuing {count} concurrent tasks for token: {token}")
     async def orchestrate():
-        await asyncio.gather(*(_bg_write_file(ns, f"{token}-{i}") for i in range(count)))
+        await asyncio.gather(*(_mark_complete(ns, f"{token}-{i}") for i in range(count)))
 
     background_tasks.add_task(orchestrate)
     return {"status": "queued", "token": token, "count": count}
@@ -67,23 +61,14 @@ async def bg_crash(ns: str, token: str, background_tasks: BackgroundTasks):
 @app.get("/bg-status")
 async def bg_status(ns: str, token: str):
     logger.info(f"Checking status for token: {token}")
-    path = _token_path(ns, token)
-    try:
-        if os.path.exists(path):
-            with open(path, "r") as f:
-                content = f.read()
-            return "true" if token in content else "false"
-        return "false"
-    except Exception:
-        return "false"
+    cache = get_cache(namespace=ns, sync=False)
+    return "true" if await cache.get(token) == token else "false"
 
 
 @app.get("/bg-logs")
-async def bg_logs(ns: str):
-    logger.info("Getting background logs")
-    log_dir = os.path.join("/tmp/logs", ns)
-    if not os.path.exists(log_dir):
-        log_files = []
-    else:
-        log_files = os.listdir(log_dir)
-    return {"status": "ok", "log_files": log_files, "count": f"{len(log_files)} log files"}
+async def bg_logs(ns: str, tokens: str):
+    cache = get_cache(namespace=ns, sync=False)
+    expected = tokens.split(",")
+    values = await asyncio.gather(*(cache.get(token) for token in expected))
+    completed = [token for token, value in zip(expected, values) if value == token]
+    return {"status": "ok", "completed": completed, "count": f"{len(completed)} completed tasks"}

@@ -33,7 +33,7 @@ This package can detect the following AI agents and development environments:
 - **Codex** (OpenAI)
 - **OpenCode** (via `OPENCODE=1` or `OPENCODE_CLIENT`)
 - **Antigravity** (Google DeepMind)
-- **GitHub Copilot** (via `AI_AGENT=github-copilot|github-copilot-cli`, `COPILOT_MODEL`, `COPILOT_ALLOW_ALL`, or `COPILOT_GITHUB_TOKEN`)
+- **GitHub Copilot** (via `AI_AGENT=github-copilot|github-copilot-cli`, `COPILOT_CLI`, or `COPILOT_AGENT_SESSION_ID`)
 - **Replit** (online IDE)
 - **v0** (Vercel's AI assistant, via `AI_AGENT=v0`)
 - **fx** (Vercel's agent harness, via `AI_AGENT=fx`)

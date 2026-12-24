@@ -29,6 +29,38 @@ describe('connectAuthProvider', () => {
     vi.useRealTimers();
   });
 
+  it.each([
+    { teamId: 'team_a' },
+    { orgId: 'org_a' },
+    { teamId: 'team_a', orgId: 'org_a' },
+  ])('forwards scope %j to token and authorization requests', async scope => {
+    vi.spyOn(token, 'getTokenResponse').mockResolvedValue({
+      token: 'access_token',
+      expiresAt: Date.now() + 3600_000,
+      connector: { id: 'scl_a', uid: CONNECTOR, type: 'oauth' },
+    });
+    vi.spyOn(authorization, 'startAuthorization').mockResolvedValue({
+      request: 'request',
+      verifier: 'verifier',
+      url: 'https://example.com/consent',
+    });
+    const provider = connectAuthProvider(CONNECTOR, PARAMS, scope);
+    await provider.tokens();
+    expect(token.getTokenResponse).toHaveBeenCalledWith(
+      CONNECTOR,
+      PARAMS,
+      expect.objectContaining(scope)
+    );
+    await expect(
+      provider.redirectToAuthorization(new URL('https://example.com'))
+    ).rejects.toBeInstanceOf(ConsentRequiredError);
+    expect(authorization.startAuthorization).toHaveBeenCalledWith(
+      CONNECTOR,
+      PARAMS,
+      expect.objectContaining(scope)
+    );
+  });
+
   describe('tokens()', () => {
     it('returns an OAuthTokens shape with the Connect access token', async () => {
       vi.spyOn(token, 'getTokenResponse').mockResolvedValue({
@@ -67,6 +99,69 @@ describe('connectAuthProvider', () => {
       expect(token.getTokenResponse).toHaveBeenCalledWith(CONNECTOR, PARAMS, {
         vercelToken: 'fresh_token',
       });
+    });
+
+    it('passes a header function to getTokenResponse and startAuthorization', async () => {
+      vi.spyOn(token, 'getTokenResponse').mockResolvedValue({
+        token: 'access_token_value',
+        expiresAt: Date.now() + 60 * 60 * 1000,
+        connector: { id: 'scl_abc', uid: CONNECTOR, type: 'oauth' },
+      });
+      vi.spyOn(authorization, 'startAuthorization').mockResolvedValue({
+        request: 'req_abc',
+        verifier: 'verifier_abc',
+        url: 'https://connect.vercel.com/authorize/req_abc',
+      });
+
+      const getAuthHeaders = async () => ({ authorization: 'Bearer vca' });
+      const provider = connectAuthProvider(CONNECTOR, PARAMS, {
+        getAuthHeaders,
+        onConsentRequired: () => {},
+      });
+      await provider.tokens();
+      await provider.redirectToAuthorization(new URL('https://example.com'));
+
+      expect(token.getTokenResponse).toHaveBeenCalledWith(CONNECTOR, PARAMS, {
+        getAuthHeaders,
+      });
+      expect(authorization.startAuthorization).toHaveBeenCalledWith(
+        CONNECTOR,
+        PARAMS,
+        { getAuthHeaders }
+      );
+    });
+
+    it('does not call a vercelToken callback when a header function is given', async () => {
+      vi.spyOn(token, 'getTokenResponse').mockResolvedValue({
+        token: 'access_token_value',
+        expiresAt: Date.now() + 60 * 60 * 1000,
+        connector: { id: 'scl_abc', uid: CONNECTOR, type: 'oauth' },
+      });
+      vi.spyOn(authorization, 'startAuthorization').mockResolvedValue({
+        request: 'req_abc',
+        verifier: 'verifier_abc',
+        url: 'https://connect.vercel.com/authorize/req_abc',
+      });
+
+      const vercelToken = vi.fn().mockRejectedValue(new Error('not used'));
+      const getAuthHeaders = async () => ({ authorization: 'Bearer vca' });
+      const provider = connectAuthProvider(CONNECTOR, PARAMS, {
+        vercelToken,
+        getAuthHeaders,
+        onConsentRequired: () => {},
+      });
+      await provider.tokens();
+      await provider.redirectToAuthorization(new URL('https://example.com'));
+
+      expect(vercelToken).not.toHaveBeenCalled();
+      expect(token.getTokenResponse).toHaveBeenCalledWith(CONNECTOR, PARAMS, {
+        getAuthHeaders,
+      });
+      expect(authorization.startAuthorization).toHaveBeenCalledWith(
+        CONNECTOR,
+        PARAMS,
+        { getAuthHeaders }
+      );
     });
 
     it('returns at least 1 second of expires_in even when the token is near expiry', async () => {

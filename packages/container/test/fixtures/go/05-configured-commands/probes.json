@@ -1,0 +1,15 @@
+{
+  "probes": [
+    {
+      "path": "/",
+      "status": 200,
+      "bodyMustBe": "installed, built by the-build-command\n"
+    },
+    {
+      "logMustContain": "Running the install command: printf"
+    },
+    {
+      "logMustContain": "Running the build command: go build"
+    }
+  ]
+}

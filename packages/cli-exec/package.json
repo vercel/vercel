@@ -3,7 +3,8 @@
   "description": "Helpers for locating and executing the Vercel CLI",
   "homepage": "https://vercel.com",
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "types": "./dist/index.d.ts",
   "exports": {
@@ -12,7 +13,7 @@
       "require": "./dist/index.js"
     }
   },
-  "version": "1.0.1",
+  "version": "2.0.0",
   "repository": {
     "directory": "packages/cli-exec",
     "type": "git",
@@ -22,7 +23,7 @@
     "url": "https://github.com/vercel/vercel/issues"
   },
   "engines": {
-    "node": ">= 18"
+    "node": ">= 22"
   },
   "scripts": {
     "build": "node ../../utils/build.mjs",
@@ -38,7 +39,7 @@
     "access": "public"
   },
   "devDependencies": {
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "vitest": "4.1.10"
   }
 }

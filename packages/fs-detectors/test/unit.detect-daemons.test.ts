@@ -42,6 +42,20 @@ describe('detectDaemons', () => {
     ]);
   });
 
+  it('reads an image daemon from vercel.toml', async () => {
+    const fs = new VirtualFilesystem({
+      'vercel.toml': [
+        '[daemons.worker]',
+        'image = "vcr.vercel.com/acme/shop/worker:v1"',
+        '',
+        '[daemons.worker.instances]',
+        'iad1 = 2',
+      ].join('\n'),
+    });
+
+    expect(await detectDaemons({ fs })).toStrictEqual([{ name: 'worker' }]);
+  });
+
   it('reads daemons from a nested workPath', async () => {
     const fs = new VirtualFilesystem({
       'app/vercel.json': JSON.stringify({ daemons: { worker: daemon } }),

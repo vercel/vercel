@@ -209,6 +209,39 @@ describe('Lambda', () => {
     });
   });
 
+  describe('perimeter', () => {
+    const files: Files = {};
+
+    it('accepts a perimeter ID', () => {
+      const lambda = new Lambda({
+        files,
+        handler: 'index.handler',
+        runtime: 'nodejs22.x',
+        perimeter: 'pmtr_0123456789abcdefghijklmnopqr',
+      });
+
+      expect(lambda.perimeter).toBe('pmtr_0123456789abcdefghijklmnopqr');
+    });
+
+    it.each([
+      'my-perimeter',
+      'pmtr_short',
+      'pmtr_0123456789ABCDEFGHIJKLMNOPQR',
+      'pmtr_0123456789abcdefghijklmnopqrs',
+      42,
+    ])('rejects invalid perimeter %o', perimeter => {
+      expect(
+        () =>
+          new Lambda({
+            files,
+            handler: 'index.handler',
+            runtime: 'nodejs22.x',
+            perimeter: perimeter as any,
+          })
+      ).toThrow('"perimeter" must be a perimeter ID');
+    });
+  });
+
   describe('TriggerEvent', () => {
     const files: Files = {};
 
@@ -317,6 +350,123 @@ describe('Lambda', () => {
             experimentalTriggers: [{ type: 'schedule/v1beta' } as any],
           })
       ).not.toThrow();
+    });
+
+    const compiledQueueTrigger = {
+      type: 'queue/v1',
+      topic: 'orders',
+      consumer: 'worker',
+    } as const;
+
+    it('preserves compiled queue/v1 triggers including delivery limits', () => {
+      const experimentalTriggers = [
+        compiledQueueTrigger,
+        {
+          ...compiledQueueTrigger,
+          topic: 'audit',
+          maxDeliveries: 1_048_576,
+          maxConcurrency: 1024,
+        },
+      ];
+      const lambda = new Lambda({
+        files: {},
+        handler: 'index.handler',
+        runtime: 'nodejs22.x',
+        experimentalTriggers,
+      });
+      expect(lambda.experimentalTriggers).toEqual(experimentalTriggers);
+    });
+
+    it('accepts explicit undefined limits on compiled queue/v1 triggers', () => {
+      const trigger = {
+        ...compiledQueueTrigger,
+        maxDeliveries: undefined,
+        maxConcurrency: undefined,
+      };
+      const lambda = new Lambda({
+        files,
+        handler: 'index.handler',
+        runtime: 'nodejs22.x',
+        experimentalTriggers: [trigger],
+      });
+      expect(lambda.experimentalTriggers).toEqual([trigger]);
+    });
+
+    it.each([
+      ['orders*', 'orders-created*'],
+      ['orders-created*', 'orders*'],
+    ])('rejects overlapping compiled topics %s and %s only for the same consumer', (first, second) => {
+      const options = {
+        files: {},
+        handler: 'index.handler',
+        runtime: 'nodejs22.x',
+      };
+      expect(
+        () =>
+          new Lambda({
+            ...options,
+            experimentalTriggers: [
+              { ...compiledQueueTrigger, topic: first },
+              { ...compiledQueueTrigger, topic: second },
+            ],
+          })
+      ).toThrow('topic overlaps');
+      expect(
+        () =>
+          new Lambda({
+            ...options,
+            experimentalTriggers: [
+              { ...compiledQueueTrigger, topic: first },
+              { ...compiledQueueTrigger, topic: second, consumer: 'other' },
+            ],
+          })
+      ).not.toThrow();
+    });
+
+    it.each([
+      [{ type: 'queue/v1', topic: 'orders' }, /consumer/],
+      [{ type: 'queue/v1', consumer: 'worker' }, /topic/],
+      [{ ...compiledQueueTrigger, topic: '' }, /topic/],
+      [{ ...compiledQueueTrigger, consumer: '' }, /consumer/],
+      [{ ...compiledQueueTrigger, topic: 'a'.repeat(257) }, 'topic'],
+      [{ ...compiledQueueTrigger, consumer: 'a'.repeat(257) }, 'consumer'],
+      [{ ...compiledQueueTrigger, maxDeliveries: 0 }, /maxDeliveries/],
+      [{ ...compiledQueueTrigger, maxDeliveries: 1_048_577 }, /maxDeliveries/],
+      [{ ...compiledQueueTrigger, maxDeliveries: '1' }, /maxDeliveries/],
+      [{ ...compiledQueueTrigger, maxDeliveries: null }, /maxDeliveries/],
+      [{ ...compiledQueueTrigger, maxConcurrency: 1.5 }, /maxConcurrency/],
+      [{ ...compiledQueueTrigger, maxConcurrency: 1025 }, /maxConcurrency/],
+      [{ ...compiledQueueTrigger, maxConcurrency: '1' }, /maxConcurrency/],
+      [{ ...compiledQueueTrigger, maxConcurrency: null }, /maxConcurrency/],
+      [{ ...compiledQueueTrigger, retryAfterSeconds: 1 }, /unsupported/],
+      [{ ...compiledQueueTrigger, initialDelaySeconds: 0 }, /unsupported/],
+      [{ type: 'queue/v1', extra: true }, /unsupported/],
+    ] as const)('rejects malformed queue/v1 trigger %j', (trigger, error) => {
+      expect(
+        () =>
+          new Lambda({
+            files: {},
+            handler: 'index.handler',
+            runtime: 'nodejs22.x',
+            experimentalTriggers: [trigger as TriggerEvent],
+          })
+      ).toThrow(error);
+    });
+
+    it('should create Lambda with bare queue marker trigger', () => {
+      const trigger: TriggerEvent = {
+        type: 'queue/v1',
+      };
+
+      const lambda = new Lambda({
+        files,
+        handler: 'index.handler',
+        runtime: 'nodejs22.x',
+        experimentalTriggers: [trigger],
+      });
+
+      expect(lambda.experimentalTriggers).toEqual([trigger]);
+      expect(lambda.experimentalTriggers![0].type).toBe('queue/v1');
     });
 
     describe('v2beta', () => {
@@ -432,7 +582,7 @@ describe('Lambda', () => {
               ],
             })
         ).toThrow(
-          '"experimentalTriggers[0]".type must be "queue/v1beta", "queue/v2beta", or "schedule/v1beta"'
+          '"experimentalTriggers[0]".type must be "queue/v1beta", "queue/v2beta", "schedule/v1beta", or "queue/v1"'
         );
       });
 

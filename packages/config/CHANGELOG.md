@@ -1,5 +1,59 @@
 # @vercel/router-sdk
 
+## 0.16.0
+
+### Minor Changes
+
+- b7d3c8d: Regenerate types from the current `vercel.json` schema. `FunctionConfig` gains `triggers`, the stable name for `experimentalTriggers` with the same trigger types, plus `installCommand`. `VercelConfig` gains newer fields such as `services`, `daemons`, and `subscribers`. The legacy `experimentalServices` types now match the schema's web, cron, job, and worker variants, which no longer accept `env`.
+
+## 0.15.3
+
+### Patch Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+- Updated dependencies [9e9c9e6]
+  - @vercel/routing-utils@6.6.2
+
+## 0.15.2
+
+### Patch Changes
+
+- 066c63e: `rewrite()` now applies the `appendRequestHeaders`, `appendResponseHeaders`, `appendRequestQuery`, `deleteRequestHeaders`, `deleteResponseHeaders` and `deleteRequestQuery` options from `TransformOptions` instead of silently ignoring them.
+- 4191863: Keep named `has` and regex source captures out of the route environment allowlist, so a `$NAME` reference resolves to the request capture instead of a same-named deployment variable.
+
+## 0.15.1
+
+### Patch Changes
+
+- fcc7f83: Bump `zod` to 4.6.7 (GHSA-mrhx-c7xc-m3w5), and drop the unused `zod` dependency from `@vercel/express` and `@vercel/hono`. Invalid config error messages from `@vercel/python-analysis` now use zod 4 wording.
+
+## 0.15.0
+
+### Minor Changes
+
+- 200bff2: Add support for `functions[glob].perimeter` in `vercel.json` and preserve it in function build output.
+
+  ```json
+  {
+    "functions": {
+      "api/private/*.js": {
+        "perimeter": "pmtr_0123456789abcdefghijklmnopqr"
+      }
+    }
+  }
+  ```
+
+  Functions without a perimeter keep their existing behavior.
+
+  Keep functions with different perimeters in separate CLI bundles, including when bundling is forced.
+
+## 0.14.1
+
+### Patch Changes
+
+- Updated dependencies [1a8615b]
+  - @vercel/routing-utils@6.6.1
+
 ## 0.14.0
 
 ### Minor Changes

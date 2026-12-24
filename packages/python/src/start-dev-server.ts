@@ -1,5 +1,4 @@
 import { spawn } from 'child_process';
-import { createHash } from 'crypto';
 import {
   existsSync,
   readFileSync,
@@ -8,7 +7,6 @@ import {
   mkdirSync,
 } from 'fs';
 import { join, delimiter, dirname, basename, posix } from 'path';
-import { isDeepStrictEqual } from 'util';
 import type { ChildProcess } from 'child_process';
 import type {
   DevQueueSubscription,
@@ -18,10 +16,12 @@ import type {
 } from '@vercel/build-utils';
 import {
   debug,
+  getRegExpFromMatchers,
   isQueueBackedService,
   isScheduleTriggeredService,
   isWorkflowTriggeredService,
   NowBuildError,
+  resolveMiddlewareMatcher,
 } from '@vercel/build-utils';
 import { buildCronRouteTable, getServiceCrons } from './crons';
 import getPort from 'get-port';
@@ -41,6 +41,7 @@ import {
   ensureVenv,
   getVenvPythonBin,
   getVenvBinDir,
+  getPyprojectAsyncLibrary,
 } from './utils';
 import { findUvBinary, getProtectedUvEnv, checkUvBinaryVersion } from './uv';
 import {
@@ -50,6 +51,7 @@ import {
 } from './install';
 import {
   containsTopLevelCallable,
+  normalizePackageName,
   stringifyManifest,
 } from '@vercel/python-analysis';
 import {
@@ -62,13 +64,11 @@ import {
 } from './conditional-vendoring';
 import {
   apschedulerSubscriberIdentities,
-  generatedPythonPathToModule,
   getApschedulerPreviewConfig,
   getPyprojectSubscribers,
   hasPyprojectSubscribers,
   introspectDevQueueSubscriptions,
 } from './subscribers';
-import { createScheduleHandlerModule } from './schedules';
 import {
   isLegacyWorkersProject,
   isQueueWorkflowSdk,
@@ -214,9 +214,14 @@ async function syncDependencies({
     rootDir: workPath,
   });
 
+  // Group names are normalized on read, so `vercel.proxy` is keyed
+  // as `vercel-proxy`.
   if (
     onlyGroup &&
-    !(onlyGroup in (pythonPackage.manifest?.data?.['dependency-groups'] ?? {}))
+    !(
+      normalizePackageName(onlyGroup) in
+      (pythonPackage.manifest?.data?.['dependency-groups'] ?? {})
+    )
   ) {
     debug(`No "${onlyGroup}" dependency group found, skipping dependency sync`);
     return;
@@ -559,9 +564,6 @@ interface PersistentServer {
   child: ChildProcess;
   stdoutLogListener: ((buf: Buffer) => void) | null;
   stderrLogListener: ((buf: Buffer) => void) | null;
-  /** Supervisor source a schedule function server was started with. */
-  scheduleModule?: string;
-  scheduleEnv?: NodeJS.ProcessEnv;
 }
 
 const PERSISTENT_SERVERS = new Map<string, PersistentServer>();
@@ -648,8 +650,8 @@ function createDevShim(
   variableName: string
 ): DevShimResult | null {
   try {
-    // Services and schedule functions get their own shim subdirectory so
-    // servers in the same workspace don't overwrite each other's shim.
+    // Services get their own shim subdirectory so servers in the same
+    // workspace don't overwrite each other's shim.
     const vercelPythonDir = shimSubdir
       ? join(workPath, '.vercel', 'python', shimSubdir)
       : join(workPath, '.vercel', 'python');
@@ -754,28 +756,23 @@ interface PendingStart {
 
 /**
  * Return the running server for `serverKey`, waiting out any start already in
- * progress. A server for which `isStale` returns true is killed. Otherwise,
- * claim the start for `serverKey` and return a `PendingStart` the caller must
- * settle once its server is running or has failed.
+ * progress. Otherwise, claim the start for `serverKey` and return a
+ * `PendingStart` the caller must settle once its server is running or has
+ * failed.
  */
 async function claimPersistentServer(
-  serverKey: string,
-  isStale?: (server: PersistentServer) => boolean
+  serverKey: string
 ): Promise<StartDevServerSuccess | PendingStart> {
   while (true) {
     const existing = PERSISTENT_SERVERS.get(serverKey);
     if (existing) {
-      if (isStale?.(existing)) {
-        killPersistentServer(serverKey);
-      } else {
-        return {
-          port: existing.port,
-          pid: existing.pid,
-          shutdown: async () => {
-            // no-op so CLI does not kill persistent server per request
-          },
-        };
-      }
+      return {
+        port: existing.port,
+        pid: existing.pid,
+        shutdown: async () => {
+          // no-op so CLI does not kill persistent server per request
+        },
+      };
     }
 
     const pending = PENDING_STARTS.get(serverKey);
@@ -813,8 +810,6 @@ interface SpawnPersistentServerOptions {
   env: NodeJS.ProcessEnv;
   onStdout?: (buf: Buffer) => void;
   onStderr?: (buf: Buffer) => void;
-  scheduleModule?: string;
-  scheduleEnv?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -836,8 +831,6 @@ async function spawnPersistentServer({
   env,
   onStdout,
   onStderr,
-  scheduleModule,
-  scheduleEnv,
 }: SpawnPersistentServerOptions): Promise<{ port: number; pid: number }> {
   const port = requestedPort ?? (await getPort());
   env.PORT = `${port}`;
@@ -933,8 +926,6 @@ async function spawnPersistentServer({
     child,
     stdoutLogListener,
     stderrLogListener,
-    scheduleModule,
-    scheduleEnv,
   });
 
   return { port, pid };
@@ -961,6 +952,22 @@ const startProxyDevServer: StartDevServer = async ({
     throw new Error(
       'Python proxy dev server requires "config.handlerFunction" to be set'
     );
+  }
+
+  if (typeof meta.requestUrl === 'string') {
+    // Proxy is a catch-all for all paths unless a `matcher` property is defined
+    const matcher = resolveMiddlewareMatcher(
+      config?.middlewareMatcher as string | string[] | undefined,
+      undefined,
+      entrypoint
+    );
+    const matchers = new RegExp(getRegExpFromMatchers(matcher));
+    const { pathname } = new URL(meta.requestUrl, 'http://localhost');
+    if (!matchers.test(pathname)) {
+      // If the "matchers" doesn't say to handle this
+      // path then skip proxy invocation
+      return null;
+    }
   }
 
   const serverKey = `${workPath}::proxy::${entrypoint}`;
@@ -1073,45 +1080,26 @@ export const startDevServer: StartDevServer = async opts => {
   } = opts;
 
   const framework = config?.framework;
-  // Schedule functions serve the runtime's schedule supervisor, which runs
-  // the dispatched schedule's script, instead of a detected application.
-  const scheduleFunction = config?.scheduleFunction;
-  const scheduleHandlerPath =
-    scheduleFunction &&
-    `_vc_schedule_handlers/schedule_${createHash('sha256')
-      .update(scheduleFunction.outputPath)
-      .digest('hex')}.py`;
-  const scheduleModule =
-    scheduleFunction && createScheduleHandlerModule(scheduleFunction, workPath);
   const env = { ...process.env, ...(meta.env || {}) } as NodeJS.ProcessEnv;
-  const scheduleEnv = scheduleFunction ? { ...env } : undefined;
 
   // Check for an existing persistent server.
   // Include serviceName so that services sharing a workspace get separate servers.
   const serviceName =
     service?.name ??
     (typeof meta.serviceName === 'string' ? meta.serviceName : undefined);
-  const serverKey = scheduleFunction
-    ? `${workPath}::schedule::${scheduleFunction.outputPath}`
-    : serviceName
-      ? `${workPath}::${framework}::${serviceName}`
-      : `${workPath}::${framework}`;
+  const serverKey = serviceName
+    ? `${workPath}::${framework}::${serviceName}`
+    : `${workPath}::${framework}`;
 
   // No framework is defined, so most likely this is 'handler' class-based
   // serverless functions that should be served directly using vercel-runtime
   // instead of dev server.
   // Otherwise the framework would be a known one or just 'python'.
-  if (!framework && !scheduleFunction) {
+  if (!framework) {
     return null;
   }
 
-  const start = await claimPersistentServer(
-    serverKey,
-    info =>
-      !!scheduleFunction &&
-      (info.scheduleModule !== scheduleModule ||
-        !isDeepStrictEqual(info.scheduleEnv, scheduleEnv))
-  );
+  const start = await claimPersistentServer(serverKey);
   if ('port' in start) {
     return start;
   }
@@ -1139,12 +1127,7 @@ export const startDevServer: StartDevServer = async opts => {
       config?.pythonQueueSidecar === 'workflow';
 
     let detected: DetectedPythonEntrypoint | null;
-    if (scheduleHandlerPath && scheduleModule) {
-      const entrypoint = posix.join('.vercel/python', scheduleHandlerPath);
-      mkdirSync(dirname(join(workPath, entrypoint)), { recursive: true });
-      writeFileSync(join(workPath, entrypoint), scheduleModule);
-      detected = { entrypoint: { entrypoint, variableName: 'app' } };
-    } else if (isPyprojectEntrypoint) {
+    if (isPyprojectEntrypoint) {
       const declaredEntrypoint = await getVercelToolsEntrypoint(
         workPath,
         opts.repoRootPath
@@ -1196,9 +1179,7 @@ export const startDevServer: StartDevServer = async opts => {
     }
     const { entrypoint: entry, variableName } = resolved;
 
-    const modulePath = scheduleHandlerPath
-      ? generatedPythonPathToModule(scheduleHandlerPath)
-      : entrypointToModule(entry);
+    const modulePath = entrypointToModule(entry);
 
     const { pythonPath: systemPython } = getDefaultPythonVersion(meta);
     const uvPath = await findUvBinary(systemPython);
@@ -1355,8 +1336,7 @@ export const startDevServer: StartDevServer = async opts => {
       id: string;
       entrypoint: string;
     }[] = [];
-    // Schedule scripts run once per firing and never serve subscribers.
-    if (!legacyProject && !scheduleFunction) {
+    if (!legacyProject) {
       const runtimeDir = join(workPath, '.vercel', 'python');
       const declaredSubscribers = await getPyprojectSubscribers(workPath);
       const introspectionEnv: NodeJS.ProcessEnv = {
@@ -1398,6 +1378,13 @@ export const startDevServer: StartDevServer = async opts => {
     } else {
       delete env.VERCEL_APSCHEDULER_SUBSCRIBERS;
       delete env.VERCEL_APSCHEDULER_PREVIEW_IDLE_TIMEOUT_SECONDS;
+    }
+
+    const asyncLibrary = await getPyprojectAsyncLibrary(workPath);
+    if (asyncLibrary) {
+      env.__VC_ASYNC_LIBRARY = asyncLibrary;
+    } else {
+      delete env.__VC_ASYNC_LIBRARY;
     }
 
     // Legacy vercel-workers projects run every dev process on the injected
@@ -1511,10 +1498,8 @@ export const startDevServer: StartDevServer = async opts => {
       workPath,
       entry,
       modulePath,
-      shimSubdir: scheduleHandlerPath
-        ? scheduleHandlerPath.replace(/\.py$/, '')
-        : serviceName && posix.join('services', serviceName),
-      framework: framework ?? 'python',
+      shimSubdir: serviceName && posix.join('services', serviceName),
+      framework,
       variableName: variableName ?? '',
       extraPythonPath: hookResult?.extraPythonPath,
       spawnCommand,
@@ -1523,8 +1508,6 @@ export const startDevServer: StartDevServer = async opts => {
       env,
       onStdout,
       onStderr,
-      scheduleModule,
-      scheduleEnv,
     });
 
     start.resolve({ port, pid });

@@ -12,9 +12,12 @@ const { tmpdir } = require('node:os');
 const { dirname, join } = require('node:path');
 const { promisify } = require('node:util');
 const test = globalThis.test || require('node:test').test;
+const { createHash } = require('node:crypto');
 const {
   checkCliInstall,
+  findInstalled,
   installWarnings,
+  withoutOsField,
 } = require('../../utils/check-cli-install');
 
 const exec = promisify(execFile);
@@ -83,7 +86,7 @@ for (const manager of ['npm', 'pnpm']) {
       await checkCliInstall({
         manager,
         executable: process.execPath,
-        tarball,
+        spec: tarball,
         log: () => {},
         run: async (command, args, options) => {
           calls.push({ command, args });
@@ -142,7 +145,7 @@ for (const stream of ['stdout', 'stderr']) {
         checkCliInstall({
           manager: 'npm',
           executable: process.execPath,
-          tarball,
+          spec: tarball,
           log: () => {},
           run: async (_command, _args, options) => {
             root = dirname(options.cwd);
@@ -167,7 +170,7 @@ for (const failedCall of [1, 2]) {
         checkCliInstall({
           manager: 'pnpm',
           executable: process.execPath,
-          tarball,
+          spec: tarball,
           log: () => {},
           run: async (_command, _args, options) => {
             root = dirname(options.cwd);
@@ -194,7 +197,7 @@ test('does not duplicate stderr already included in an installer error', async (
       checkCliInstall({
         manager: 'npm',
         executable: process.execPath,
-        tarball,
+        spec: tarball,
         log: () => {},
         run: async () => {
           throw Object.assign(
@@ -221,7 +224,7 @@ test('rejects an installed CLI that produces no version output', async () => {
       checkCliInstall({
         manager: 'npm',
         executable: process.execPath,
-        tarball,
+        spec: tarball,
         log: () => {},
         run: async () => ({ stdout: '', stderr: '' }),
       }),
@@ -252,6 +255,246 @@ test('entrypoint exits nonzero even when the package manager exits zero with a w
       }
     );
   });
+});
+
+// Release acceptance installs the published version by spec, not a tarball.
+test('passes a registry spec to the installer as is', async () => {
+  const calls = [];
+  await checkCliInstall({
+    manager: 'npm',
+    executable: process.execPath,
+    spec: 'vercel@65.15.0',
+    log: () => {},
+    run: async (command, args) => {
+      calls.push(args);
+      return calls.length === 1 ? clean : { stdout: '65.15.0\n', stderr: '' };
+    },
+  });
+  assert.ok(calls[0].includes('vercel@65.15.0'));
+  assert.ok(!calls[0].includes('--force'));
+});
+
+// The installed launcher must run the native package the install put in
+// place, not download one: the test-only switch makes a missing one fail.
+test('runs the installed CLI with downloads off', async () => {
+  const envs = [];
+  await checkCliInstall({
+    manager: 'npm',
+    executable: process.execPath,
+    spec: 'vercel@65.15.0',
+    log: () => {},
+    run: async (_command, _args, options) => {
+      envs.push(options.env);
+      return envs.length === 1 ? clean : { stdout: '65.15.0\n', stderr: '' };
+    },
+  });
+  assert.equal(envs[0].__VERCEL_NATIVE_DOWNLOAD, undefined);
+  assert.equal(envs[1].__VERCEL_NATIVE_DOWNLOAD, '0');
+});
+
+// @vercel/cli-support's `os` field leaves out macOS, Linux and Windows, and it
+// has no bin: only its dependency tree is checked, from a copy without the
+// field. --force would also turn off npm's engine check.
+for (const manager of ['npm', 'pnpm']) {
+  test(`${manager}: --dependencies-only installs a copy without \`os\`, without --force, and runs nothing`, async () => {
+    const calls = [];
+    const prepared = [];
+    await checkCliInstall({
+      manager,
+      executable: process.execPath,
+      spec: '@vercel/cli-support@65.15.0',
+      dependenciesOnly: true,
+      log: () => {},
+      prepareWithoutOs: async (spec, directory) => {
+        prepared.push(spec);
+        return join(directory, 'without-os.tgz');
+      },
+      run: async (command, args) => {
+        calls.push(args);
+        return clean;
+      },
+    });
+    assert.deepEqual(prepared, ['@vercel/cli-support@65.15.0']);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].some(arg => arg.endsWith('without-os.tgz')));
+    assert.ok(!calls[0].includes('@vercel/cli-support@65.15.0'));
+    assert.ok(!calls[0].includes('--force'));
+  });
+}
+
+// npm nests a global package's dependencies; pnpm keeps them in its virtual
+// store. Both count.
+test('findInstalled finds a package in npm and pnpm layouts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'find-installed-'));
+  try {
+    const npmPath = join(
+      root,
+      'npm',
+      'lib',
+      'node_modules',
+      'vercel',
+      'node_modules',
+      '@vercel',
+      'cli-support'
+    );
+    const pnpmPath = join(
+      root,
+      'pnpm',
+      '.pnpm',
+      '@vercel+cli-support@1.0.0',
+      'node_modules',
+      '@vercel',
+      'cli-support'
+    );
+    await exec('mkdir', [
+      '-p',
+      npmPath,
+      pnpmPath,
+      join(root, 'other', 'cli-support'),
+    ]);
+    assert.equal(
+      await findInstalled(join(root, 'npm'), '@vercel/cli-support'),
+      npmPath
+    );
+    assert.equal(
+      await findInstalled(join(root, 'pnpm'), '@vercel/cli-support'),
+      pnpmPath
+    );
+    // A folder that happens to share the name isn't a package.
+    assert.equal(
+      await findInstalled(join(root, 'other'), '@vercel/cli-support'),
+      undefined
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// On an OS with native binaries, an install that brought in the JS CLI fails.
+for (const [platform, fails] of [
+  ['linux', true],
+  ['freebsd', false],
+]) {
+  test(`${fails ? 'fails' : 'passes'} when the install includes @vercel/cli-support on ${platform}`, async () => {
+    const check = checkCliInstall({
+      manager: 'npm',
+      executable: process.execPath,
+      spec: 'vercel@65.15.0',
+      platform,
+      log: () => {},
+      run: async (_command, args, options) => {
+        if (args.includes('install')) {
+          await exec('mkdir', [
+            '-p',
+            join(
+              options.env.npm_config_prefix,
+              'lib',
+              'node_modules',
+              'vercel',
+              'node_modules',
+              '@vercel',
+              'cli-support'
+            ),
+          ]);
+          return clean;
+        }
+        return { stdout: '65.15.0\n', stderr: '' };
+      },
+    });
+    if (fails) {
+      await assert.rejects(check, /installed @vercel\/cli-support on linux/);
+    } else {
+      await check;
+    }
+  });
+}
+
+test('withoutOsField repacks a local tarball without its os field', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'without-os-'));
+  try {
+    const source = join(root, 'source', 'package');
+    await exec('mkdir', ['-p', source]);
+    const manifest = {
+      name: '@vercel/cli-support',
+      version: '1.0.0',
+      os: ['freebsd'],
+      engines: { node: '>= 20' },
+    };
+    await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
+    const tarball = join(root, 'source.tgz');
+    await exec('tar', ['-czf', tarball, '-C', join(root, 'source'), 'package']);
+    const output = await withoutOsField(tarball, join(root, 'out'));
+    const packed = JSON.parse(
+      (await exec('tar', ['-xOzf', output, 'package/package.json'])).stdout
+    );
+    const { os: _os, ...rest } = manifest;
+    assert.deepEqual(packed, rest);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('withoutOsField checks the registry tarball against its integrity', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'without-os-'));
+  try {
+    const bytes = Buffer.from('not the tarball');
+    const fetchImpl = async url =>
+      url.endsWith('/1.0.0')
+        ? {
+            ok: true,
+            json: async () => ({
+              dist: {
+                tarball: 'https://registry.example/pkg.tgz',
+                integrity: `sha512-${createHash('sha512').update('other').digest('base64')}`,
+              },
+            }),
+          }
+        : { ok: true, arrayBuffer: async () => bytes };
+    await assert.rejects(
+      withoutOsField('@vercel/cli-support@1.0.0', join(root, 'out'), {
+        fetchImpl,
+      }),
+      /doesn't match its registry integrity/
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('--dependencies-only still fails on dependency warnings', async () => {
+  await assert.rejects(
+    checkCliInstall({
+      manager: 'npm',
+      executable: process.execPath,
+      spec: '@vercel/cli-support@65.15.0',
+      dependenciesOnly: true,
+      log: () => {},
+      prepareWithoutOs: async (_spec, directory) =>
+        join(directory, 'without-os.tgz'),
+      run: async () => ({
+        ...clean,
+        stderr: 'npm warn EBADENGINE Unsupported engine',
+      }),
+    }),
+    /install emitted dependency warnings/
+  );
+});
+
+test('entrypoint rejects extra arguments', async () => {
+  await assert.rejects(
+    exec(process.execPath, [
+      require.resolve('../../utils/check-cli-install'),
+      'npm',
+      process.execPath,
+      'vercel@65.15.0',
+      'extra',
+    ]),
+    error => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /Usage:/);
+      return true;
+    }
+  );
 });
 
 test('rejects unsupported managers without running an installer', async () => {

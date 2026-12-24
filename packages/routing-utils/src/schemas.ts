@@ -310,6 +310,11 @@ export const transformsSchema = {
           maxLength: 256,
         },
       },
+      fallback: {
+        description:
+          'Keep an earlier runtime-visible request path when one is already set',
+        type: 'boolean',
+      },
     },
     allOf: [
       {
@@ -423,6 +428,19 @@ export const transformsSchema = {
           },
         },
       },
+      {
+        if: {
+          required: ['fallback'],
+        },
+        // biome-ignore lint/suspicious/noThenProperty: JSON Schema if/then keyword
+        then: {
+          properties: {
+            type: {
+              enum: ['request.path'],
+            },
+          },
+        },
+      },
     ],
   },
 } as const;
@@ -464,6 +482,11 @@ const rewriteTransformsSchema = {
           type: 'string',
           maxLength: 256,
         },
+      },
+      fallback: {
+        description:
+          'Keep an earlier runtime-visible request path when one is already set',
+        type: 'boolean',
       },
     },
   },

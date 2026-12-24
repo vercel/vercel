@@ -1934,6 +1934,50 @@ describe('Test `detectBuilders`', () => {
     ]);
   });
 
+  it('reserves service files from implicit API detection and static output', async () => {
+    const { builders, errors } = await invokeDetectBuilders(
+      ['api/Dockerfile', 'index.html'],
+      null,
+      { reservedServiceFiles: ['api/Dockerfile'] }
+    );
+
+    expect(errors).toEqual([]);
+    const staticPattern = builders?.find(
+      builder => builder.use === '@vercel/static'
+    )?.src;
+    expect(typeof staticPattern).toBe('string');
+    expect(minimatch('index.html', staticPattern as string)).toBe(true);
+    expect(minimatch('api/Dockerfile', staticPattern as string)).toBe(false);
+  });
+
+  it('reports a `functions` pattern that only matches service files', async () => {
+    const { errors } = await invokeDetectBuilders(
+      ['jobs/Dockerfile', 'index.html'],
+      null,
+      {
+        functions: { 'jobs/*': { maxDuration: 120 } },
+        reservedServiceFiles: ['jobs/Dockerfile'],
+      }
+    );
+
+    expect(errors).toEqual([
+      expect.objectContaining({ code: 'unused_function' }),
+    ]);
+  });
+
+  it('accepts a `functions` pattern that matches a service file and a function', async () => {
+    const { errors } = await invokeDetectBuilders(
+      ['api/task.js', 'jobs/Dockerfile', 'index.html'],
+      null,
+      {
+        functions: { '{api,jobs}/*': { maxDuration: 120 } },
+        reservedServiceFiles: ['jobs/Dockerfile'],
+      }
+    );
+
+    expect(errors).toEqual([]);
+  });
+
   it('does not require a build script when only runtime-owned functions exist', async () => {
     const { builders, errors } = await invokeDetectBuilders(
       ['jobs/nightly.ts', 'package.json'],
@@ -2260,7 +2304,7 @@ describe('Test `detectBuilders` with `featHandleMiss=true`', () => {
     expect((defaultRoutes[1] as Source).dest).toBe('/api/$1');
     expect(redirectRoutes).toStrictEqual([]);
     expect(rewriteRoutes.length).toBe(2);
-    expect((rewriteRoutes[0] as Source).src).toBe('^/api/([^/]+)/([^/]+)$');
+    expect((rewriteRoutes[0] as Source).src).toBe('^/api/([^/]+)/([^/]+)/?$');
     expect((rewriteRoutes[1] as Source).status).toBe(404);
     expect(errorRoutes.length).toBe(1);
     expect((errorRoutes[0] as Source).status).toBe(404);
@@ -3780,7 +3824,7 @@ describe('Test `detectBuilders` with `featHandleMiss=true`', () => {
     expect(errors).toEqual([
       {
         code: 'proxy_entrypoint_not_found',
-        message: 'The proxy entrypoint `proxy.ts` does not exist.',
+        message: 'The `proxy.entrypoint` `proxy.ts` does not exist.',
       },
     ]);
   });
@@ -3829,7 +3873,7 @@ describe('Test `detectBuilders` with `featHandleMiss=true`', () => {
       {
         code: 'proxy_runtime_mismatch',
         message:
-          `The proxy entrypoint \`proxy.ts\` uses the node runtime, ` +
+          `The \`proxy.entrypoint\` \`proxy.ts\` uses the node runtime, ` +
           `but the app uses the ${appRuntime} runtime. ` +
           `The proxy and app must use the same runtime.`,
       },
@@ -3900,6 +3944,58 @@ describe('Test `detectBuilders` with `featHandleMiss=true`', () => {
       expect(errors).toEqual([
         { code: 'proxy_runtime_mismatch', message: expect.any(String) },
       ]);
+    } finally {
+      delete process.env.VERCEL_PYTHON_PROXY;
+    }
+  });
+
+  it('rejects root middleware for a fastapi app', async () => {
+    const { errors } = await detectBuilders(['middleware.ts'], null, {
+      projectSettings: { framework: 'fastapi' },
+    });
+
+    expect(errors).toEqual([
+      {
+        code: 'proxy_runtime_mismatch',
+        message:
+          'The middleware `middleware.ts` uses the node runtime, ' +
+          'but the app uses the python runtime. ' +
+          'The middleware and app must use the same runtime.',
+      },
+    ]);
+  });
+
+  it('allows root middleware for an express app', async () => {
+    const { errors } = await detectBuilders(
+      ['middleware.ts', 'package.json'],
+      null,
+      { projectSettings: { framework: 'express' } }
+    );
+
+    expect(errors).toBeNull();
+  });
+
+  it('ignores a nested middleware.ts for a python app', async () => {
+    const { errors } = await detectBuilders(['web/middleware.ts'], null, {
+      projectSettings: { framework: 'fastapi' },
+    });
+
+    expect(errors).toBeNull();
+  });
+
+  it('validates the proxy entrypoint instead of root middleware', async () => {
+    process.env.VERCEL_PYTHON_PROXY = '1';
+    try {
+      const { errors } = await detectBuilders(
+        ['proxy.py', 'middleware.ts'],
+        null,
+        {
+          proxy: { entrypoint: 'proxy:app' },
+          projectSettings: { framework: 'fastapi' },
+        }
+      );
+
+      expect(errors).toBeNull();
     } finally {
       delete process.env.VERCEL_PYTHON_PROXY;
     }
@@ -4272,12 +4368,12 @@ describe('Test `detectRoutes` with `featHandleMiss=true`', () => {
     ]);
     expect(rewriteRoutes).toStrictEqual([
       {
-        src: '^/api/([^/]+)/([^/]+)$',
+        src: '^/api/([^/]+)/([^/]+)/?$',
         dest: '/api/[endpoint]/[id]?endpoint=$1&id=$2',
         check: true,
       },
       {
-        src: '^/api/([^/]+)$',
+        src: '^/api/([^/]+)/?$',
         dest: '/api/[endpoint]?endpoint=$1',
         check: true,
       },
@@ -4314,12 +4410,12 @@ describe('Test `detectRoutes` with `featHandleMiss=true`', () => {
 
     expect(rewriteRoutes).toStrictEqual([
       {
-        src: '^/api/([^/]+)/([^/]+)$',
+        src: '^/api/([^/]+)/([^/]+)/?$',
         dest: '/api/[endpoint]/[id]?endpoint=$1&id=$2',
         check: true,
       },
       {
-        src: '^/api/([^/]+)$',
+        src: '^/api/([^/]+)/?$',
         dest: '/api/[endpoint]?endpoint=$1',
         check: true,
       },
@@ -4357,11 +4453,47 @@ describe('Test `detectRoutes` with `featHandleMiss=true`', () => {
     // Next.js owns /api; we do not add catch-all 404
     expect(rewriteRoutes).toStrictEqual([
       {
-        src: '^/api/([^/]+)$',
+        src: '^/api/([^/]+)/?$',
         dest: '/api/[endpoint]?endpoint=$1',
         check: true,
       },
     ]);
+  });
+
+  it('accepts an optional trailing slash on dynamic api routes', async () => {
+    const featHandleMiss = true;
+    const files = [
+      'api/[id].js',
+      'api/users/[id].js',
+      'api/[id]/posts/[postId].js',
+    ];
+
+    const { rewriteRoutes } = await invokeDetectBuildersAndThrow(files, null, {
+      featHandleMiss,
+    });
+
+    // Returns the `dest` of the first rewrite route that matches `path`.
+    const resolve = (path: string) => {
+      for (const route of rewriteRoutes as Source[]) {
+        if (new RegExp(route.src).test(path)) {
+          return route.dest ?? route.status;
+        }
+      }
+      return null;
+    };
+
+    expect(resolve('/api/abc')).toBe('/api/[id]?id=$1');
+    expect(resolve('/api/abc/')).toBe('/api/[id]?id=$1');
+    expect(resolve('/api/users/abc')).toBe('/api/users/[id]?id=$1');
+    expect(resolve('/api/users/abc/')).toBe('/api/users/[id]?id=$1');
+    expect(resolve('/api/abc/posts/1')).toBe(
+      '/api/[id]/posts/[postId]?id=$1&postId=$2'
+    );
+    expect(resolve('/api/abc/posts/1/')).toBe(
+      '/api/[id]/posts/[postId]?id=$1&postId=$2'
+    );
+    // Only one optional trailing slash is accepted.
+    expect(resolve('/api/users/abc//')).toBe(404);
   });
 
   it('works with api and page/api files', async () => {
@@ -4714,12 +4846,12 @@ describe('Test `detectRoutes` with `featHandleMiss=true`, `cleanUrls=true`', () 
     expect(defaultRoutes).toStrictEqual([]);
     expect(rewriteRoutes).toStrictEqual([
       {
-        src: '^/api/([^/]+)/([^/]+)$',
+        src: '^/api/([^/]+)/([^/]+)/?$',
         dest: '/api/[endpoint]/[id]?endpoint=$1&id=$2',
         check: true,
       },
       {
-        src: '^/api/([^/]+)$',
+        src: '^/api/([^/]+)/?$',
         dest: '/api/[endpoint]?endpoint=$1',
         check: true,
       },
@@ -4743,12 +4875,12 @@ describe('Test `detectRoutes` with `featHandleMiss=true`, `cleanUrls=true`', () 
     expect(defaultRoutes).toStrictEqual([]);
     expect(rewriteRoutes).toStrictEqual([
       {
-        src: '^/api/([^/]+)/([^/]+)$',
+        src: '^/api/([^/]+)/([^/]+)/?$',
         dest: '/api/[endpoint]/[id]?endpoint=$1&id=$2',
         check: true,
       },
       {
-        src: '^/api/([^/]+)$',
+        src: '^/api/([^/]+)/?$',
         dest: '/api/[endpoint]?endpoint=$1',
         check: true,
       },
@@ -4774,7 +4906,7 @@ describe('Test `detectRoutes` with `featHandleMiss=true`, `cleanUrls=true`', () 
     // Next.js owns /api; we do not add catch-all 404
     expect(rewriteRoutes).toStrictEqual([
       {
-        src: '^/api/([^/]+)$',
+        src: '^/api/([^/]+)/?$',
         dest: '/api/[endpoint]?endpoint=$1',
         check: true,
       },
@@ -4935,12 +5067,12 @@ describe('Test `detectRoutes` with `featHandleMiss=true`, `cleanUrls=true`, `tra
     expect(defaultRoutes).toStrictEqual([]);
     expect(rewriteRoutes).toStrictEqual([
       {
-        src: '^/api/([^/]+)/([^/]+)$',
+        src: '^/api/([^/]+)/([^/]+)/?$',
         dest: '/api/[endpoint]/[id]?endpoint=$1&id=$2',
         check: true,
       },
       {
-        src: '^/api/([^/]+)$',
+        src: '^/api/([^/]+)/?$',
         dest: '/api/[endpoint]?endpoint=$1',
         check: true,
       },
@@ -4964,12 +5096,12 @@ describe('Test `detectRoutes` with `featHandleMiss=true`, `cleanUrls=true`, `tra
     expect(defaultRoutes).toStrictEqual([]);
     expect(rewriteRoutes).toStrictEqual([
       {
-        src: '^/api/([^/]+)/([^/]+)$',
+        src: '^/api/([^/]+)/([^/]+)/?$',
         dest: '/api/[endpoint]/[id]?endpoint=$1&id=$2',
         check: true,
       },
       {
-        src: '^/api/([^/]+)$',
+        src: '^/api/([^/]+)/?$',
         dest: '/api/[endpoint]?endpoint=$1',
         check: true,
       },
@@ -4999,7 +5131,7 @@ describe('Test `detectRoutes` with `featHandleMiss=true`, `cleanUrls=true`, `tra
     expect(defaultRoutes).toStrictEqual([]);
     expect(rewriteRoutes).toStrictEqual([
       {
-        src: '^/api/([^/]+)$',
+        src: '^/api/([^/]+)/?$',
         dest: '/api/[endpoint]?endpoint=$1',
         check: true,
       },

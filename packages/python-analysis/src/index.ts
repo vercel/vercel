@@ -222,3 +222,5 @@ export {
   PythonVersionRequest,
   UnknownPythonImplementation,
 } from './manifest/python-specifiers';
+
+export { parseRequirementsFile } from './manifest/requirements-txt-parser';

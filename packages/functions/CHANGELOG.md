@@ -1,5 +1,113 @@
 # @vercel/functions
 
+## 4.0.1
+
+### Patch Changes
+
+- Updated dependencies [b4a6492]
+  - @vercel/oidc@6.0.1
+
+## 4.0.0
+
+### Major Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+
+### Patch Changes
+
+- Updated dependencies [9e9c9e6]
+  - @vercel/oidc@6.0.0
+
+## 3.13.0
+
+### Minor Changes
+
+- 79076bd: Support postgres.js v4 in `attachDatabasePool`, using its `diagnostics_channel` events to keep the function alive until idle connections close.
+- 908fe33: Hash Runtime Cache keys with SHA-256 by default instead of a 32-bit djb2 hash, which caused distinct keys to collide and overwrite each other's values at scale.
+
+  Every key hashed with the default `keyHashFunction` changes, so entries written by earlier versions miss once after upgrading and are repopulated. Old-hash entries stay in storage until their TTL expires or they are evicted, so large caches briefly hold both copies. Keys passed through a custom `keyHashFunction` are unaffected. The Python `vercel-cache` package switches to the same SHA-256 default so both runtimes keep sharing cache keys.
+
+## 3.12.3
+
+### Patch Changes
+
+- a9b6644: Stop `attachDatabasePool` from reading `Date.now()` on every PostgreSQL connection checkout, which failed Next.js Cache Components prerenders.
+- Updated dependencies [c17a688]
+  - @vercel/oidc@5.1.0
+
+## 3.12.2
+
+### Patch Changes
+
+- 5310f53: Wait for MongoDB idle connection cleanup after check-in, including the driver's maintenance interval.
+
+  MongoDB idle cleanup requires `mongodb` 6.18.0 or later, a positive `maxIdleTimeMS`, and `minPoolSize: 0`.
+
+- Updated dependencies [789ee22]
+  - @vercel/oidc@5.0.2
+
+## 3.12.1
+
+### Patch Changes
+
+- Updated dependencies [c8d09ae]
+  - @vercel/oidc@5.0.1
+
+## 3.12.0
+
+### Minor Changes
+
+- 3392aa8: `metric()` now works in a daemon. When the runtime IPC is not available, it writes the metric to the daemon metrics FIFO. In a daemon, `metric()` throws a `RangeError` when the metric is larger than 4096 bytes as a JSON line.
+
+## 3.11.4
+
+### Patch Changes
+
+- Updated dependencies [73e3c99]
+  - @vercel/oidc@5.0.0
+
+## 3.11.3
+
+### Patch Changes
+
+- 7e0ddee: Associate PostgreSQL pool cleanup with the request that checked out the connection. Keep cleanup holds independent per pool, preserve a live owner with a later deadline, and ignore untracked releases without replacing an existing hold. Repeated attachment to the same PostgreSQL pool is now idempotent.
+
+## 3.11.2
+
+### Patch Changes
+
+- @vercel/oidc@4.0.9
+
+## 3.11.1
+
+### Patch Changes
+
+- @vercel/oidc@4.0.8
+
+## 3.11.0
+
+### Minor Changes
+
+- 727e5bd: Add experimental APIs `unstable_getAffinityId()` to read the current invocation's affinity ID and `unstable_getAffinityHeaders()` to construct affinity request headers for any HTTP client, with optional project OIDC authentication via `oidc: true`. These APIs may change without notice.
+
+### Patch Changes
+
+- @vercel/oidc@4.0.7
+
+## 3.10.6
+
+### Patch Changes
+
+- @vercel/oidc@4.0.6
+
+## 3.10.5
+
+### Patch Changes
+
+- Updated dependencies [dc2c86d]
+- Updated dependencies [dc2c86d]
+  - @vercel/oidc@4.0.5
+
 ## 3.10.4
 
 ### Patch Changes

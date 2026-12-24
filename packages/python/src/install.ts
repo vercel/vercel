@@ -233,6 +233,26 @@ export interface UvProjectInfo {
   pyprojectPath: string;
   lockPath: string;
   lockFileProvidedByUser: boolean;
+  /**
+   * The uv workspace member to sync, when the service is a member of a uv
+   * workspace other than its root. `projectDir` may then be the workspace
+   * root, where a plain `uv sync` would install the root project instead.
+   */
+  workspacePackage?: string;
+}
+
+/**
+ * The project name of a uv workspace member, when the package's own
+ * `pyproject.toml` belongs to a workspace rooted elsewhere.
+ */
+function getWorkspaceMemberName(
+  pythonPackage: PythonPackage
+): string | undefined {
+  const { manifest, workspaceManifest } = pythonPackage;
+  if (!manifest || !workspaceManifest || manifest.origin) return undefined;
+  if (manifest.path === workspaceManifest.path) return undefined;
+  const name = manifest.data.project?.name;
+  return typeof name === 'string' && name ? name : undefined;
 }
 
 interface EnsureUvProjectParams {
@@ -269,18 +289,31 @@ export async function ensureUvProject({
 }: EnsureUvProjectParams): Promise<UvProjectInfo> {
   const { manifestType } = detectInstallSource(pythonPackage, rootDir);
   const manifest = pythonPackage.manifest;
+  const workspacePackage =
+    manifestType === 'pylock.toml'
+      ? undefined
+      : getWorkspaceMemberName(pythonPackage);
 
   let projectDir: string;
   let pyprojectPath: string;
   let lockPath: string | null = null;
   let lockFileProvidedByUser = false;
 
+  if (workspacePackage) {
+    console.log(
+      `Installing the dependencies of uv workspace member "${workspacePackage}" only`
+    );
+  }
+
   if (manifestType === 'uv.lock' || manifestType === 'pylock.toml') {
     // User provided a lock file
     lockFileProvidedByUser = true;
-    // Lock file exists - use it directly
+    // Lock file exists - use it directly. uv installs a workspace member from
+    // the workspace lockfile, even if an old one sits next to the member.
     const lockFile =
-      pythonPackage.manifest?.lockFile ?? pythonPackage.workspaceLockFile;
+      (workspacePackage ? pythonPackage.workspaceLockFile : undefined) ??
+      pythonPackage.manifest?.lockFile ??
+      pythonPackage.workspaceLockFile;
     if (!lockFile) {
       throw new Error(
         `Expected lock file path to be resolved, but it was null`
@@ -339,9 +372,14 @@ export async function ensureUvProject({
     if (workspaceLockFile) {
       lockPath = join(rootDir, workspaceLockFile.path);
     } else {
+      // uv locks a whole workspace at once, next to the workspace root.
+      const lockDir =
+        workspacePackage && pythonPackage.workspaceManifest
+          ? join(rootDir, dirname(pythonPackage.workspaceManifest.path))
+          : projectDir;
       // Restore a cached lock file so `uv lock` can validate it
       // instead of re-resolving all packages from PyPI.
-      await restoreCachedLock(cachedLockPath, projectDir);
+      await restoreCachedLock(cachedLockPath, lockDir);
       // Generate a lock file
       // When requireBinaryWheels is true, use --no-build --upgrade to ensure
       // all resolved packages have pre-built wheels available.
@@ -350,7 +388,7 @@ export async function ensureUvProject({
         venvPath,
         ...(requireBinaryWheels ? { noBuild: true, upgrade: true } : {}),
       });
-      lockPath = join(projectDir, 'uv.lock');
+      lockPath = join(lockDir, 'uv.lock');
     }
   } else {
     // No manifest detected – create a minimal uv project at the workPath so
@@ -396,6 +434,7 @@ export async function ensureUvProject({
     pyprojectPath,
     lockPath: resolvedLockPath,
     lockFileProvidedByUser,
+    workspacePackage,
   };
 }
 

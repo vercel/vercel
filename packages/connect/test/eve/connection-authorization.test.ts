@@ -109,9 +109,13 @@ describe('connect() adapter provisioning', () => {
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       'https://api.vercel.com/v1/connect/token/mcp.example.com%2Funlinked',
       'https://api.vercel.com/v1/connect/connectors/managed/oauth',
-      'https://api.vercel.com/v1/connect/token/mcp.example.com%2Funlinked',
-      'https://api.vercel.com/v1/connect/token/mcp.example.com%2Funlinked',
+      'https://api.vercel.com/v1/connect/token/scl_provisioned',
+      'https://api.vercel.com/v1/connect/token/scl_provisioned',
     ]);
+    expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string)).toEqual({
+      serverUrl: CONNECTION.url,
+      projectUid: connector,
+    });
     expect(
       fetchMock.mock.calls.filter(
         ([url]) =>
@@ -163,6 +167,144 @@ describe('connect() adapter provisioning', () => {
     });
   });
 
+  it('keeps provision cache entries scoped to each credential of a header function', async () => {
+    const connector = 'mcp.example.com/header-function-scoped-cache';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_tenant_a', connector))
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_tenant_b', connector));
+
+    // One function for 2 credentials, such as a function that reads the
+    // credential of the current tenant.
+    let tenant = 'a';
+    const definition = connect({
+      connector,
+      validate: true,
+      autoProvision: true,
+      connectOptions: {
+        getAuthHeaders: async () => ({
+          authorization: `Bearer vca_tenant_${tenant}`,
+        }),
+      },
+    }) as InteractiveAuthorizationDefinition;
+
+    const first = await definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+    tenant = 'b';
+    const second = await definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+
+    // Tenant B does not get the connector id that tenant A provisioned.
+    expect(first.token).toBe('tok_tenant_a');
+    expect(second.token).toBe('tok_tenant_b');
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(String(fetchMock.mock.calls[3][0])).toContain(
+      encodeURIComponent(connector)
+    );
+    expect(fetchMock.mock.calls[1][1]?.headers).toMatchObject({
+      authorization: 'Bearer vca_tenant_a',
+    });
+    expect(fetchMock.mock.calls[4][1]?.headers).toMatchObject({
+      authorization: 'Bearer vca_tenant_b',
+    });
+  });
+
+  it('reuses the headers built for the provision scope on the provisioning POST', async () => {
+    const connector = 'mcp.example.com/reuse-provision-headers';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, 'scl_reused'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_reused', 'scl_reused'));
+
+    let proofCount = 0;
+    const getAuthHeaders = vi.fn(async (_method: string, _url: string) => {
+      proofCount += 1;
+      return {
+        authorization: 'DPoP vca_dpop',
+        dpop: `proof_${proofCount}`,
+      };
+    });
+
+    const definition = connect({
+      connector,
+      validate: true,
+      autoProvision: true,
+      connectOptions: { getAuthHeaders },
+    }) as InteractiveAuthorizationDefinition;
+
+    const result = await definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+
+    expect(result.token).toBe('tok_reused');
+    expect(
+      getAuthHeaders.mock.calls.filter(
+        ([method, url]) =>
+          method === 'POST' &&
+          url === 'https://api.vercel.com/v1/connect/connectors/managed/oauth'
+      )
+    ).toHaveLength(1);
+    expect(fetchMock.mock.calls[1][1]?.headers).toMatchObject({
+      authorization: 'DPoP vca_dpop',
+      dpop: 'proof_1',
+    });
+  });
+
+  it('builds fresh headers for the team-UID provisioning fallback POST', async () => {
+    const connector = 'mcp.example.com/fallback-provision-headers';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonProjectUidNoProjectResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, 'scl_team_uid'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_team_uid', 'scl_team_uid'));
+
+    let proofCount = 0;
+    const getAuthHeaders = vi.fn(async (_method: string, _url: string) => {
+      proofCount += 1;
+      return {
+        authorization: 'DPoP vca_dpop',
+        dpop: `proof_${proofCount}`,
+      };
+    });
+
+    const definition = connect({
+      connector,
+      validate: true,
+      autoProvision: true,
+      connectOptions: { getAuthHeaders },
+    }) as InteractiveAuthorizationDefinition;
+
+    const result = await definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+
+    expect(result.token).toBe('tok_team_uid');
+    expect(
+      getAuthHeaders.mock.calls.filter(
+        ([method, url]) =>
+          method === 'POST' &&
+          url === 'https://api.vercel.com/v1/connect/connectors/managed/oauth'
+      )
+    ).toHaveLength(2);
+    expect(fetchMock.mock.calls[1][1]?.headers).toMatchObject({
+      authorization: 'DPoP vca_dpop',
+      dpop: 'proof_1',
+    });
+    expect(fetchMock.mock.calls[2][1]?.headers).toMatchObject({
+      authorization: 'DPoP vca_dpop',
+      dpop: 'proof_3',
+    });
+  });
+
   it('uses an existing project link when starting authorization', async () => {
     const connector = 'mcp.example.com/start-authorization';
     fetchMock.mockResolvedValueOnce(jsonAuthorizationResponse('req_1'));
@@ -183,6 +325,28 @@ describe('connect() adapter provisioning', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(
       'https://api.vercel.com/v1/connect/authorize/mcp.example.com%2Fstart-authorization'
     );
+  });
+
+  it('starts authorization with the headers of a header function', async () => {
+    const connector = 'mcp.example.com/start-authorization-function';
+    fetchMock.mockResolvedValueOnce(jsonAuthorizationResponse('req_3'));
+
+    const definition = connect({
+      connector,
+      connectOptions: {
+        getAuthHeaders: async () => ({ authorization: 'Bearer vca_function' }),
+      },
+    }) as InteractiveAuthorizationDefinition;
+
+    await definition.startAuthorization({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+      callbackUrl: 'https://example.com/callback',
+    });
+
+    expect(fetchMock.mock.calls[0][1]?.headers).toMatchObject({
+      authorization: 'Bearer vca_function',
+    });
   });
 
   it('provisions and retries when starting authorization without a project link', async () => {
@@ -207,8 +371,415 @@ describe('connect() adapter provisioning', () => {
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       'https://api.vercel.com/v1/connect/authorize/mcp.example.com%2Fstart-authorization-unlinked',
       'https://api.vercel.com/v1/connect/connectors/managed/oauth',
-      'https://api.vercel.com/v1/connect/authorize/mcp.example.com%2Fstart-authorization-unlinked',
+      'https://api.vercel.com/v1/connect/authorize/scl_provisioned',
     ]);
+  });
+
+  it('uses the provisioned connector id for authorization and completion', async () => {
+    const connector = 'linear';
+    const connection = { url: 'https://mcp.example.com/resolved-lifecycle' };
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, 'scl_linear'))
+      .mockResolvedValueOnce(jsonUserAuthorizationRequiredResponse())
+      .mockResolvedValueOnce(jsonAuthorizationResponse('req_linear'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_linear', connector));
+
+    const definition = connect({
+      connector,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition;
+
+    await expect(
+      definition.getToken({ principal: PRINCIPAL, connection })
+    ).rejects.toMatchObject({ name: 'ConnectionAuthorizationRequiredError' });
+    await definition.startAuthorization({
+      principal: PRINCIPAL,
+      connection,
+      callbackUrl: 'https://example.com/callback',
+    });
+    const result = await definition.completeAuthorization({
+      principal: PRINCIPAL,
+      connection,
+    });
+
+    expect(result.token).toBe('tok_linear');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.vercel.com/v1/connect/token/linear',
+      'https://api.vercel.com/v1/connect/connectors/managed/oauth',
+      'https://api.vercel.com/v1/connect/token/scl_linear',
+      'https://api.vercel.com/v1/connect/authorize/scl_linear',
+      'https://api.vercel.com/v1/connect/token/scl_linear',
+    ]);
+  });
+
+  it('re-provisions when a provisioned connector is no longer linked', async () => {
+    const connector = 'mcp.example.com/detached';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, 'scl_old'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_old', connector))
+      .mockResolvedValueOnce(jsonUnlinkedResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, 'scl_new'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_new', connector));
+
+    const definition = connect({
+      connector,
+      validate: true,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition;
+
+    const first = await definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+    const second = await definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+
+    expect(first.token).toBe('tok_old');
+    expect(second.token).toBe('tok_new');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.vercel.com/v1/connect/token/mcp.example.com%2Fdetached',
+      'https://api.vercel.com/v1/connect/connectors/managed/oauth',
+      'https://api.vercel.com/v1/connect/token/scl_old',
+      'https://api.vercel.com/v1/connect/token/scl_old',
+      'https://api.vercel.com/v1/connect/connectors/managed/oauth',
+      'https://api.vercel.com/v1/connect/token/scl_new',
+    ]);
+  });
+
+  it.each([
+    ['unavailable', 'scl_team_flag', jsonProjectUidUnavailableResponse],
+    ['rejected', 'scl_team_legacy', jsonProjectUidForbiddenResponse],
+    [
+      'rejected for API tokens',
+      'scl_team_api_token',
+      jsonProjectUidNoProjectResponse,
+    ],
+  ])('provisions by team UID when project UIDs are %s', async (_label, id, projectUidResponse) => {
+    const connector = `mcp.example.com/${id}`;
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(projectUidResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, id))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_team', connector));
+
+    const definition = connect({
+      connector,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition;
+
+    const result = await definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+
+    expect(result.token).toBe('tok_team');
+    expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string)).toEqual({
+      serverUrl: CONNECTION.url,
+      projectUid: connector,
+    });
+    expect(JSON.parse(fetchMock.mock.calls[2][1]?.body as string)).toEqual({
+      serverUrl: CONNECTION.url,
+      uid: connector,
+    });
+    expect(fetchMock.mock.calls[3][0]).toBe(
+      `https://api.vercel.com/v1/connect/token/${id}`
+    );
+  });
+
+  it('does not fall back to team UIDs for an unrelated not found', async () => {
+    const connector = 'mcp.example.com/project-missing';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonMissingConnectorResponse());
+
+    const definition = connect({
+      connector,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition;
+
+    await expect(
+      definition.getToken({ principal: PRINCIPAL, connection: CONNECTION })
+    ).rejects.toThrow('Connector not found');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports connector setup as a terminal failure and retries provisioning later', async () => {
+    const connector = 'mcp.example.com/setup-required';
+    // The second getToken gets the cached unlinked error for the UID
+    // without a request, and then provisions again.
+    fetchMock
+      .mockResolvedValueOnce(jsonUnlinkedResponse())
+      .mockResolvedValueOnce(jsonSetupRequiredResponse('attachment_required'))
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, 'scl_attached'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_attached', connector));
+
+    const definition = connect({
+      connector,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition;
+
+    await expect(
+      definition.getToken({ principal: PRINCIPAL, connection: CONNECTION })
+    ).rejects.toMatchObject({
+      name: 'ConnectionAuthorizationFailedError',
+      reason: 'connector_setup_required',
+      retryable: false,
+      message:
+        'This connector is not enabled for this project environment. Enable it in the project settings.',
+    });
+    const result = await definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+
+    expect(result.token).toBe('tok_attached');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.vercel.com/v1/connect/token/mcp.example.com%2Fsetup-required',
+      'https://api.vercel.com/v1/connect/connectors/managed/oauth',
+      'https://api.vercel.com/v1/connect/connectors/managed/oauth',
+      'https://api.vercel.com/v1/connect/token/scl_attached',
+    ]);
+  });
+
+  it('exposes the setup reason to onError', async () => {
+    const connector = 'mcp.example.com/setup-reason';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonSetupRequiredResponse('ambiguous'));
+    const onError = vi.fn(() => undefined);
+
+    const definition = connect({
+      connector,
+      autoProvision: true,
+      onError,
+    }) as InteractiveAuthorizationDefinition;
+
+    await expect(
+      definition.getToken({ principal: PRINCIPAL, connection: CONNECTION })
+    ).rejects.toMatchObject({ reason: 'connector_setup_required' });
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'ConnectorSetupRequiredError',
+        reason: 'ambiguous',
+        status: 409,
+      }),
+      'getToken'
+    );
+  });
+
+  it('exposes the connector a removal applies to onError', async () => {
+    const connector = 'mcp.example.com/removed';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(
+        jsonSetupRequiredResponse('attachment_removed', 'scl_removed')
+      );
+    const onError = vi.fn(() => undefined);
+
+    const definition = connect({
+      connector,
+      autoProvision: true,
+      onError,
+    }) as InteractiveAuthorizationDefinition;
+
+    await expect(
+      definition.getToken({ principal: PRINCIPAL, connection: CONNECTION })
+    ).rejects.toMatchObject({
+      reason: 'connector_setup_required',
+      retryable: false,
+    });
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'ConnectorSetupRequiredError',
+        reason: 'attachment_removed',
+        connectorId: 'scl_removed',
+      }),
+      'getToken'
+    );
+  });
+
+  it('reports in-progress provisioning as a retryable failure', async () => {
+    const connector = 'mcp.example.com/in-progress';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'connector_provisioning_in_progress',
+              message:
+                'Connector provisioning is in progress. Retry the request.',
+              retryable: true,
+            },
+          }),
+          { status: 503, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+    const definition = connect({
+      connector,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition;
+
+    await expect(
+      definition.getToken({ principal: PRINCIPAL, connection: CONNECTION })
+    ).rejects.toMatchObject({
+      name: 'ConnectionAuthorizationFailedError',
+      reason: 'connector_provisioning_in_progress',
+      retryable: true,
+    });
+  });
+
+  it('serves cached tokens without an OIDC lookup after provisioning', async () => {
+    const connector = 'mcp.example.com/hot-path';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, 'scl_hot_path'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_hot', connector));
+
+    const definition = connect({
+      connector,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition;
+
+    await definition.getToken({ principal: PRINCIPAL, connection: CONNECTION });
+    const oidcCalls = vi.mocked(getVercelOidcToken).mock.calls.length;
+    const cached = await definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+
+    expect(cached.token).toBe('tok_hot');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(getVercelOidcToken).mock.calls).toHaveLength(oidcCalls);
+  });
+
+  it('shares one provisioning request between concurrent misses', async () => {
+    const connector = 'mcp.example.com/concurrent';
+    const provision = deferredResponse();
+    let issued = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === MANAGED_OAUTH_URL) {
+        return provision.promise;
+      }
+      if (url.endsWith('/scl_concurrent')) {
+        issued += 1;
+        return jsonTokenResponse(`tok_${issued}`, connector);
+      }
+      return jsonMissingConnectorResponse();
+    });
+
+    const definition = connect({
+      connector,
+      validate: true,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition;
+
+    const pending = Promise.all([
+      definition.getToken({ principal: PRINCIPAL, connection: CONNECTION }),
+      definition.getToken({ principal: PRINCIPAL, connection: CONNECTION }),
+    ]);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    provision.resolve(jsonProvisionResponse(connector, 'scl_concurrent'));
+    const results = await pending;
+
+    expect(results.map(result => result.token).sort()).toEqual([
+      'tok_1',
+      'tok_2',
+    ]);
+    expect(provisionCalls(fetchMock)).toBe(1);
+  });
+
+  it('reuses a replacement another caller provisioned for a rejected id', async () => {
+    const connector = 'mcp.example.com/replaced';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, 'scl_stale'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_stale', connector));
+
+    const definition = connect({
+      connector,
+      validate: true,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition;
+    await definition.getToken({ principal: PRINCIPAL, connection: CONNECTION });
+
+    // Both callers try the stale id. The first rejection arrives at once and
+    // its caller provisions a replacement; the second arrives only after
+    // that, so its caller must reuse the replacement instead of
+    // provisioning again.
+    const lateRejection = deferredResponse();
+    let staleAttempts = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === MANAGED_OAUTH_URL) {
+        return jsonProvisionResponse(connector, 'scl_fresh');
+      }
+      if (url.endsWith('/scl_fresh')) {
+        return jsonTokenResponse('tok_fresh', connector);
+      }
+      staleAttempts += 1;
+      return staleAttempts === 1
+        ? jsonUnlinkedResponse()
+        : lateRejection.promise;
+    });
+
+    const early = definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+    const late = definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+    await expect(early).resolves.toMatchObject({ token: 'tok_fresh' });
+    lateRejection.resolve(jsonUnlinkedResponse());
+    await expect(late).resolves.toMatchObject({ token: 'tok_fresh' });
+
+    // One provisioning request for the initial miss and one replacement.
+    expect(provisionCalls(fetchMock)).toBe(2);
+  });
+
+  it('returns to the UID once the provisioned id expires', async () => {
+    const connector = 'mcp.example.com/expiring';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, 'scl_expiring'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_by_id', connector))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_by_uid', connector));
+    vi.useFakeTimers({ toFake: ['Date'] });
+
+    try {
+      const definition = connect({
+        connector,
+        validate: true,
+        autoProvision: true,
+      }) as InteractiveAuthorizationDefinition;
+
+      const first = await definition.getToken({
+        principal: PRINCIPAL,
+        connection: CONNECTION,
+      });
+      vi.setSystemTime(Date.now() + 6 * 60 * 1000);
+      const second = await definition.getToken({
+        principal: PRINCIPAL,
+        connection: CONNECTION,
+      });
+
+      expect(first.token).toBe('tok_by_id');
+      expect(second.token).toBe('tok_by_uid');
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        'https://api.vercel.com/v1/connect/token/mcp.example.com%2Fexpiring',
+        MANAGED_OAUTH_URL,
+        'https://api.vercel.com/v1/connect/token/scl_expiring',
+        'https://api.vercel.com/v1/connect/token/mcp.example.com%2Fexpiring',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('skips provisioning for opaque connector ids', async () => {
@@ -245,7 +816,7 @@ describe('connect() adapter provisioning', () => {
     );
 
     const definition = connect({
-      connector: 'linear',
+      connector: 'linear-not-enabled',
       autoProvision: true,
     }) as InteractiveAuthorizationDefinition;
 
@@ -258,7 +829,7 @@ describe('connect() adapter provisioning', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe(
-      'https://api.vercel.com/v1/connect/token/linear'
+      'https://api.vercel.com/v1/connect/token/linear-not-enabled'
     );
   });
 
@@ -315,6 +886,39 @@ describe('connect() adapter evict', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps tokens for different Vercel credentials apart and evicts only its own', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonTokenResponse('tok_team_a'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_team_b'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_team_a_fresh'));
+    type EvictableDefinition = InteractiveAuthorizationDefinition & {
+      readonly evict: (opts: {
+        readonly principal: ConnectionPrincipal;
+        readonly connection?: EveConnectionAuthorizationContext;
+      }) => Promise<void>;
+    };
+    const teamA = connect({
+      connector: 'oauth/connection-auth-evict-teams',
+      autoProvision: false,
+      connectOptions: { vercelToken: 'team_a_oidc' },
+    }) as EvictableDefinition;
+    const teamB = connect({
+      connector: 'oauth/connection-auth-evict-teams',
+      autoProvision: false,
+      connectOptions: { vercelToken: 'team_b_oidc' },
+    }) as EvictableDefinition;
+    const args = { principal: PRINCIPAL, connection: CONNECTION };
+
+    expect((await teamA.getToken(args)).token).toBe('tok_team_a');
+    expect((await teamB.getToken(args)).token).toBe('tok_team_b');
+
+    await teamA.evict(args);
+
+    expect((await teamA.getToken(args)).token).toBe('tok_team_a_fresh');
+    expect((await teamB.getToken(args)).token).toBe('tok_team_b');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('purges the connector token cache so the next getToken re-fetches', async () => {
     fetchMock
       .mockResolvedValueOnce(jsonTokenResponse('tok_stale'))
@@ -350,6 +954,195 @@ describe('connect() adapter evict', () => {
     expect(cached.token).toBe('tok_stale');
     expect(refetched.token).toBe('tok_fresh');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('evicts and revokes the provisioned connector id', async () => {
+    const connector = 'mcp.example.com/evict-provisioned';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, 'scl_evict_me'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_stale', connector))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_fresh', connector))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+
+    const definition = connect({
+      connector,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition & {
+      readonly evict: (opts: {
+        readonly principal: ConnectionPrincipal;
+        readonly connection?: EveConnectionAuthorizationContext;
+        readonly revoke?: boolean;
+      }) => Promise<void>;
+    };
+
+    const first = await definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+    await definition.evict({ principal: PRINCIPAL, connection: CONNECTION });
+    const refetched = await definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+    await definition.evict({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+      revoke: true,
+    });
+
+    expect(first.token).toBe('tok_stale');
+    expect(refetched.token).toBe('tok_fresh');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.vercel.com/v1/connect/token/mcp.example.com%2Fevict-provisioned',
+      'https://api.vercel.com/v1/connect/connectors/managed/oauth',
+      'https://api.vercel.com/v1/connect/token/scl_evict_me',
+      'https://api.vercel.com/v1/connect/token/scl_evict_me',
+      'https://api.vercel.com/v1/connect/connectors/scl_evict_me/tokens',
+    ]);
+  });
+
+  it('evicts a provisioned token from a separate definition', async () => {
+    const connector = 'mcp.example.com/evict-elsewhere';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, 'scl_elsewhere'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_stale', connector))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_fresh', connector));
+
+    const provisioner = connect({
+      connector,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition;
+    const evictor = connect({ connector, autoProvision: true });
+
+    const first = await provisioner.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+    await evictor.evict({ principal: PRINCIPAL });
+    const refetched = await provisioner.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+
+    expect(first.token).toBe('tok_stale');
+    expect(refetched.token).toBe('tok_fresh');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.vercel.com/v1/connect/token/mcp.example.com%2Fevict-elsewhere',
+      MANAGED_OAUTH_URL,
+      'https://api.vercel.com/v1/connect/token/scl_elsewhere',
+      'https://api.vercel.com/v1/connect/token/scl_elsewhere',
+    ]);
+  });
+
+  it('revokes the provisioned connector id without a connection', async () => {
+    const connector = 'mcp.example.com/revoke-without-connection';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(
+        jsonProvisionResponse(connector, 'scl_revoke_no_connection')
+      )
+      .mockResolvedValueOnce(jsonTokenResponse('tok_provisioned', connector))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+
+    const definition = connect({
+      connector,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition & {
+      readonly evict: (opts: {
+        readonly principal: ConnectionPrincipal;
+        readonly revoke?: boolean;
+      }) => Promise<void>;
+    };
+
+    await definition.getToken({ principal: PRINCIPAL, connection: CONNECTION });
+    await definition.evict({ principal: PRINCIPAL, revoke: true });
+
+    expect(fetchMock.mock.calls[3][0]).toBe(
+      'https://api.vercel.com/v1/connect/connectors/scl_revoke_no_connection/tokens'
+    );
+  });
+
+  it('revokes by UID without a connection when provisioned ids are ambiguous', async () => {
+    const connector = 'mcp.example.com/revoke-ambiguous';
+    const otherConnection = { url: 'https://mcp.example.com/other' };
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(
+        jsonProvisionResponse(connector, 'scl_ambiguous_a')
+      )
+      .mockResolvedValueOnce(jsonTokenResponse('tok_a', connector))
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(
+        jsonProvisionResponse(connector, 'scl_ambiguous_b')
+      )
+      .mockResolvedValueOnce(jsonTokenResponse('tok_b', connector))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+
+    const definition = connect({
+      connector,
+      validate: true,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition & {
+      readonly evict: (opts: {
+        readonly principal: ConnectionPrincipal;
+        readonly revoke?: boolean;
+      }) => Promise<void>;
+    };
+
+    await definition.getToken({ principal: PRINCIPAL, connection: CONNECTION });
+    await definition.getToken({
+      principal: PRINCIPAL,
+      connection: otherConnection,
+    });
+    await definition.evict({ principal: PRINCIPAL, revoke: true });
+
+    expect(fetchMock.mock.calls[6][0]).toBe(
+      'https://api.vercel.com/v1/connect/connectors/mcp.example.com%2Frevoke-ambiguous/tokens'
+    );
+  });
+
+  it('revokes by UID when autoProvision is off even if another definition provisioned', async () => {
+    const connector = 'mcp.example.com/revoke-opted-out';
+    fetchMock
+      .mockResolvedValueOnce(jsonMissingConnectorResponse())
+      .mockResolvedValueOnce(jsonProvisionResponse(connector, 'scl_other_def'))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_other', connector))
+      .mockResolvedValueOnce(jsonTokenResponse('tok_opted_out', connector))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+
+    const provisioner = connect({
+      connector,
+      autoProvision: true,
+    }) as InteractiveAuthorizationDefinition;
+    const optedOut = connect({
+      connector,
+      validate: true,
+      autoProvision: false,
+    }) as InteractiveAuthorizationDefinition & {
+      readonly evict: (opts: {
+        readonly principal: ConnectionPrincipal;
+        readonly connection?: EveConnectionAuthorizationContext;
+        readonly revoke?: boolean;
+      }) => Promise<void>;
+    };
+
+    await provisioner.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+    await optedOut.getToken({ principal: PRINCIPAL, connection: CONNECTION });
+    await optedOut.evict({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+      revoke: true,
+    });
+
+    expect(fetchMock.mock.calls.map(([url]) => url).slice(3)).toEqual([
+      'https://api.vercel.com/v1/connect/token/mcp.example.com%2Frevoke-opted-out',
+      'https://api.vercel.com/v1/connect/connectors/mcp.example.com%2Frevoke-opted-out/tokens',
+    ]);
   });
 
   it('tears the grant down at Connect when called with revoke:true', async () => {
@@ -438,6 +1231,98 @@ describe('connect() adapter evict', () => {
     expect(before.token).toBe('tok_before');
     expect(after.token).toBe('tok_after');
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('connect() adapter cached token errors', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.mocked(getVercelOidcToken).mockResolvedValue('oidc_token');
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('completeAuthorization asks Connect again instead of serving an error cached before the consent', async () => {
+    const connector = 'oauth/complete-after-cached-error';
+    fetchMock
+      .mockResolvedValueOnce(jsonUserAuthorizationRequiredResponse())
+      .mockResolvedValueOnce(jsonTokenResponse('tok_after_consent', connector));
+
+    const definition = connect(connector) as InteractiveAuthorizationDefinition;
+
+    await expect(
+      definition.getToken({ principal: PRINCIPAL, connection: CONNECTION })
+    ).rejects.toMatchObject({ name: 'ConnectionAuthorizationRequiredError' });
+    // A second getToken in the consent window gets the cached error.
+    await expect(
+      definition.getToken({ principal: PRINCIPAL, connection: CONNECTION })
+    ).rejects.toMatchObject({ name: 'ConnectionAuthorizationRequiredError' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const result = await definition.completeAuthorization({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+
+    expect(result.token).toBe('tok_after_consent');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('completeAuthorization asks Connect again during the wait after HTTP 429', async () => {
+    const connector = 'oauth/complete-after-rate-limit';
+    fetchMock
+      .mockResolvedValueOnce(jsonRateLimitedResponse())
+      .mockResolvedValueOnce(
+        jsonTokenResponse('tok_after_rate_limit', connector)
+      );
+
+    const definition = connect(connector) as InteractiveAuthorizationDefinition;
+
+    await expect(
+      definition.getToken({ principal: PRINCIPAL, connection: CONNECTION })
+    ).rejects.toMatchObject({ status: 429, code: 'rate_limited' });
+    // A second getToken in the wait gets the cached error.
+    await expect(
+      definition.getToken({ principal: PRINCIPAL, connection: CONNECTION })
+    ).rejects.toMatchObject({ status: 429, code: 'rate_limited' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const result = await definition.completeAuthorization({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+
+    expect(result.token).toBe('tok_after_rate_limit');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('validate: true asks Connect on each getToken, also during the wait after HTTP 429', async () => {
+    const connector = 'oauth/validate-during-rate-limit';
+    fetchMock
+      .mockResolvedValueOnce(jsonRateLimitedResponse())
+      .mockResolvedValueOnce(jsonTokenResponse('tok_validated', connector));
+
+    const definition = connect({
+      connector,
+      validate: true,
+    }) as InteractiveAuthorizationDefinition;
+
+    await expect(
+      definition.getToken({ principal: PRINCIPAL, connection: CONNECTION })
+    ).rejects.toMatchObject({ status: 429, code: 'rate_limited' });
+    const result = await definition.getToken({
+      principal: PRINCIPAL,
+      connection: CONNECTION,
+    });
+
+    expect(result.token).toBe('tok_validated');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -819,14 +1704,112 @@ function jsonTokenResponse(
   );
 }
 
-function jsonProvisionResponse(uid: string): Response {
+const MANAGED_OAUTH_URL =
+  'https://api.vercel.com/v1/connect/connectors/managed/oauth';
+
+function provisionCalls(fetchMock: ReturnType<typeof vi.fn>): number {
+  return fetchMock.mock.calls.filter(([url]) => url === MANAGED_OAUTH_URL)
+    .length;
+}
+
+function deferredResponse(): {
+  readonly promise: Promise<Response>;
+  readonly resolve: (response: Response) => void;
+} {
+  let resolve: (response: Response) => void = () => {};
+  const promise = new Promise<Response>(settle => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+function jsonProvisionResponse(uid: string, id = 'scl_provisioned'): Response {
   return new Response(
     JSON.stringify({
-      id: 'scl_provisioned',
+      id,
       uid,
       type: 'oauth',
     }),
     { status: 201, headers: { 'Content-Type': 'application/json' } }
+  );
+}
+
+function jsonProjectUidUnavailableResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      error: {
+        code: 'project_uid_unavailable',
+        message: 'Project-local connector UIDs are not available.',
+      },
+    }),
+    { status: 404, headers: { 'Content-Type': 'application/json' } }
+  );
+}
+
+function jsonProjectUidForbiddenResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      error: {
+        code: 'forbidden',
+        message: '"projectUid" is not allowed for OIDC deployment tokens.',
+      },
+    }),
+    { status: 403, headers: { 'Content-Type': 'application/json' } }
+  );
+}
+
+function jsonProjectUidNoProjectResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      error: {
+        code: 'bad_request',
+        message: '"projectUid" requires "projectId".',
+      },
+    }),
+    { status: 400, headers: { 'Content-Type': 'application/json' } }
+  );
+}
+
+function jsonSetupRequiredResponse(
+  reason: string,
+  connectorId?: string
+): Response {
+  return new Response(
+    JSON.stringify({
+      error: {
+        code: 'connector_setup_required',
+        message:
+          'This connector is not enabled for this project environment. Enable it in the project settings.',
+        reason,
+        retryable: false,
+        ...(connectorId ? { connectorId } : {}),
+      },
+    }),
+    { status: 409, headers: { 'Content-Type': 'application/json' } }
+  );
+}
+
+function jsonRateLimitedResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      error: { code: 'rate_limited', message: 'Too many requests' },
+    }),
+    {
+      status: 429,
+      headers: { 'Content-Type': 'application/json', 'Retry-After': '60' },
+    }
+  );
+}
+
+function jsonUserAuthorizationRequiredResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      error: {
+        code: 'user_authorization_required',
+        message: 'User authorization is required',
+      },
+    }),
+    { status: 403, headers: { 'Content-Type': 'application/json' } }
   );
 }
 

@@ -26,19 +26,20 @@ export const pipfileSourceSchema = z.object({
 
 export const pipfileLikeSchema = z
   .record(
+    z.string(),
     z.union([
-      z.record(pipfileDependencySchema),
+      z.record(z.string(), pipfileDependencySchema),
       z.array(pipfileSourceSchema),
-      z.record(z.string()),
+      z.record(z.string(), z.string()),
       z.undefined(),
     ])
   )
   .and(
     z.object({
-      packages: z.record(pipfileDependencySchema).optional(),
-      'dev-packages': z.record(pipfileDependencySchema).optional(),
+      packages: z.record(z.string(), pipfileDependencySchema).optional(),
+      'dev-packages': z.record(z.string(), pipfileDependencySchema).optional(),
       source: z.array(pipfileSourceSchema).optional(),
-      scripts: z.record(z.string()).optional(),
+      scripts: z.record(z.string(), z.string()).optional(),
     })
   );
 
@@ -60,16 +61,17 @@ export const pipfileLockMetaSchema = z.object({
 
 export const pipfileLockLikeSchema = z
   .record(
+    z.string(),
     z.union([
       pipfileLockMetaSchema,
-      z.record(pipfileDependencyDetailSchema),
+      z.record(z.string(), pipfileDependencyDetailSchema),
       z.undefined(),
     ])
   )
   .and(
     z.object({
       _meta: pipfileLockMetaSchema.optional(),
-      default: z.record(pipfileDependencyDetailSchema).optional(),
-      develop: z.record(pipfileDependencyDetailSchema).optional(),
+      default: z.record(z.string(), pipfileDependencyDetailSchema).optional(),
+      develop: z.record(z.string(), pipfileDependencyDetailSchema).optional(),
     })
   );

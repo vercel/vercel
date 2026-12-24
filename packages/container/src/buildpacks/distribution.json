@@ -1,25 +1,41 @@
 {
-  "$comment": "Pinned lifecycle and buildpack archives",
+  "$comment": "Pinned lifecycle and buildpack archives, and buildpack images",
   "baseUrl": "https://lwnhvkbwb2b5igkl.public.blob.vercel-storage.com",
   "lifecycle": {
-    "version": "0.21.18",
-    "sha256": "45e4ac394fe8194b909002571c25479dcb39f2ecabecad4105621369c279c78e"
+    "version": "0.21.30",
+    "sha256": "16f11d82382e312222f593b689c5e4296c40667a23503b95b68529ab55a57360"
   },
   "buildpacks": {
     "ruby": {
       "id": "vercel/ruby",
-      "version": "0.3.2",
-      "sha256": "c0e8439800b9354f24028168869315e714650275ecdd4a8a85bd4e7659890a64"
+      "version": "0.4.0",
+      "sha256": "78c155cf5df2e7693e156e7ea981525a4716b4f40d46c6f3114ebd621d226244"
     },
     "go": {
       "id": "vercel/go",
-      "version": "0.3.0",
-      "sha256": "748ac1fad8164467dfee92face04b2d5bf2942d8762624625f473fb41bfa2bdb"
+      "version": "0.4.0",
+      "sha256": "b26528a6f6cd5bd3065e96b4aa13990dde178fec734bff0491773e076f29754a"
     },
     "rust": {
       "id": "vercel/rust",
-      "version": "0.3.0",
-      "sha256": "624fd0cddecd31197eef634342d3ea0e77ce0d5d8e10bbb582aa143edc88ca3e"
+      "version": "0.5.0",
+      "sha256": "f0f038437829d45077c8ad31060cd2274b80c3c55acfbe00ca937ea7dddfad5c"
+    },
+    "prebuilt-static": {
+      "id": "vercel/prebuilt-static",
+      "version": "0.1.0",
+      "sha256": "edcc2674706ce7fdc69a2cedfa4aaba4743ede3bc930fffe5cdb9d4b1a53e81a"
+    }
+  },
+  "images": {
+    "registry": "vcr.vercel.com/vercel/buildpacks",
+    "tag": "98820ec-16-11-2026",
+    "digests": {
+      "go-build": "sha256:c2f54d95d989e32f18a832e76764746aade4bec309c9ff37f88e15318861fa98",
+      "go-build-static": "sha256:a957e79300c3be3131b6d2a3a84daf87ba3da7e368efff23d70909b79bebb50d",
+      "rust-build": "sha256:88b1246b2b19c51d143ce97805b0c071859e84c29f4117508b20b12d03eb7358",
+      "run": "sha256:d38ee165eca54695d356e3784e5a3aced284528bba3b9f791acee8c094e4b2e7",
+      "run-static": "sha256:4df0ab716f051a036a8ccb3a3d8f97a4606aa3ec912ad5685acb2ee348b05a40"
     }
   }
 }

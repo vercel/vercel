@@ -1,7 +1,10 @@
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   getChunkedTests,
   getScriptTestPatterns,
   intoChunks,
+  intoStripedChunks,
   sortBySchedulePriority,
 } = require('./chunk-tests');
 
@@ -30,6 +33,16 @@ describe('it should create chunks correctly', () => {
       ['/second'],
       ['/third'],
     ]);
+  });
+
+  it('stripes items round-robin across chunks to avoid alphabetical clustering', () => {
+    const files = ['/a1', '/a2', '/b1', '/b2', '/c1'];
+    expect(intoStripedChunks(2, files)).toEqual([
+      ['/a1', '/b1', '/c1'],
+      ['/a2', '/b2'],
+    ]);
+    expect(intoStripedChunks(5, ['/a', '/b'])).toEqual([['/a'], ['/b']]);
+    expect(intoStripedChunks(3, [])).toEqual([]);
   });
 });
 
@@ -106,6 +119,21 @@ describe('getScriptTestPatterns', () => {
       )
     ).toEqual(['test/integration/']);
   });
+
+  it('reads filters from direct node vitest.mjs commands', () => {
+    expect(
+      getScriptTestPatterns(
+        {
+          scripts: {
+            'test-e2e':
+              'node node_modules/vitest/vitest.mjs run --config ../../vitest.e2e.config.mts test/integration-',
+          },
+        },
+        'test-e2e-artifacts',
+        'pnpm run test-e2e'
+      )
+    ).toEqual(['test/integration-*']);
+  });
 });
 
 describe('getChunkedTests', () => {
@@ -122,7 +150,7 @@ describe('getChunkedTests', () => {
     try {
       const chunks = await getChunkedTests();
 
-      expect(chunks).toHaveLength(5);
+      expect(chunks).toHaveLength(7);
       expect(
         chunks.every(
           chunk =>
@@ -131,12 +159,80 @@ describe('getChunkedTests', () => {
         )
       ).toBe(true);
       expect(chunks.map(chunk => chunk.testPaths)).toEqual([
-        ['--shard=1/5'],
-        ['--shard=2/5'],
-        ['--shard=3/5'],
-        ['--shard=4/5'],
-        ['--shard=5/5'],
+        ['--shard=1/7'],
+        ['--shard=2/7'],
+        ['--shard=3/7'],
+        ['--shard=4/7'],
+        ['--shard=5/7'],
+        ['--shard=6/7'],
+        ['--shard=7/7'],
       ]);
+    } finally {
+      delete process.env.TURBO_TASKS;
+    }
+  });
+
+  it('shards examples and package artifact E2E tasks via Vitest shards', async () => {
+    process.env.TURBO_TASKS = JSON.stringify([
+      {
+        package: 'examples',
+        directory: 'examples',
+        task: 'test-e2e-artifacts',
+        command: 'pnpm run test-e2e',
+      },
+      {
+        package: '@vercel/rust',
+        directory: 'packages/rust',
+        task: 'test-e2e-artifacts',
+        command: 'pnpm run test-e2e',
+      },
+    ]);
+
+    try {
+      const chunks = await getChunkedTests();
+      const exampleChunks = chunks.filter(c => c.packageName === 'examples');
+      const rustChunks = chunks.filter(c => c.packageName === '@vercel/rust');
+
+      expect(exampleChunks).toHaveLength(10);
+      expect(
+        exampleChunks.every(c => c.testScript === 'test-e2e-artifacts')
+      ).toBe(true);
+      expect(exampleChunks[0].testPaths).toEqual(['--shard=1/10']);
+
+      expect(rustChunks).toHaveLength(2);
+      expect(rustChunks.map(c => c.testPaths)).toEqual([
+        ['--shard=1/2'],
+        ['--shard=2/2'],
+      ]);
+    } finally {
+      delete process.env.TURBO_TASKS;
+    }
+  });
+
+  it('gives each CLI dev test file its own chunk', async () => {
+    process.env.TURBO_TASKS = JSON.stringify([
+      {
+        package: '@vercel-internals/cli-core',
+        directory: 'internals/cli-core',
+        task: 'test-dev-artifacts',
+        command: 'pnpm run test-dev',
+      },
+    ]);
+
+    try {
+      const chunks = await getChunkedTests();
+      const devTestFiles = fs
+        .readdirSync(path.join(__dirname, '../internals/cli-core/test/dev'))
+        .filter(file => file.endsWith('.test.ts'));
+
+      expect(devTestFiles.length).toBeGreaterThan(0);
+      for (const runner of ['ubuntu-latest', 'macos-15']) {
+        const runnerChunks = chunks.filter(chunk => chunk.runner === runner);
+        expect(runnerChunks).toHaveLength(devTestFiles.length);
+        expect(runnerChunks.every(chunk => chunk.testPaths.length === 1)).toBe(
+          true
+        );
+      }
     } finally {
       delete process.env.TURBO_TASKS;
     }
@@ -213,8 +309,8 @@ describe('getChunkedTests', () => {
   it('schedules the CLI build integration lane on the CLI unit matrix', async () => {
     process.env.TURBO_TASKS = JSON.stringify([
       {
-        package: 'vercel',
-        directory: 'packages/cli',
+        package: '@vercel-internals/cli-core',
+        directory: 'internals/cli-core',
         task: 'test-build-integration',
         command: 'node scripts/test.mjs --run test/build-integration/',
       },
@@ -222,24 +318,57 @@ describe('getChunkedTests', () => {
 
     try {
       const chunks = await getChunkedTests();
+      const buildIntegrationFiles = fs
+        .readdirSync(
+          path.join(__dirname, '../internals/cli-core/test/build-integration')
+        )
+        .filter(file => file.endsWith('.test.ts'))
+        .map(file => `test/build-integration/${file}`)
+        .sort();
 
-      expect(chunks).toHaveLength(18);
+      const windowsChunks = chunks.filter(
+        chunk => chunk.runner === 'windows-latest'
+      );
+      const macChunks = chunks.filter(chunk => chunk.runner === 'macos-15');
+      const otherChunks = chunks.filter(
+        chunk =>
+          chunk.runner !== 'windows-latest' && chunk.runner !== 'macos-15'
+      );
+      const windowsChunkCount = Math.min(4, buildIntegrationFiles.length);
+
+      // Linux (node 22 and 24): one file per job.
+      expect(otherChunks).toHaveLength(buildIntegrationFiles.length * 2);
+      // macOS (node 24): every file in one job.
+      expect(macChunks).toHaveLength(1);
+      expect(macChunks[0].nodeVersion).toBe('24');
+      expect([...macChunks[0].testPaths].sort()).toEqual(buildIntegrationFiles);
+      // Windows (node 22 and 24): at most 4 jobs per Node version.
+      expect(windowsChunks).toHaveLength(windowsChunkCount * 2);
       expect(
         chunks.every(
           chunk =>
-            chunk.packageName === 'vercel' &&
+            chunk.packageName === '@vercel-internals/cli-core' &&
             chunk.scriptName === 'test-build-integration' &&
-            chunk.testScript === 'test' &&
-            chunk.testPaths.length === 1
+            chunk.testScript === 'test'
         )
       ).toBe(true);
+      expect(otherChunks.every(chunk => chunk.testPaths.length === 1)).toBe(
+        true
+      );
       expect(
-        [...new Set(chunks.map(chunk => chunk.testPaths[0]))].sort()
-      ).toEqual([
-        'test/build-integration/index.test.ts',
-        'test/build-integration/monorepo.test.ts',
-        'test/build-integration/parallel.test.ts',
-      ]);
+        [...new Set(otherChunks.map(chunk => chunk.testPaths[0]))].sort()
+      ).toEqual(buildIntegrationFiles);
+      for (const nodeVersion of ['22', '24']) {
+        const cells = windowsChunks.filter(
+          chunk => chunk.nodeVersion === nodeVersion
+        );
+        expect(cells.map(chunk => chunk.allChunksLength)).toEqual(
+          cells.map(() => windowsChunkCount)
+        );
+        expect(cells.flatMap(chunk => chunk.testPaths).sort()).toEqual(
+          buildIntegrationFiles
+        );
+      }
       expect(
         [
           ...new Set(
@@ -248,7 +377,6 @@ describe('getChunkedTests', () => {
         ].sort()
       ).toEqual([
         'macos-15/24',
-        'ubuntu-latest/20',
         'ubuntu-latest/22',
         'ubuntu-latest/24',
         'windows-latest/22',
@@ -269,13 +397,13 @@ describe('sortBySchedulePriority', () => {
       label: 'node',
     },
     {
-      packageName: 'vercel',
+      packageName: '@vercel-internals/cli-core',
       scriptName: 'test-e2e',
       runner: 'ubuntu-latest',
       label: 'cli-e2e',
     },
     {
-      packageName: 'vercel',
+      packageName: '@vercel-internals/cli-core',
       scriptName: 'test-unit',
       runner: 'ubuntu-latest',
       label: 'cli-linux',
@@ -287,7 +415,7 @@ describe('sortBySchedulePriority', () => {
       label: 'next-windows',
     },
     {
-      packageName: 'vercel',
+      packageName: '@vercel-internals/cli-core',
       scriptName: 'test-unit',
       runner: 'windows-latest',
       label: 'cli-windows',

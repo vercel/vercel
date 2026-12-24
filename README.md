@@ -25,27 +25,24 @@ Vercel’s AI Cloud is a unified platform for building modern applications, givi
 
 Get started by [importing a project](https://vercel.com/new), [choosing a template](https://vercel.com/templates), or using the [Vercel CLI](https://vercel.com/docs/cli). Then, `git push` to deploy.
 
-## Native CLI binaries
+## Install Vercel CLI
 
-The standard npm installation remains unchanged:
-
-```bash
-npm i -g vercel
-```
-
-Native CLI binaries are distributed separately and do not affect the `vercel` npm package. To opt into the native binary and replace existing global `vercel` and `vc` commands, install the native package explicitly:
+On macOS and Linux (x64 or arm64), use the standalone installer to install Vercel CLI or switch from a package manager. The installer needs Bash, curl, and tar. It downloads the latest release independently of your package manager and its minimum release age.
 
 ```bash
-npm i -g @vercel/vc-native --force
+curl -fsSL https://vercel.com/setup.sh | bash
 ```
 
-The `--force` flag allows npm to replace existing global `vercel` and `vc` bin links. Users who do not install `@vercel/vc-native` continue using the regular Node.js-based CLI from `npm i -g vercel`.
-
-Platform-specific packages are also available for direct installation when a specific binary is needed:
+Open a new terminal. Check the version and confirm that `installationType` is `"installer"`.
 
 ```bash
-npm i -g @vercel/vc-native-darwin-x64 --force
+vercel --version
+vercel upgrade --dry-run --json
 ```
+
+If you use `vc`, check `vc upgrade --dry-run --json` too. If your shell still runs another copy, use `vercel doctor` to find the installations on `PATH`. Put the standalone installer's `bin` directory first. Run `vercel upgrade` for future updates.
+
+On Windows or if you prefer npm, use `npm i -g vercel@latest` with Node.js 22 or later.
 
 ## Documentation
 
@@ -81,10 +78,10 @@ Make sure all the tests pass before making changes.
 
 #### Running Vercel CLI Changes
 
-You can use `pnpm vercel` from the `cli` package to invoke Vercel CLI with local changes:
+You can use `pnpm vercel` from the CLI source package to invoke Vercel CLI with local changes:
 
 ```bash
-cd ./packages/cli
+cd ./internals/cli-core
 pnpm vercel <cli-commands...>
 ```
 
@@ -209,7 +206,7 @@ Sometimes you want to test changes to a Builder against an existing project, may
 4. Move the resulting tarball to a directory
 5. Run `vercel <directory>` to upload the tarball file and get a URL. Remember to append `/<tarball name>` to then end of your URL
 6. Edit any existing `vercel.json` project and replace `use` with the URL
-7. Run `vercel` or `vercel dev` to deploy with the experimental Builder
+7. Run `vercel deploy` or `vercel dev` to deploy with the experimental Builder
 
 **Note:** You will need to turn off vercel authentication in settings -> deployment protection so the builder can be downloaded
 

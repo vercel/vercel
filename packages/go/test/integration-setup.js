@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { intoChunks } = require('../../../utils/chunk-tests');
+const { intoStripedChunks } = require('../../../utils/chunk-tests');
 
 const {
   testDeployment,
@@ -13,7 +13,7 @@ module.exports = function setupTests(groupIndex) {
   let fixtures = fs.readdirSync(fixturesPath).sort();
 
   if (typeof groupIndex !== 'undefined') {
-    fixtures = intoChunks(1, 2, fixtures)[groupIndex - 1];
+    fixtures = intoStripedChunks(5, fixtures)[groupIndex - 1];
 
     console.log('testing group', groupIndex, fixtures);
   }

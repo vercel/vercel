@@ -1,5 +1,92 @@
 # @vercel/oidc
 
+## 6.0.1
+
+### Patch Changes
+
+- b4a6492: Reject project IDs from `.vercel/project.json` or `refreshToken({ project })` that are not a single safe name, such as `prj_abc` or `my-app`, before reading or writing the OIDC token cache, so a project ID cannot point the cache at a file outside its directory.
+
+## 6.0.0
+
+### Major Changes
+
+- 9e9c9e6: Set the Vercel CLI and monorepo minimum to Node.js 22 and align the workspace with Node.js 22 types. If a package now requires Node.js 22, upgrade Node before installing its next major release.
+
+### Patch Changes
+
+- Updated dependencies [9e9c9e6]
+  - @vercel/cli-config@0.5.1
+  - @vercel/cli-exec@2.0.0
+
+## 5.1.0
+
+### Minor Changes
+
+- c17a688: Add `createVercelAppTokenProvider`, which gets a short-lived Vercel App token with the OIDC token of a workload that runs outside Vercel or with the client secret of the Vercel App, `createVercelAppAuthHeaders`, which builds the auth headers of a Vercel API request with that token, and `oidcTokenFromFile`, which reads that OIDC token from a file.
+
+## 5.0.2
+
+### Patch Changes
+
+- 789ee22: Export `exchangeVercelOidcToken` from the browser entry, keep the stored refresh token when a token refresh response has none, and stop publishing compiled test files.
+- Updated dependencies [60a8a28]
+  - @vercel/cli-config@0.5.0
+
+## 5.0.1
+
+### Patch Changes
+
+- c8d09ae: `@vercel/cli-exec` gains a `localBin: false` option that ignores project-local Vercel CLI installations and the `PATH` entries a checkout could supply: entries inside the project, any `node_modules/.bin` directory, and relative entries. OIDC token refresh through the CLI (keyring storage or DPoP) no longer runs a Vercel CLI from the current project and needs one on `PATH` outside it.
+- Updated dependencies [c8d09ae]
+  - @vercel/cli-exec@1.1.0
+
+## 5.0.0
+
+### Major Changes
+
+- 73e3c99: Move `verifyVercelOidcToken` from `@vercel/oidc` to the new `@vercel/oidc-verify` package, so `@vercel/oidc` no longer depends on `jose`. Import `verifyVercelOidcToken` from `@vercel/oidc-verify` instead.
+
+## 4.0.9
+
+### Patch Changes
+
+- Updated dependencies [53e288c]
+- Updated dependencies [e0f6b91]
+  - @vercel/cli-config@0.4.0
+
+## 4.0.8
+
+### Patch Changes
+
+- Updated dependencies [2998e1c]
+  - @vercel/cli-config@0.3.8
+
+## 4.0.7
+
+### Patch Changes
+
+- Updated dependencies [1942e01]
+  - @vercel/cli-config@0.3.7
+
+## 4.0.6
+
+### Patch Changes
+
+- Updated dependencies [a07e547]
+  - @vercel/cli-config@0.3.6
+
+## 4.0.5
+
+### Patch Changes
+
+- dc2c86d: With a DPoP login (`__VERCEL_FF_DPOP=1`), refresh the OIDC token with `vercel project token`, which signs the request, instead of sending the CLI's token as `Bearer`.
+- dc2c86d: Refuse to refresh the OIDC token through `vercel project token` when the project or team ID from `.vercel/project.json` is not a valid ID or name, so a value such as `--api=...` can't be read by the CLI as an option.
+- Updated dependencies [dc2c86d]
+- Updated dependencies [dc2c86d]
+- Updated dependencies [dc2c86d]
+- Updated dependencies [dc2c86d]
+  - @vercel/cli-config@0.3.5
+
 ## 4.0.4
 
 ### Patch Changes

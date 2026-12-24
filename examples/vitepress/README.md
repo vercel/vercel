@@ -45,5 +45,5 @@ $ yarn build
 Deploy your VitePress application to Vercel
 
 ```bash
-$ vercel
+$ vercel deploy
 ```

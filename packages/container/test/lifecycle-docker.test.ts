@@ -13,14 +13,26 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LifecycleRegistryBuildParams } from '../src/buildpacks/lifecycle/lifecycle';
+import type { LifecycleBuildParams } from '../src/buildpacks/lifecycle/lifecycle';
 import {
-  buildAndPushWithLifecycleDocker,
+  buildWithLifecycleDocker,
   localBuildImageDockerfile,
   localBuildImageTag,
 } from '../src/buildpacks/lifecycle/docker';
 import type { BuildpackRuntime } from '../src/buildpacks/registry';
+import {
+  BUILDPACK_IMAGE_REGISTRY,
+  BUILDPACK_IMAGES,
+} from '../src/buildpacks/distribution';
 import { TARGET_PLATFORM } from '../src/engines/types';
+import {
+  layoutRefPath,
+  OCI_CONFIG_MEDIA_TYPE,
+  OCI_MANIFEST_MEDIA_TYPE,
+  sha256Digest,
+  verifyOciLayout,
+} from '../src/oci-layout/layout';
+import { writeValidLayout } from './oci-layout-fixture';
 
 const { runMock, fetchDistributionMock, rmSyncMock, debugMock } = vi.hoisted(
   () => ({
@@ -84,9 +96,31 @@ const buildpack: BuildpackRuntime = {
   }),
 };
 
+describe('Local build image user setup', () => {
+  it.each([
+    buildImage,
+    BUILDPACK_IMAGES.goBuild,
+    BUILDPACK_IMAGES.goBuildStatic,
+    BUILDPACK_IMAGES.rustBuild,
+  ])('reuses a preconfigured cnb user or creates one for %s', image => {
+    const dockerfile = localBuildImageDockerfile(image);
+    expect(dockerfile).toContain(`FROM ${image}\nUSER 0:0\n`);
+    expect(dockerfile).toContain(
+      'RUN if ! id cnb >/dev/null 2>&1; then groupadd --gid 1001 cnb ' +
+        '&& useradd --create-home --uid 1001 --gid 1001 cnb; fi '
+    );
+    expect(dockerfile).toContain(
+      '&& test "$(id -u cnb):$(id -g cnb)" = "1001:1001"'
+    );
+    expect(dockerfile).toContain('&& chown -R 1001:1001');
+    expect(dockerfile).toMatch(/\nUSER 1001:1001\n$/);
+  });
+});
+
 describe('Docker lifecycle storage', () => {
+  const imageRef = 'registry.example.com/project/app:build';
   let testDir: string;
-  let params: LifecycleRegistryBuildParams;
+  let params: LifecycleBuildParams;
   let report: string;
   let imageIds: (string | undefined)[];
   let failCommand: ((args: string[]) => boolean) | undefined;
@@ -110,7 +144,7 @@ describe('Docker lifecycle storage', () => {
     params = {
       workPath,
       image: { version: '3.4.9', buildImage, runImage: buildImage },
-      imageRef: 'registry.example.com/project/app:build',
+      output: { kind: 'registry', imageRef },
       credentials: {
         registry: 'registry.example.com',
         username: 'test-user',
@@ -184,13 +218,10 @@ describe('Docker lifecycle storage', () => {
     const sourceStat = statSync(join(params.workPath, 'app.rb'));
     const workspaceStat = statSync(params.workPath);
     const symlinkTarget = readlinkSync(join(params.workPath, 'system-link'));
-    const result = await buildAndPushWithLifecycleDocker(buildpack, params);
+    const result = await buildWithLifecycleDocker(buildpack, params);
     expect(result).toEqual({
-      imageRef: params.imageRef,
+      kind: 'registry',
       digest,
-      buildImage,
-      runImage: buildImage,
-      runtimeVersion: params.image.version,
     });
 
     const calls = runMock.mock.calls;
@@ -273,6 +304,10 @@ describe('Docker lifecycle storage', () => {
         'CNB_PLATFORM_API=0.15',
         '--env',
         'CNB_REGISTRY_AUTH',
+        '--env',
+        'CNB_REGISTRY_AUTH_KEYCHAIN_SKIP_AMAZON=true',
+        '--env',
+        'CNB_REGISTRY_AUTH_KEYCHAIN_SKIP_AZURE=true',
         '--volumes-from',
         initName,
         '--entrypoint',
@@ -283,7 +318,7 @@ describe('Docker lifecycle storage', () => {
         '-skip-restore',
         `-run-image=${buildImage}`,
         '-report=/platform-output/report.toml',
-        params.imageRef,
+        imageRef,
       ],
       ['start', '--attach', creatorName],
       [
@@ -349,7 +384,7 @@ describe('Docker lifecycle storage', () => {
   });
 
   it("passes the platform's entrypoint and command, never the project's", async () => {
-    await buildAndPushWithLifecycleDocker(buildpack, {
+    await buildWithLifecycleDocker(buildpack, {
       ...params,
       entrypoint: 'cmd/worker',
       command: ['worker', '--queue=emails'],
@@ -361,6 +396,20 @@ describe('Docker lifecycle storage', () => {
         VERCEL_ENTRYPOINT: 'cmd/worker',
         VERCEL_COMMAND: '["worker","--queue=emails"]',
       },
+    ]);
+  });
+
+  it('passes the configured install and build commands', async () => {
+    await buildWithLifecycleDocker(buildpack, {
+      ...params,
+      installCommand: 'bundle install',
+      buildCommand: 'make',
+    });
+    expect(copiedEnv).toEqual([
+      expect.objectContaining({
+        VERCEL_INSTALL_COMMAND: 'bundle install',
+        VERCEL_BUILD_COMMAND: 'make',
+      }),
     ]);
   });
 
@@ -383,9 +432,9 @@ describe('Docker lifecycle storage', () => {
         exitCode: 51,
       });
     }
-    await expect(
-      buildAndPushWithLifecycleDocker(buildpack, params)
-    ).rejects.toThrow(commandError.message);
+    await expect(buildWithLifecycleDocker(buildpack, params)).rejects.toThrow(
+      commandError.message
+    );
 
     const commands = runMock.mock.calls.map(([, args]) => args);
     expect(commands).toHaveLength(failedIndex + 1 + containerCount);
@@ -413,9 +462,9 @@ describe('Docker lifecycle storage', () => {
     `ruby@${buildImageId}`,
   ])('rejects an invalid build image ID before creating containers: %s', async imageId => {
     imageIds = [imageId];
-    await expect(
-      buildAndPushWithLifecycleDocker(buildpack, params)
-    ).rejects.toThrow('Docker build did not report a valid image ID.');
+    await expect(buildWithLifecycleDocker(buildpack, params)).rejects.toThrow(
+      'Docker build did not report a valid image ID.'
+    );
     expect(runMock).toHaveBeenCalledOnce();
     const [stageDir] = stageDirs;
     expect(existsSync(stageDir)).toBe(false);
@@ -423,9 +472,9 @@ describe('Docker lifecycle storage', () => {
 
   it('cleans up when Docker does not write the image ID file', async () => {
     imageIds = [undefined];
-    await expect(
-      buildAndPushWithLifecycleDocker(buildpack, params)
-    ).rejects.toThrow(/ENOENT.*build-image\.id/);
+    await expect(buildWithLifecycleDocker(buildpack, params)).rejects.toThrow(
+      /ENOENT.*build-image\.id/
+    );
     expect(runMock).toHaveBeenCalledOnce();
     const [stageDir] = stageDirs;
     expect(existsSync(stageDir)).toBe(false);
@@ -437,9 +486,9 @@ describe('Docker lifecycle storage', () => {
     '[image]\ndigest = "not-a-digest"\n',
   ])('cleans up after an invalid report: %s', async invalidReport => {
     report = invalidReport;
-    await expect(
-      buildAndPushWithLifecycleDocker(buildpack, params)
-    ).rejects.toThrow('lifecycle did not report a digest');
+    await expect(buildWithLifecycleDocker(buildpack, params)).rejects.toThrow(
+      'lifecycle did not report a digest'
+    );
     const commands = runMock.mock.calls.map(([, args]) => args);
     expect(commands.slice(-3).map(args => args[0])).toEqual(['cp', 'rm', 'rm']);
     const [stageDir] = stageDirs;
@@ -452,8 +501,8 @@ describe('Docker lifecycle storage', () => {
       throw new Error('host cleanup failed');
     });
     await expect(
-      buildAndPushWithLifecycleDocker(buildpack, params)
-    ).resolves.toMatchObject({ digest });
+      buildWithLifecycleDocker(buildpack, params)
+    ).resolves.toMatchObject({ kind: 'registry', digest });
     expect(runMock.mock.calls.slice(-2).map(([, args]) => args[0])).toEqual([
       'rm',
       'rm',
@@ -473,9 +522,7 @@ describe('Docker lifecycle storage', () => {
     rmSyncMock.mockImplementation(() => {
       throw new Error('host cleanup failed');
     });
-    await expect(
-      buildAndPushWithLifecycleDocker(buildpack, params)
-    ).rejects.toThrow(
+    await expect(buildWithLifecycleDocker(buildpack, params)).rejects.toThrow(
       /The lifecycle exited with code 51:[\s\S]*Underlying error: primary lifecycle failure/
     );
     expect(runMock.mock.calls.slice(-2).map(([, args]) => args[0])).toEqual([
@@ -489,8 +536,8 @@ describe('Docker lifecycle storage', () => {
     const otherImageId = `sha256:${'c'.repeat(64)}`;
     imageIds = [buildImageId, otherImageId];
     await Promise.all([
-      buildAndPushWithLifecycleDocker(buildpack, params),
-      buildAndPushWithLifecycleDocker(buildpack, params),
+      buildWithLifecycleDocker(buildpack, params),
+      buildWithLifecycleDocker(buildpack, params),
     ]);
     const commands = runMock.mock.calls.map(([, args]) => args);
     const names = commands
@@ -528,5 +575,360 @@ describe('Docker lifecycle storage', () => {
     for (const dir of stageDirs) {
       expect(existsSync(dir)).toBe(false);
     }
+  });
+
+  describe('OCI image layout export', () => {
+    const goBuildpack: BuildpackRuntime = {
+      runtime: 'go',
+      projectMarkers: ['go.mod'],
+      buildpacks: [],
+      resolveImage: async () => ({
+        version: '1.26.1',
+        buildImage: BUILDPACK_IMAGES.goBuildStatic,
+        runImage: BUILDPACK_IMAGES.runStatic,
+      }),
+    };
+
+    function buildRunImageFixture(repository: string) {
+      const registry = BUILDPACK_IMAGE_REGISTRY;
+      const layer = new TextEncoder().encode('run-layer');
+      const layerDigest = sha256Digest(layer);
+      const config = new TextEncoder().encode(
+        JSON.stringify({
+          os: 'linux',
+          architecture: 'amd64',
+          config: { Env: ['PATH=/usr/bin:/bin'] },
+          rootfs: { type: 'layers', diff_ids: [layerDigest] },
+        })
+      );
+      const configDigest = sha256Digest(config);
+      const manifest = new TextEncoder().encode(
+        JSON.stringify({
+          schemaVersion: 2,
+          mediaType: OCI_MANIFEST_MEDIA_TYPE,
+          config: {
+            mediaType: OCI_CONFIG_MEDIA_TYPE,
+            digest: configDigest,
+            size: config.byteLength,
+          },
+          layers: [
+            {
+              mediaType: 'application/vnd.oci.image.layer.v1.tar+gzip',
+              digest: layerDigest,
+              size: layer.byteLength,
+            },
+          ],
+        })
+      );
+      const manifestDigest = sha256Digest(manifest);
+      return {
+        imageRef: `${registry}/${repository}@${manifestDigest}`,
+        responses: new Map<string, Uint8Array>([
+          [
+            `https://${registry}/v2/${repository}/manifests/${manifestDigest}`,
+            manifest,
+          ],
+          [
+            `https://${registry}/v2/${repository}/blobs/${configDigest}`,
+            config,
+          ],
+          [`https://${registry}/v2/${repository}/blobs/${layerDigest}`, layer],
+        ]),
+      };
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('pulls the run image, mounts /layout, copies out the exported layout, and filters untrusted files', async () => {
+      vi.stubEnv('CNB_REGISTRY_AUTH', '{"leaked":"must-not-be-forwarded"}');
+      // `params.credentials.registry` is `registry.example.com`; the run image
+      // still pulls from `BUILDPACK_IMAGE_REGISTRY` (`vcr.vercel.com`).
+      const runFixture = buildRunImageFixture('vercel/buildpacks/run-static');
+      const fetchRequests: { url: string; auth?: string }[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation((url: string | URL, init?: RequestInit) => {
+          const href = String(url);
+          fetchRequests.push({
+            url: href,
+            auth: new Headers(init?.headers).get('authorization') ?? undefined,
+          });
+          const body = runFixture.responses.get(href);
+          return Promise.resolve(
+            body
+              ? new Response(body, { status: 200 })
+              : new Response('not found', { status: 404 })
+          );
+        })
+      );
+
+      let copiedRunImagePresent = false;
+      let exported:
+        | {
+            manifestDigest: string;
+            configDigest: string;
+            layerDigests: string[];
+          }
+        | undefined;
+      runMock.mockImplementation(async (cmd, args) => {
+        expect(cmd).toBe('docker');
+        if (args[0] === 'build') {
+          writeFileSync(
+            args[args.indexOf('--iidfile') + 1],
+            `${buildImageId}\n`
+          );
+        }
+        if (args[0] === 'cp' && args[2].endsWith(':/layout')) {
+          const layoutSource = args[1].slice(0, -'/.'.length);
+          const pulled = layoutRefPath(layoutSource, runFixture.imageRef);
+          copiedRunImagePresent = existsSync(join(pulled, 'index.json'));
+        }
+        if (
+          args[0] === 'cp' &&
+          args[1].endsWith(':/layout/localhost/app/build')
+        ) {
+          exported = writeValidLayout(args[2]);
+          writeFileSync(join(args[2], 'extra.txt'), 'untrusted');
+          writeFileSync(
+            join(args[2], 'blobs', 'sha256', '0'.repeat(64)),
+            'unreferenced'
+          );
+          if (process.platform !== 'win32') {
+            symlinkSync('/etc/passwd', join(args[2], 'leak'));
+          }
+        }
+        return { stdout: '', stderr: '' };
+      });
+
+      const result = await buildWithLifecycleDocker(goBuildpack, {
+        ...params,
+        nodeToolchain: undefined,
+        image: {
+          version: '1.26.1',
+          buildImage: BUILDPACK_IMAGES.goBuildStatic,
+          runImage: runFixture.imageRef,
+        },
+        output: { kind: 'oci-layout' },
+      });
+
+      try {
+        expect(result).toEqual({
+          kind: 'oci-layout',
+          directory: expect.any(String),
+          manifestDigest: exported!.manifestDigest,
+        });
+        if (result.kind !== 'oci-layout')
+          throw new Error('expected oci-layout');
+
+        expect(copiedRunImagePresent).toBe(true);
+        const expectedAuth = `Basic ${Buffer.from('test-user:registry-secret').toString('base64')}`;
+        expect(fetchRequests).toHaveLength(3);
+        expect(fetchRequests.every(req => req.auth === expectedAuth)).toBe(
+          true
+        );
+
+        const commands = runMock.mock.calls.map(([, args]) => args);
+        const initCreate = commands.find(
+          args => args[0] === 'create' && args.includes('/bin/sh')
+        )!;
+        expect(initCreate).toEqual(
+          expect.arrayContaining(['--volume', '/layout'])
+        );
+        expect(initCreate.at(-1)).toBe(
+          'chown -R -h 1001:1001 /workspace /layers /platform-output /layout ' +
+            '&& chown -R -h 0:0 /cnb /platform'
+        );
+
+        const creatorCall = runMock.mock.calls.find(
+          ([, args]) => args[0] === 'create' && args.includes('--volumes-from')
+        )!;
+        const creatorArgs = creatorCall[1];
+        expect(creatorArgs).toContain('CNB_EXPERIMENTAL_MODE=quiet');
+        expect(creatorArgs).not.toContain('CNB_REGISTRY_AUTH');
+        expect(creatorCall[2]?.env?.CNB_REGISTRY_AUTH).toBeUndefined();
+        expect(creatorArgs.slice(-3)).toEqual([
+          '-layout',
+          '-layout-dir=/layout',
+          'localhost/app:build',
+        ]);
+
+        const copyOut = commands.find(
+          args =>
+            args[0] === 'cp' && args[1].endsWith(':/layout/localhost/app/build')
+        );
+        expect(copyOut).toBeDefined();
+        expect(commands.filter(args => args[0] === 'rm')).toHaveLength(2);
+        const [stageDir] = stageDirs;
+        expect(existsSync(stageDir)).toBe(false);
+
+        await expect(verifyOciLayout(result.directory)).resolves.toEqual({
+          manifestDigest: exported!.manifestDigest,
+        });
+        expect(readdirSync(result.directory).sort()).toEqual([
+          'blobs',
+          'index.json',
+          'oci-layout',
+        ]);
+        const expectedBlobs = [
+          exported!.manifestDigest,
+          exported!.configDigest,
+          ...exported!.layerDigests,
+        ]
+          .map(d => d.slice('sha256:'.length))
+          .sort();
+        expect(
+          readdirSync(join(result.directory, 'blobs', 'sha256')).sort()
+        ).toEqual(expectedBlobs);
+      } finally {
+        if (result.kind === 'oci-layout') {
+          rmSync(result.directory, { recursive: true, force: true });
+        }
+      }
+    });
+
+    it('cleans up containers, stageDir, and staged layout when the exported layout is invalid', async () => {
+      const runFixture = buildRunImageFixture('vercel/buildpacks/run-static');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation((url: string | URL) => {
+          const body = runFixture.responses.get(String(url));
+          return Promise.resolve(
+            body
+              ? new Response(body, { status: 200 })
+              : new Response('not found', { status: 404 })
+          );
+        })
+      );
+      runMock.mockImplementation(async (_cmd, args) => {
+        if (args[0] === 'build') {
+          writeFileSync(
+            args[args.indexOf('--iidfile') + 1],
+            `${buildImageId}\n`
+          );
+        }
+        if (
+          args[0] === 'cp' &&
+          args[1].endsWith(':/layout/localhost/app/build')
+        ) {
+          writeValidLayout(args[2], { architecture: 'arm64' });
+        }
+        return { stdout: '', stderr: '' };
+      });
+
+      const before = new Set(readdirSync(tmpdir()));
+      await expect(
+        buildWithLifecycleDocker(goBuildpack, {
+          ...params,
+          nodeToolchain: undefined,
+          image: {
+            version: '1.26.1',
+            buildImage: BUILDPACK_IMAGES.goBuildStatic,
+            runImage: runFixture.imageRef,
+          },
+          output: { kind: 'oci-layout' },
+        })
+      ).rejects.toThrow(
+        'OCI layout has no linux/amd64 image; found linux/arm64.'
+      );
+
+      expect(
+        runMock.mock.calls.filter(([, args]) => args[0] === 'rm')
+      ).toHaveLength(2);
+      const [stageDir] = stageDirs;
+      expect(existsSync(stageDir)).toBe(false);
+      const leaked = readdirSync(tmpdir()).filter(
+        name => !before.has(name) && name.startsWith('vercel-container-layout-')
+      );
+      expect(leaked).toEqual([]);
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'rejects a symlinked exported layout directory copied from Docker and cleans up',
+      async () => {
+        const runFixture = buildRunImageFixture('vercel/buildpacks/run-static');
+        vi.stubGlobal(
+          'fetch',
+          vi.fn().mockImplementation((url: string | URL) => {
+            const body = runFixture.responses.get(String(url));
+            return Promise.resolve(
+              body
+                ? new Response(body, { status: 200 })
+                : new Response('not found', { status: 404 })
+            );
+          })
+        );
+        const outside = join(testDir, 'outside-layout');
+        writeValidLayout(outside);
+        runMock.mockImplementation(async (_cmd, args) => {
+          if (args[0] === 'build') {
+            writeFileSync(
+              args[args.indexOf('--iidfile') + 1],
+              `${buildImageId}\n`
+            );
+          }
+          if (
+            args[0] === 'cp' &&
+            args[1].endsWith(':/layout/localhost/app/build')
+          ) {
+            symlinkSync(outside, args[2]);
+          }
+          return { stdout: '', stderr: '' };
+        });
+
+        const before = new Set(readdirSync(tmpdir()));
+        await expect(
+          buildWithLifecycleDocker(goBuildpack, {
+            ...params,
+            nodeToolchain: undefined,
+            image: {
+              version: '1.26.1',
+              buildImage: BUILDPACK_IMAGES.goBuildStatic,
+              runImage: runFixture.imageRef,
+            },
+            output: { kind: 'oci-layout' },
+          })
+        ).rejects.toThrow('must be a directory');
+
+        expect(
+          runMock.mock.calls.filter(([, args]) => args[0] === 'rm')
+        ).toHaveLength(2);
+        const [stageDir] = stageDirs;
+        expect(existsSync(stageDir)).toBe(false);
+        const leaked = readdirSync(tmpdir()).filter(
+          name =>
+            !before.has(name) && name.startsWith('vercel-container-layout-')
+        );
+        expect(leaked).toEqual([]);
+      }
+    );
+
+    it('cleans up stageDir when pulling the run image fails before any Docker commands run', async () => {
+      const runFixture = buildRunImageFixture('vercel/buildpacks/run-static');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(new Response('not found', { status: 404 }))
+      );
+
+      const failed = buildWithLifecycleDocker(goBuildpack, {
+        ...params,
+        nodeToolchain: undefined,
+        image: {
+          version: '1.26.1',
+          buildImage: BUILDPACK_IMAGES.goBuildStatic,
+          runImage: runFixture.imageRef,
+        },
+        output: { kind: 'oci-layout' },
+      });
+      await expect(failed).rejects.toThrow(
+        /^go buildpack run image pull failed \(vcr\.vercel\.com\/vercel\/buildpacks\/run-static@sha256:[0-9a-f]{64}\)\.\n\nUnderlying error: .*HTTP 404/
+      );
+      await expect(failed).rejects.not.toThrow('via docker');
+
+      expect(runMock).not.toHaveBeenCalled();
+      const [stageDir] = stageDirs;
+      expect(existsSync(stageDir)).toBe(false);
+    });
   });
 });

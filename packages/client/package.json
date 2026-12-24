@@ -1,12 +1,13 @@
 {
   "name": "@vercel/client",
-  "version": "18.10.0",
+  "version": "19.1.1",
   "main": "dist/index.js",
   "typings": "dist/index.d.ts",
   "homepage": "https://vercel.com",
   "license": "Apache-2.0",
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
@@ -21,14 +22,14 @@
     "test-unit": "vitest run --config ./vitest.config.mts tests/unit."
   },
   "engines": {
-    "node": ">= 20"
+    "node": ">= 22"
   },
   "devDependencies": {
     "@types/async-retry": "1.4.5",
     "@types/fs-extra": "7.0.0",
     "@types/minimatch": "3.0.5",
     "@types/ms": "0.7.30",
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "@types/recursive-readdir": "2.2.0",
     "@types/tar-fs": "1.16.1",
     "vitest": "4.1.10"

@@ -2,7 +2,7 @@
   "description": "The base configuration for all packages.",
   "extends": "@vercel/style-guide/typescript",
   "compilerOptions": {
-    "lib": ["ES2021"],
+    "lib": ["ES2023"],
     "module": "commonjs",
     "moduleResolution": "node",
     "noEmitOnError": true,
@@ -11,6 +11,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "sourceMap": false,
-    "target": "ES2021"
+    "target": "ES2022",
+    "useDefineForClassFields": false
   }
 }

@@ -23,6 +23,8 @@ describe('@vercel/functions', () => {
     'metric',
     'next',
     'rewrite',
+    'unstable_getAffinityHeaders',
+    'unstable_getAffinityId',
     'upgradeWebSocket',
     'waitUntil',
   ];

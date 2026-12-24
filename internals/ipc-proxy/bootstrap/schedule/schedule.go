@@ -28,6 +28,7 @@ var headerEnv = []headerEnvMap{
 	{"Ce-Vssnamespace", "VERCEL_SCHEDULE_NAMESPACE"},
 	{"Ce-Vssscheduledat", "VERCEL_SCHEDULE_SCHEDULED_AT"},
 	{"Ce-Vssschedulesource", "VERCEL_SCHEDULE_SOURCE"},
+	{"Ce-Vssexpression", "VERCEL_SCHEDULE_EXPRESSION"},
 }
 
 func requireHeader(header http.Header, name string) (string, error) {

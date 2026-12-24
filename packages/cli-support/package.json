@@ -1,0 +1,91 @@
+{
+  "name": "@vercel/cli-support",
+  "version": "69.2.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "The JavaScript Vercel CLI, installed by vercel to run where its native binary can't",
+  "homepage": "https://vercel.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vercel/vercel.git",
+    "directory": "packages/cli-support"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "node ../../internals/cli-core/scripts/pin-builders.mjs pin && node ../../internals/cli-core/scripts/cli-support-os.mjs && node scripts/write-cli-package-json.mjs --pack",
+    "postpack": "node ../../internals/cli-core/scripts/pin-builders.mjs restore && node scripts/write-cli-package-json.mjs"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">= 22"
+  },
+  "dependencies": {
+    "@vercel/backends": "workspace:*",
+    "@vercel/blob": "2.9.0",
+    "@vercel/build-utils": "workspace:*",
+    "@vercel/cli-auth": "workspace:*",
+    "@vercel/cli-config": "workspace:*",
+    "@vercel/container": "workspace:*",
+    "@vercel/detect-agent": "workspace:*",
+    "@vercel/elysia": "workspace:*",
+    "@vercel/express": "workspace:*",
+    "@vercel/fastify": "workspace:*",
+    "@vercel/fun": "1.3.6",
+    "@vercel/go": "workspace:*",
+    "@vercel/h3": "workspace:*",
+    "@vercel/hono": "workspace:*",
+    "@vercel/hydrogen": "workspace:*",
+    "@vercel/koa": "workspace:*",
+    "@vercel/nestjs": "workspace:*",
+    "@vercel/next": "workspace:*",
+    "@vercel/node": "workspace:*",
+    "@vercel/prepare-flags-definitions": "0.8.0",
+    "@vercel/python": "workspace:*",
+    "@vercel/python-analysis": "workspace:*",
+    "@vercel/redwood": "workspace:*",
+    "@vercel/remix-builder": "workspace:*",
+    "@vercel/ruby": "workspace:*",
+    "@vercel/rust": "workspace:*",
+    "@vercel/static-build": "workspace:*",
+    "chokidar": "4.0.0",
+    "debug": "4.4.3",
+    "esbuild": "0.27.0",
+    "jose": "5.9.6",
+    "jsonc-parser": "3.3.1",
+    "luxon": "^3.4.0",
+    "smol-toml": "1.5.2",
+    "undici": "5.29.0",
+    "uuid": "14.0.1",
+    "zod": "4.6.7"
+  },
+  "builders": {
+    "@vercel/backends": "workspace:*",
+    "@vercel/container": "workspace:*",
+    "@vercel/elysia": "workspace:*",
+    "@vercel/express": "workspace:*",
+    "@vercel/fastify": "workspace:*",
+    "@vercel/go": "workspace:*",
+    "@vercel/h3": "workspace:*",
+    "@vercel/hono": "workspace:*",
+    "@vercel/hydrogen": "workspace:*",
+    "@vercel/koa": "workspace:*",
+    "@vercel/nestjs": "workspace:*",
+    "@vercel/next": "workspace:*",
+    "@vercel/node": "workspace:*",
+    "@vercel/python": "workspace:*",
+    "@vercel/redwood": "workspace:*",
+    "@vercel/remix-builder": "workspace:*",
+    "@vercel/ruby": "workspace:*",
+    "@vercel/rust": "workspace:*",
+    "@vercel/static-build": "workspace:*"
+  },
+  "devDependencies": {
+    "@vercel-internals/cli-core": "workspace:*"
+  }
+}

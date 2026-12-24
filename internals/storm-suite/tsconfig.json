@@ -1,0 +1,30 @@
+{
+  // Standalone on purpose: storm imports `storm.config.ts`, and the
+  // `src/` files it imports, under Node's type stripping, so it uses
+  // `nodenext` resolution and `.ts` imports, unlike internals/tsconfig's
+  // `moduleResolution: node`.
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "verbatimModuleSyntax": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "erasableSyntaxOnly": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "types": ["node"]
+  },
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "*.mts",
+    "storm.config.ts",
+    "quarantine.ts"
+  ]
+}

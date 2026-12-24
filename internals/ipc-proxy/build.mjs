@@ -3,7 +3,7 @@
 // need a Go toolchain at deploy time.
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdirp } from 'fs-extra';
+import { mkdirp, remove } from 'fs-extra';
 import execa from 'execa';
 import { tsc, esbuild } from '../../utils/build.mjs';
 import { resolveGo } from './go-toolchain.mjs';
@@ -18,6 +18,7 @@ const TARGETS = [
 async function compileProxyBinaries() {
   const bootstrapDir = join(__dirname, 'bootstrap');
   const binDir = join(__dirname, 'bin');
+  await remove(binDir);
   await mkdirp(binDir);
 
   const { goBin, env } = await resolveGo();
@@ -29,7 +30,16 @@ async function compileProxyBinaries() {
     // every OS; only override the cross-compile settings.
     await execa(
       goBin,
-      ['build', '-trimpath', '-ldflags=-s -w', '-o', outputPath, '.'],
+      [
+        'build',
+        '-trimpath',
+        '-ldflags=-s -w',
+        '-tags',
+        'optimized',
+        '-o',
+        outputPath,
+        '.',
+      ],
       {
         cwd: bootstrapDir,
         env: {

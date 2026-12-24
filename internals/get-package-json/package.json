@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "@vercel-internals/get-package-json",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "types": "dist/index.d.ts",
   "main": "dist/index.js",
   "files": [
@@ -13,7 +13,7 @@
     "test-unit": "vitest run --config ../../vitest.config.mts tests/unit/"
   },
   "devDependencies": {
-    "@types/node": "20.11.0",
+    "@types/node": "22.19.19",
     "@vercel-internals/tsconfig": "workspace:*",
     "@vercel/style-guide": "4.0.2",
     "typescript": "5.9.3",
