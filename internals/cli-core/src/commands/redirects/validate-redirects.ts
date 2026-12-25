@@ -102,6 +102,9 @@ export function validateRedirect(redirect: {
   return { valid: true };
 }
 
+const STATUS_FIELD_ERROR =
+  'Use "statusCode" instead of "status" to set the redirect status code.';
+
 export function validateRedirectsArray(redirects: unknown): ValidationResult {
   if (!Array.isArray(redirects)) {
     return {
@@ -122,7 +125,11 @@ export function validateRedirectsArray(redirects: unknown): ValidationResult {
   }
 
   for (let i = 0; i < redirects.length; i++) {
-    const result = validateRedirect(redirects[i]);
+    const redirect = redirects[i];
+    if (redirect && Object.prototype.hasOwnProperty.call(redirect, 'status')) {
+      return { valid: false, error: `Redirect ${i + 1}: ${STATUS_FIELD_ERROR}` };
+    }
+    const result = validateRedirect(redirect);
     if (!result.valid) {
       return {
         valid: false,
@@ -132,6 +139,22 @@ export function validateRedirectsArray(redirects: unknown): ValidationResult {
   }
 
   return { valid: true };
+}
+
+// Skip commas inside quoted field names. Doubled quotes inside a field
+// toggle the state twice and therefore leave it unchanged.
+function hasStatusColumn(header: string) {
+  let quoted = false;
+  let start = 0;
+  for (let i = 0; i <= header.length; i++) {
+    if (header[i] === '"') quoted = !quoted;
+    if (i === header.length || (!quoted && header[i] === ',')) {
+      const name = header.slice(start, i).trim();
+      if (name === 'status' || name === '"status"') return true;
+      start = i + 1;
+    }
+  }
+  return false;
 }
 
 export function validateCSVStructure(content: string): ValidationResult {
@@ -153,6 +176,10 @@ export function validateCSVStructure(content: string): ValidationResult {
       valid: false,
       error: 'CSV must have "source" and "destination" columns',
     };
+  }
+
+  if (hasStatusColumn(header)) {
+    return { valid: false, error: STATUS_FIELD_ERROR };
   }
 
   return { valid: true };
