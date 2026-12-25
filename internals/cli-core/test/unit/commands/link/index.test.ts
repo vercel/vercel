@@ -1240,6 +1240,29 @@ describe('link', () => {
   });
 
   describe('search and prompt cancellation', () => {
+    it('keeps the existing link when relinking is canceled', async () => {
+      const cwd = setupTmpDir();
+      useUser({ version: 'northstar' });
+      const [team] = useTeams('team_dummy') as Team[];
+      createTeam('team_other', 'other', 'Other');
+      const dir = join(cwd, '.vercel');
+      const project = JSON.stringify({ orgId: team.id, projectId: 'prj_old' });
+      await mkdirp(dir);
+      await writeFile(join(dir, 'project.json'), project);
+      await writeFile(join(dir, 'README.txt'), 'original readme');
+
+      client.cwd = cwd;
+      const result = link(client);
+      await expect(client.stderr).toOutput('Which team?');
+      client.events.keypress('escape');
+
+      await expect(result).resolves.toEqual(0);
+      expect(await readFile(join(dir, 'project.json'), 'utf8')).toBe(project);
+      expect(await readFile(join(dir, 'README.txt'), 'utf8')).toBe(
+        'original readme'
+      );
+    });
+
     it('filters teams by name or slug and cancels with Escape', async () => {
       const cwd = setupTmpDir();
       useUser({ version: 'northstar' });
