@@ -1945,6 +1945,34 @@ describe('getTransformedRoutes', () => {
     );
   });
 
+  test('keeps an encoded colon literal in a redirect query', () => {
+    const destination = 'https://example.com/search?q=vercel%3Adeploy';
+    const { routes, error } = getTransformedRoutes({
+      redirects: [{ source: '/vercel', destination, permanent: false }],
+    });
+
+    assert.equal(error, null);
+    const route = routes?.[0];
+    assert.ok(route && 'headers' in route);
+    assert.equal(route.headers?.Location, destination);
+  });
+
+  test('distinguishes encoded colons from query captures in rewrites', () => {
+    const { routes, error } = getTransformedRoutes({
+      rewrites: [
+        {
+          source: '/from/:id',
+          destination: '/to/:id?q=%3aid&q=:id&value=%253Aid#section',
+        },
+      ],
+    });
+
+    assert.equal(error, null);
+    const route = routes?.[1];
+    assert.ok(route && 'dest' in route);
+    assert.equal(route.dest, '/to/$1?q=%3Aid&q=$1&value=%253Aid#section');
+  });
+
   test('should error when segment is defined in `destination` query string but not `source`', () => {
     const vercelConfig = {
       redirects: [

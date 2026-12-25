@@ -1,4 +1,3 @@
-import { parse as parseUrl } from 'url';
 import {
   collectHasSegments,
   compilePathToRegexpTemplate,
@@ -7,6 +6,7 @@ import {
   convertRedirects,
   convertRewrites,
   convertTrailingSlash,
+  parseRouteDestination,
   sourceToRegex,
 } from './superstatic';
 import {
@@ -276,7 +276,7 @@ function checkPatternSyntax(
 
   if (destinationString !== undefined) {
     try {
-      const { hostname, pathname, query } = parseUrl(destinationString, true);
+      const { hostname, pathname, query } = parseRouteDestination(destinationString);
       sourceToRegex(hostname || '').segments.forEach(name =>
         destinationSegments.add(name)
       );
