@@ -1,0 +1,25 @@
+{
+  "probes": [
+    {
+      "path": "/",
+      "status": 200,
+      "mustContain": "<div id=\"root\"></div>"
+    },
+    {
+      "path": "/api/hello",
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "/^application\\/json(?:;|$)/"
+      },
+      "bodyMustBe": "{\"message\":\"Hello from a Vercel Function!\"}"
+    },
+    {
+      "path": "/api/hello?demo=1",
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "/^application\\/json(?:;|$)/"
+      },
+      "bodyMustBe": "{\"message\":\"Hello from a Vercel Function!\"}"
+    }
+  ]
+}
