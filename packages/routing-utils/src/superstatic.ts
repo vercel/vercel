@@ -505,6 +505,33 @@ export function compilePathToRegexpTemplate(
   );
 }
 
+// url.parse decodes query values before we look for :parameters. Keep encoded
+// colons literal until after compilation. Protect %25 too so that an existing
+// double escape (%253A) survives the same round trip.
+export function parseRouteDestination(destination: string) {
+  const start = destination.indexOf('?');
+  const hash = destination.indexOf('#');
+  const end = hash === -1 ? destination.length : hash;
+  if (start === -1 || start >= end) {
+    return parseUrl(destination, true);
+  }
+
+  const search = destination
+    .slice(start, end)
+    .replace(/=[^&]*/g, value => value.replace(/%(25|3a)/gi, '%25$1'));
+  return parseUrl(
+    destination.slice(0, start) + search + destination.slice(end),
+    true
+  );
+}
+
+function compileQueryValue(value: string, indexes: { [k: string]: string }) {
+  const compiled = safelyCompile(unescapeSegments(value), indexes, true);
+  return compiled.replace(/%(25|3a)/gi, escape =>
+    escape === '%25' ? '%' : ':'
+  );
+}
+
 function replaceSegments(
   segments: string[],
   hasItemSegments: string[],
@@ -535,7 +562,7 @@ function replaceSegments(
     escapedDestination = escapeSegment(escapedDestination, name);
   });
 
-  const parsedDestination = parseUrl(escapedDestination, true);
+  const parsedDestination = parseRouteDestination(escapedDestination);
   delete (parsedDestination as any).href;
   delete (parsedDestination as any).path;
   delete (parsedDestination as any).search;
@@ -572,16 +599,9 @@ function replaceSegments(
 
   for (const [key, strOrArray] of Object.entries(query)) {
     if (Array.isArray(strOrArray)) {
-      query[key] = strOrArray.map(str =>
-        safelyCompile(unescapeSegments(str), indexes, true)
-      );
-    } else {
-      // TODO: handle strOrArray is undefined
-      query[key] = safelyCompile(
-        unescapeSegments(strOrArray as string),
-        indexes,
-        true
-      );
+      query[key] = strOrArray.map(str => compileQueryValue(str, indexes));
+    } else if (strOrArray !== undefined) {
+      query[key] = compileQueryValue(strOrArray, indexes);
     }
   }
 
