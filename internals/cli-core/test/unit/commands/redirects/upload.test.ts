@@ -339,6 +339,38 @@ describe('redirects upload', () => {
   });
 
   describe('file validation', () => {
+    it.each([
+      {
+        file: 'redirects.csv',
+        content: 'source,"note,other","Status",destination\r\n/a,tag,301,/b',
+        error: 'Invalid CSV: Use "statusCode" instead of "status"',
+      },
+      {
+        file: 'redirects.json',
+        content: JSON.stringify([
+          { source: '/a', destination: '/b', statusCode: 301 },
+          { source: '/c', destination: '/d', status: 308 },
+        ]),
+        error: 'Redirect 2: Use "statusCode" instead of "status"',
+      },
+    ])(
+      'rejects status in $file before uploading',
+      async ({ file, content, error }) => {
+        const filePath = join(fixtureDir, file);
+        writeFileSync(filePath, content);
+        const upload = vi.fn();
+        client.scenario.put('/v1/bulk-redirects', (_req, res) => {
+          upload();
+          res.status(400).send();
+        });
+
+        client.setArgv('redirects', 'import', filePath, '--yes');
+        expect(await redirects(client)).toBe(1);
+        expect(upload).not.toHaveBeenCalled();
+        expect(client.stderr.getFullOutput()).toContain(error);
+      }
+    );
+
     it('should error if file does not exist', async () => {
       client.setArgv('redirects', 'upload', '/nonexistent.csv', '--yes');
       const exitCodePromise = redirects(client);
@@ -1237,6 +1269,23 @@ describe('redirects import --force approval', () => {
 
     expect(await exitCode).toBe(0);
     expect(uploads).toHaveLength(count);
+  });
+
+  it('rejects status before requesting approval to replace redirects', async () => {
+    writeFileSync(
+      jsonPath,
+      JSON.stringify([{ ...fileRedirects[0], status: 302 }])
+    );
+    agent();
+
+    expect(await run()).toBe(1);
+    expect(uploads).toEqual([]);
+    expect(client.stderr.getFullOutput()).toContain(
+      'Redirect 1: Use "statusCode"'
+    );
+    expect(client.stdout.getFullOutput()).not.toContain(
+      'confirmation_required'
+    );
   });
 
   it('checks the file before asking for approval', async () => {
