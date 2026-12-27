@@ -276,15 +276,15 @@ function checkPatternSyntax(
 
   if (destinationString !== undefined) {
     try {
-      const { hostname, pathname, query } = parseRouteDestination(destinationString);
+      const { hostname, pathname, query } =
+        parseRouteDestination(destinationString);
       sourceToRegex(hostname || '').segments.forEach(name =>
         destinationSegments.add(name)
       );
       sourceToRegex(pathname || '').segments.forEach(name =>
         destinationSegments.add(name)
       );
-      for (const strOrArray of Object.values(query)) {
-        const value = Array.isArray(strOrArray) ? strOrArray[0] : strOrArray;
+      for (const value of Object.values(query).flat()) {
         sourceToRegex(value || '').segments.forEach(name =>
           destinationSegments.add(name)
         );
