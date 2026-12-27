@@ -1240,6 +1240,70 @@ describe('link', () => {
   });
 
   describe('search and prompt cancellation', () => {
+    async function setupExistingLink() {
+      const cwd = setupTmpDir();
+      useUser({ version: 'northstar' });
+      const [team] = useTeams('team_dummy') as Team[];
+      const dir = join(cwd, '.vercel');
+      const project = JSON.stringify({ orgId: team.id, projectId: 'prj_old' });
+      await mkdirp(dir);
+      await writeFile(join(dir, 'project.json'), project);
+      await writeFile(join(dir, 'README.txt'), 'original readme');
+      client.cwd = cwd;
+
+      return async function expectLinkUnchanged() {
+        expect(await readFile(join(dir, 'project.json'), 'utf8')).toBe(project);
+        expect(await readFile(join(dir, 'README.txt'), 'utf8')).toBe(
+          'original readme'
+        );
+        expect(mockPull).not.toHaveBeenCalled();
+      };
+    }
+
+    it.each(['Which team?', 'Which project?', 'Name?', 'Code directory?'])(
+      'keeps the existing link when relinking is canceled at "%s"',
+      async prompt => {
+        const expectLinkUnchanged = await setupExistingLink();
+        if (prompt === 'Which team?') {
+          createTeam('team_other', 'other', 'Other');
+        }
+        useUnknownProject();
+
+        const result = link(client);
+        if (prompt === 'Name?' || prompt === 'Code directory?') {
+          await chooseCreateNewProject();
+        }
+        if (prompt === 'Code directory?') {
+          await expect(client.stderr).toOutput('Name?');
+          client.stdin.write('new-project\n');
+        }
+        await expect(client.stderr).toOutput(prompt);
+        client.events.keypress('escape');
+
+        await expect(result).resolves.toEqual(0);
+        await expect(client.stderr).toOutput('Canceled.');
+        await expectLinkUnchanged();
+      }
+    );
+
+    it('keeps the existing link when project creation fails', async () => {
+      const expectLinkUnchanged = await setupExistingLink();
+      client.scenario.post('/:version/projects', (_req, res) => {
+        res.status(400).json({
+          error: {
+            code: 'too_many_projects',
+            message: 'Project limit reached',
+          },
+        });
+      });
+      useUnknownProject();
+      client.setArgv('--yes', '--project', 'new-project');
+
+      await expect(link(client)).resolves.toEqual(1);
+      await expect(client.stderr).toOutput('Project limit reached');
+      await expectLinkUnchanged();
+    });
+
     it('filters teams by name or slug and cancels with Escape', async () => {
       const cwd = setupTmpDir();
       useUser({ version: 'northstar' });

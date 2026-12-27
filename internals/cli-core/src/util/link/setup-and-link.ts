@@ -402,8 +402,7 @@ export default async function setupAndLink(
 
   // Without a TTY the team must come from an explicit signal (`--scope`,
   // `--team`, `vercel.json` `scope`, `VERCEL_ORG_ID`) or be the only choice.
-  // Resolve it before deleting the existing link and before any project
-  // discovery, so a missing scope fails fast without breaking local state.
+  // Resolve it before project discovery so a missing scope fails fast.
   if (!org && (nonInteractive || !isTTY)) {
     const resolved = await selectOrgForLink(client, autoConfirm);
     if ('status' in resolved) {
@@ -412,7 +411,11 @@ export default async function setupAndLink(
     org = resolved;
   }
 
-  if (forceDelete) {
+  // Keep the current link through all prompts, including project creation.
+  // Clear it only when ready to link, so even a same-project relink writes
+  // fresh settings instead of being skipped by hasProjectLink().
+  async function clearPreviousLink() {
+    if (!forceDelete) return;
     const vercelDir = getVercelDirectory(path);
     await assertNotSymlinkedConfigPath(vercelDir);
     await remove(join(vercelDir, VERCEL_DIR_README));
@@ -553,6 +556,7 @@ export default async function setupAndLink(
   if (typeof projectOrNewProjectName === 'string') {
     newProjectName = projectOrNewProjectName;
   } else if (isCrossTeamMatch(projectOrNewProjectName)) {
+    await clearPreviousLink();
     return await linkCrossTeamMatch({
       client,
       path,
@@ -565,6 +569,7 @@ export default async function setupAndLink(
     const project = projectOrNewProjectName;
 
     if (!createIfNotFound) {
+      await clearPreviousLink();
       await linkFolderToProject(
         client,
         path,
@@ -792,6 +797,7 @@ export default async function setupAndLink(
         gutter: '✓',
       });
     } else {
+      await clearPreviousLink();
       await linkFolderToProject(
         client,
         path,
