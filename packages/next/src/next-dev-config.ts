@@ -12,9 +12,10 @@ export interface NextDevRoutingConfig {
 
 // Next loads env files, installs require hooks, and caches CJS and ESM configs.
 // A fresh process isolates those effects and reloads transitive config imports.
+// Evaluate as ESM so config plugins don't see "[eval]" as a global __filename.
 const loader = `
-  const { createRequire } = require('module');
-  const { join } = require('path');
+  import { createRequire } from 'node:module';
+  import { join } from 'node:path';
   const projectRequire = createRequire(join(process.cwd(), 'package.json'));
   async function load(files) {
     const nextRequire = createRequire(projectRequire.resolve('next/package.json'));
@@ -74,7 +75,7 @@ export function loadNextDevRoutingConfig(
     try {
       child = spawn(
         getNodeExecPath(),
-        ['--input-type=commonjs', '-e', loader],
+        ['--input-type=module', '-e', loader],
         {
           cwd,
           env: { ...env, NODE_ENV: env.NODE_ENV ?? 'development' },

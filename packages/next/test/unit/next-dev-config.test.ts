@@ -80,6 +80,28 @@ describe('loadNextDevRoutingConfig', () => {
     expect(env.NODE_ENV).toBeUndefined();
   });
 
+  it('lets config dependencies resolve from their module URL without an eval filename', async () => {
+    await write(
+      join(cwd, 'plugin.mjs'),
+      `
+        import { createRequire } from 'node:module';
+        const require = createRequire(globalThis.__filename ?? import.meta.url);
+        export const basePath = require('./paths.json').basePath;
+      `
+    );
+    await write(join(cwd, 'paths.json'), '{"basePath":"/workspace"}');
+    await write(
+      join(cwd, 'next.config.mjs'),
+      "import { basePath } from './plugin.mjs'; export default { basePath };"
+    );
+
+    await expect(
+      loadNextDevRoutingConfig(cwd, process.env)
+    ).resolves.toMatchObject({
+      basePath: '/workspace',
+    });
+  });
+
   it('uses defaults returned by Next for an empty config', async () => {
     await write(join(cwd, 'next.config.mjs'), 'export default {};');
     expect(await loadNextDevRoutingConfig(cwd, process.env)).toEqual({
