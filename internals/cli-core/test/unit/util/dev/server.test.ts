@@ -1,4 +1,5 @@
 import { Readable } from 'stream';
+import { buffer } from 'node:stream/consumers';
 import { createServer, request } from 'http';
 import type { IncomingMessage, Server, ServerResponse } from 'http';
 import type { AddressInfo } from 'net';
@@ -1164,6 +1165,101 @@ describe('DevServer chained middleware rewrites', () => {
     await configure(origin, server);
     return { origin, server };
   }
+
+  it.each(['POST', 'PUT', 'PATCH'])(
+    'passes the original %s bytes to middleware and the proxied app',
+    async method => {
+      const payload = Buffer.from([0, 1, 255, 128, 10]);
+      const seen: Buffer[] = [];
+      const middleware = await listen(async (req, res) => {
+        seen.push(await buffer(req));
+        res.writeHead(200, { 'x-middleware-next': '1' });
+        res.end();
+      });
+      const app = await listen(async (req, res) => {
+        res.end(await buffer(req));
+      });
+      const { origin } = await createHarness((_origin, server) => {
+        (server as any).devProcessOrigin = app.origin;
+        for (const name of ['first', 'second']) {
+          (server as any).buildMatches.set(
+            name,
+            makeMiddlewareMatch(name, middleware.port)
+          );
+        }
+      });
+
+      const response = await fetch(`${origin}/submit`, {
+        method,
+        body: payload,
+      });
+      expect(response.status).toBe(200);
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(payload);
+      expect(seen).toEqual([payload, payload]);
+    }
+  );
+
+  it('reuses the middleware body when invoking a built function', async () => {
+    const middleware = await listen(async (req, res) => {
+      await buffer(req);
+      res.writeHead(200, { 'x-middleware-next': '1' });
+      res.end();
+    });
+    const { origin } = await createHarness((_origin, server) => {
+      (server as any).buildMatches.set(
+        'mw',
+        makeMiddlewareMatch('mw.ts', middleware.port)
+      );
+      (server as any).buildMatches.set('submit', {
+        src: 'submit',
+        entrypoint: 'submit',
+        config: {},
+        buildResults: new Map(),
+        buildOutput: {
+          submit: {
+            type: 'Lambda',
+            fn: async ({ body }: { body: string }) => ({
+              statusCode: 200,
+              encoding: 'base64',
+              body: JSON.parse(body).body,
+            }),
+          },
+        },
+        builderWithPkg: {
+          pkg: { name: '@vercel/node' },
+          builder: { version: 2 },
+        },
+      });
+    });
+
+    const response = await fetch(`${origin}/submit`, {
+      method: 'POST',
+      body: 'hello',
+    });
+    expect(await response.text()).toBe('hello');
+  });
+
+  it('forwards a chunked request to middleware that responds directly', async () => {
+    const middleware = await listen(async (req, res) => {
+      res.end(await buffer(req));
+    });
+    const { origin } = await createHarness((_origin, server) => {
+      (server as any).buildMatches.set(
+        'echo',
+        makeMiddlewareMatch('echo.ts', middleware.port)
+      );
+    });
+
+    const result = await new Promise<Buffer>((resolve, reject) => {
+      const req = request(origin, { method: 'POST' }, res => {
+        buffer(res).then(resolve, reject);
+      });
+      req.once('error', reject);
+      req.write('hello=');
+      req.end('world');
+    });
+    expect(result.toString()).toBe('hello=world');
+  });
 
   it('matches and invokes later middleware on a relative rewrite destination', async () => {
     const mw1 = await listen((_req, res) => {
