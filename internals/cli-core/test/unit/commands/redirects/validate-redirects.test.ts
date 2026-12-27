@@ -14,6 +14,22 @@ describe('bulk redirect status fields', () => {
     }
   });
 
+  it('ignores status in a quoted column name with escaped quotes', () => {
+    const csv =
+      'source,destination,"note ""text"",status,other",statusCode\n/a,/b,tag,301';
+    expect(validateCSVStructure(csv).valid).toBe(true);
+  });
+
+  it('rejects status even when statusCode is also present', () => {
+    const csv = 'status,source,destination,statusCode\n302,/a,/b,301';
+    expect(validateCSVStructure(csv).valid).toBe(false);
+    const result = validateRedirectsArray([
+      { source: '/a', destination: '/b', status: 302, statusCode: 301 },
+    ]);
+    expect(result.valid).toBe(false);
+    expect(result.error).toContain('statusCode');
+  });
+
   it('identifies the JSON row that uses status', () => {
     const redirect = { source: '/old', destination: '/new' };
     const result = validateRedirectsArray([
