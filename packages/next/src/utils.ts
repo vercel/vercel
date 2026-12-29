@@ -4127,6 +4127,36 @@ export async function getNodeMiddleware({
     );
   }
 
+  // Next.js writes <distDir>/package.json ({"type": "commonjs"}) so Node treats
+  // CJS server outputs in <distDir>/server/* as CommonJS even when the project's
+  // root package.json has "type": "module". Regular functions receive this via
+  // required-server-files.json#files, which middleware does not read.
+  const distDirPackageJson = path.join(
+    entryPath,
+    outputDirectory,
+    'package.json'
+  );
+  if (distDirPackageJson.startsWith(normalizedBaseDir)) {
+    let hasDistDirPackageJson = false;
+    try {
+      hasDistDirPackageJson = (await stat(distDirPackageJson)).isFile();
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        throw err;
+      }
+    }
+    if (hasDistDirPackageJson) {
+      const relativeDistDirPackageJson = path.relative(
+        baseDir,
+        distDirPackageJson
+      );
+      if (!fileList.includes(relativeDistDirPackageJson)) {
+        fileList.push(relativeDistDirPackageJson);
+      }
+    }
+  }
+
   const reasons = new Map();
 
   const tracedFiles: {
@@ -4143,9 +4173,12 @@ export async function getNodeMiddleware({
 
   const absoluteOutputDirectory = path.posix.join(entryPath, outputDirectory);
 
-  const launcherData = (
-    await fs.readFile(path.join(__dirname, 'middleware-launcher.js'), 'utf8')
-  )
+  const localLauncherPath = path.join(__dirname, 'middleware-launcher.js');
+  const launcherPath = (await fs.pathExists(localLauncherPath))
+    ? localLauncherPath
+    : path.join(__dirname, '..', 'dist', 'middleware-launcher.js');
+
+  const launcherData = (await fs.readFile(launcherPath, 'utf8'))
     .replace(
       /(?:var|const) conf = __NEXT_CONFIG__/,
       `const conf = ${JSON.stringify({
