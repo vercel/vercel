@@ -144,6 +144,32 @@ describe('rolling-release configure', () => {
       expect(patchBody).toEqual({ enabled: false });
     });
 
+    it('should preserve an explicit enabled:false in --cfg', async () => {
+      client.setArgv('rolling-release', 'update', '--cfg={"enabled":false}');
+
+      const exitCode = await rollingRelease(client);
+
+      expect(exitCode).toBe(0);
+      expect(patchBody).toEqual({ enabled: false });
+    });
+
+    it('should default enabled to true when --cfg omits it', async () => {
+      const cfg = JSON.stringify({
+        advancementType: 'automatic',
+        stages: [{ targetPercentage: 10, duration: 5 }, { targetPercentage: 100 }],
+      });
+      client.setArgv('rolling-release', 'update', `--cfg=${cfg}`);
+
+      const exitCode = await rollingRelease(client);
+
+      expect(exitCode).toBe(0);
+      expect(patchBody).toEqual({
+        enabled: true,
+        advancementType: 'automatic',
+        stages: [{ targetPercentage: 10, duration: 5 }, { targetPercentage: 100 }],
+      });
+    });
+
     it('should error on invalid JSON for --cfg', async () => {
       client.setArgv('rolling-release', 'configure', '--cfg=not-json');
 

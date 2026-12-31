@@ -376,7 +376,10 @@ export default async function configureRollingRelease({
 }): Promise<number> {
   const body = {
     ...rollingReleaseConfig,
-    enabled: Boolean(rollingReleaseConfig),
+    enabled:
+      rollingReleaseConfig === undefined
+        ? false
+        : (rollingReleaseConfig.enabled ?? true),
   };
 
   await client.fetch(
