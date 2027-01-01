@@ -1,5 +1,6 @@
 import chalk from 'chalk';
 import type Client from '../../util/client';
+import { type FetchOptions, isJSONObject } from '../../util/client';
 import type { Response } from '../../util/fetch';
 import { parseArguments } from '../../util/get-args';
 import { getFlagsSpecification } from '../../util/get-flags-specification';
@@ -767,6 +768,31 @@ async function executeApiRequest(
   );
 }
 
+function toFetchBodyAndHeaders(config: RequestConfig): {
+  body: FetchOptions['body'];
+  headers: Record<string, string>;
+} {
+  if (
+    config.body === undefined ||
+    typeof config.body === 'string' ||
+    isJSONObject(config.body)
+  ) {
+    return { body: config.body, headers: config.headers };
+  }
+  const hasContentType = Object.keys(config.headers).some(
+    key => key.toLowerCase() === 'content-type'
+  );
+  return {
+    body: JSON.stringify(config.body),
+    headers: hasContentType
+      ? config.headers
+      : {
+          ...config.headers,
+          'Content-Type': 'application/json; charset=utf-8',
+        },
+  };
+}
+
 async function executeSingleRequest(
   client: Client,
   config: RequestConfig,
@@ -784,10 +810,11 @@ async function executeSingleRequest(
       return 1;
     }
 
+    const { body, headers } = toFetchBodyAndHeaders(config);
     const response: Response = await client.fetch(config.url, {
       method: config.method,
-      body: config.body,
-      headers: config.headers,
+      body,
+      headers,
       json: false,
       useCurrentTeam: shouldUseCurrentTeam(
         config.url,
@@ -830,12 +857,13 @@ async function executePaginatedRequest(
       return 1;
     }
 
+    const { body, headers } = toFetchBodyAndHeaders(config);
     for await (const page of client.fetchPaginated<Record<string, unknown>>(
       config.url,
       {
         method: config.method,
-        body: config.body,
-        headers: config.headers,
+        body,
+        headers,
         useCurrentTeam: shouldUseCurrentTeam(
           config.url,
           config.method,

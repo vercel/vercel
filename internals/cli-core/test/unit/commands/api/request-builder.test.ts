@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { describe, expect, it } from 'vitest';
 import {
   buildRequest,
@@ -194,6 +197,76 @@ describe('request-builder', () => {
       await expect(
         buildRequest('/api', { '--field': ['invalid'] })
       ).rejects.toThrow('Invalid field format');
+    });
+
+    describe('falsy JSON literals from --input', () => {
+      const baseUrl = 'https://api.vercel.com';
+
+      it.each([
+        { raw: 'false', expectedBody: false },
+        { raw: '0', expectedBody: 0 },
+        { raw: 'null', expectedBody: null },
+      ])('infers POST and preserves $raw in generated curl', async ({
+        raw,
+        expectedBody,
+      }) => {
+        const dir = await mkdtemp(join(tmpdir(), 'vc-api-input-'));
+        try {
+          const inputPath = join(dir, 'body.json');
+          await writeFile(inputPath, raw, 'utf-8');
+
+          const request = await buildRequest('/api', { '--input': inputPath });
+          expect(request.method).toBe('POST');
+          expect(request.body).toBe(expectedBody);
+
+          const curl = generateCurlCommand(request, baseUrl);
+          expect(curl).toContain('-X POST');
+          expect(curl).toContain("-H 'Content-Type: application/json'");
+          expect(curl).toContain(`-d '${raw}'`);
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      });
+
+      it.each([
+        { raw: 'false', expectedBody: false },
+        { raw: '0', expectedBody: 0 },
+        { raw: 'null', expectedBody: null },
+      ])('preserves $raw with explicit --method=POST in generated curl', async ({
+        raw,
+        expectedBody,
+      }) => {
+        const dir = await mkdtemp(join(tmpdir(), 'vc-api-input-'));
+        try {
+          const inputPath = join(dir, 'body.json');
+          await writeFile(inputPath, raw, 'utf-8');
+
+          const request = await buildRequest('/api', {
+            '--method': 'POST',
+            '--input': inputPath,
+          });
+          expect(request.method).toBe('POST');
+          expect(request.body).toBe(expectedBody);
+
+          const curl = generateCurlCommand(request, baseUrl);
+          expect(curl).toContain('-X POST');
+          expect(curl).toContain("-H 'Content-Type: application/json'");
+          expect(curl).toContain(`-d '${raw}'`);
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      });
+
+      it('still defaults to GET without -d when no --input is provided', async () => {
+        const request = await buildRequest('/v2/user', {});
+        expect(request.method).toBe('GET');
+        expect(request.body).toBeUndefined();
+
+        const curl = generateCurlCommand(request, baseUrl);
+        expect(curl).not.toContain('-X');
+        expect(curl).not.toContain('-d');
+        expect(curl).not.toContain('Content-Type: application/json');
+      });
     });
   });
 

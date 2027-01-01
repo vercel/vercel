@@ -1,4 +1,4 @@
-import type { JSONObject } from '@vercel-internals/types';
+import type { JSONValue } from '@vercel-internals/types';
 
 // Re-export OpenAPI types for backwards compatibility
 export type {
@@ -25,7 +25,7 @@ export interface RequestConfig {
   redactedUrl?: string;
   method: string;
   headers: Record<string, string>;
-  body?: string | JSONObject;
+  body?: JSONValue;
 }
 
 export interface ParsedFlags {
