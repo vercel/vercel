@@ -271,9 +271,9 @@ export async function buildConfigurePayload({
     if (cfgString === 'disable') {
       return { config: undefined };
     }
+    let cfg: unknown;
     try {
-      const cfg = JSON.parse(cfgString);
-      return { config: cfg };
+      cfg = JSON.parse(cfgString);
     } catch {
       return failUsage(
         client,
@@ -282,6 +282,15 @@ export async function buildConfigurePayload({
         'Invalid JSON provided for --cfg option.'
       );
     }
+    if (cfg === null || typeof cfg !== 'object' || Array.isArray(cfg)) {
+      return failUsage(
+        client,
+        jsonOutput,
+        AGENT_REASON.INVALID_ARGUMENTS,
+        'Invalid JSON provided for --cfg option. Expected a JSON object or "disable".'
+      );
+    }
+    return { config: cfg as ProjectRollingRelease };
   }
 
   if (disableFlag) {

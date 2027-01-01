@@ -181,6 +181,35 @@ describe('rolling-release configure', () => {
       expect(await exitCodePromise).toBe(2);
       expect(patchCalled).toBe(false);
     });
+
+    it('should error on null JSON for --cfg without sending a request', async () => {
+      client.setArgv('rolling-release', 'update', '--cfg=null');
+
+      const exitCodePromise = rollingRelease(client);
+
+      await expect(client.stderr).toOutput(
+        'Error: Invalid JSON provided for --cfg option. Expected a JSON object or "disable".'
+      );
+      expect(await exitCodePromise).toBe(2);
+      expect(patchCalled).toBe(false);
+    });
+
+    it.each([
+      '[]',
+      '123',
+      '"enable"',
+      'true',
+    ])('should error on non-object JSON %s for --cfg without sending a request', async cfg => {
+      client.setArgv('rolling-release', 'update', `--cfg=${cfg}`);
+
+      const exitCodePromise = rollingRelease(client);
+
+      await expect(client.stderr).toOutput(
+        'Error: Invalid JSON provided for --cfg option. Expected a JSON object or "disable".'
+      );
+      expect(await exitCodePromise).toBe(2);
+      expect(patchCalled).toBe(false);
+    });
   });
 
   describe('--no-enable flag', () => {
