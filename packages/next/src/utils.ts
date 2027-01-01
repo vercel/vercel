@@ -452,6 +452,26 @@ export async function getRoutesManifest(
   return routesManifest;
 }
 
+// Next.js encodes dynamic segment names in prefetch segment destinations as
+// `$<type>$<name>` (for example `$d$host`). The routing layer expands `$host`
+// and `$wildcard` placeholders in destinations, so percent-encode the `$`
+// characters of these literal segment markers while preserving real
+// placeholders such as `$segment`.
+const DYNAMIC_SEGMENT_MARKER = /\$[a-z]+(?:\([.]+\))*\$/g;
+
+function escapeDynamicSegmentMarkers(destination: string) {
+  const queryIndex = destination.indexOf('?');
+  const pathname =
+    queryIndex === -1 ? destination : destination.slice(0, queryIndex);
+  const query = queryIndex === -1 ? '' : destination.slice(queryIndex);
+
+  return (
+    pathname.replace(DYNAMIC_SEGMENT_MARKER, marker =>
+      marker.replace(/\$/g, '%24')
+    ) + query
+  );
+}
+
 function getDestinationForSegmentRoute(
   isDev: boolean,
   entryDirectory: string,
@@ -461,15 +481,13 @@ function getDestinationForSegmentRoute(
     routeKeys?: Record<string, string>;
   }
 ) {
-  return `${
-    !isDev
-      ? path.posix.join(
-          '/',
-          entryDirectory,
-          prefetchSegmentDataRoute.destination
-        )
-      : prefetchSegmentDataRoute.destination
-  }?${Object.entries(prefetchSegmentDataRoute.routeKeys ?? routeKeys ?? {})
+  const destination = !isDev
+    ? path.posix.join('/', entryDirectory, prefetchSegmentDataRoute.destination)
+    : prefetchSegmentDataRoute.destination;
+
+  return `${escapeDynamicSegmentMarkers(destination)}?${Object.entries(
+    prefetchSegmentDataRoute.routeKeys ?? routeKeys ?? {}
+  )
     .map(([key, value]) => `${value}=$${key}`)
     .join('&')}`;
 }
