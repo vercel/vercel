@@ -11,7 +11,7 @@ export async function buildRequest(
   flags: ParsedFlags
 ): Promise<RequestConfig> {
   const headers: Record<string, string> = {};
-  let body: JSONObject | string | undefined;
+  let body: JSONValue;
 
   // Parse custom headers (-H key:value)
   const customHeaders = flags['--header'] || [];
@@ -29,19 +29,21 @@ export async function buildRequest(
   const rawFields = flags['--raw-field'] || [];
 
   if (fields.length > 0 || rawFields.length > 0) {
-    body = {};
+    const fieldBody: JSONObject = {};
 
     // Parse typed fields (-F key=value)
     for (const field of fields) {
       const { key, value } = await parseField(field, true);
-      body[key] = value;
+      fieldBody[key] = value;
     }
 
     // Parse raw (string) fields (-f key=value)
     for (const field of rawFields) {
       const { key, value } = await parseField(field, false);
-      body[key] = value;
+      fieldBody[key] = value;
     }
+
+    body = fieldBody;
   }
 
   // Read body from file (--input)
@@ -56,7 +58,7 @@ export async function buildRequest(
     // Try to parse as JSON
     if (typeof body === 'string') {
       try {
-        body = JSON.parse(body) as JSONObject;
+        body = JSON.parse(body) as JSONValue;
       } catch {
         // Keep as string if not valid JSON
       }
