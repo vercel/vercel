@@ -37,6 +37,27 @@ export function parseDuration(value: string): number | undefined {
   return minutes;
 }
 
+/**
+ * Matches a whole-token decimal integer. Using this before parseInt avoids
+ * silently truncating numeric prefixes such as "25oops", "99.9" or "1e1".
+ */
+const WHOLE_NUMERIC = /^\d+$/;
+
+/**
+ * Parses a stage percentage, rejecting tokens that are not a whole decimal
+ * integer or that fall outside the 1-99 range. Returns null when invalid.
+ */
+function parseStagePercentage(raw: string): number | null {
+  if (!WHOLE_NUMERIC.test(raw)) {
+    return null;
+  }
+  const percentage = parseInt(raw, 10);
+  if (percentage < 1 || percentage > 99) {
+    return null;
+  }
+  return percentage;
+}
+
 function parseStageFlags(
   stageFlags: string[],
   advancementType: RollingReleaseAdvancementType
@@ -47,9 +68,9 @@ function parseStageFlags(
 
   for (const stageValue of stageFlags) {
     const parts = stageValue.split(',');
-    const percentage = parseInt(parts[0], 10);
+    const percentage = parseStagePercentage(parts[0]);
 
-    if (isNaN(percentage) || percentage < 1 || percentage > 99) {
+    if (percentage === null) {
       return {
         stages: null,
         error: `Invalid stage percentage "${parts[0]}". Must be a number between 1 and 99.`,
@@ -132,8 +153,8 @@ async function interactiveConfigure(client: Client): Promise<ConfigureResult> {
     const percentageStr = await client.input.text({
       message: `Enter traffic percentage for stage ${stageNumber} (1-99):`,
       validate: (val: string) => {
-        const num = parseInt(val, 10);
-        if (isNaN(num) || num < 1 || num > 99) {
+        const num = parseStagePercentage(val);
+        if (num === null) {
           return 'Percentage must be a number between 1 and 99.';
         }
         if (
@@ -250,9 +271,9 @@ export async function buildConfigurePayload({
     if (cfgString === 'disable') {
       return { config: undefined };
     }
+    let cfg: unknown;
     try {
-      const cfg = JSON.parse(cfgString);
-      return { config: cfg };
+      cfg = JSON.parse(cfgString);
     } catch {
       return failUsage(
         client,
@@ -261,6 +282,15 @@ export async function buildConfigurePayload({
         'Invalid JSON provided for --cfg option.'
       );
     }
+    if (cfg === null || typeof cfg !== 'object' || Array.isArray(cfg)) {
+      return failUsage(
+        client,
+        jsonOutput,
+        AGENT_REASON.INVALID_ARGUMENTS,
+        'Invalid JSON provided for --cfg option. Expected a JSON object or "disable".'
+      );
+    }
+    return { config: cfg as ProjectRollingRelease };
   }
 
   if (disableFlag) {
@@ -376,7 +406,10 @@ export default async function configureRollingRelease({
 }): Promise<number> {
   const body = {
     ...rollingReleaseConfig,
-    enabled: Boolean(rollingReleaseConfig),
+    enabled:
+      rollingReleaseConfig === undefined
+        ? false
+        : (rollingReleaseConfig.enabled ?? true),
   };
 
   await client.fetch(
