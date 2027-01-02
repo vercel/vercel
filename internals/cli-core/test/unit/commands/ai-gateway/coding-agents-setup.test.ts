@@ -46,6 +46,7 @@ import {
 import { useTeam } from '../../../mocks/team';
 import { claudeCode } from '../../../../src/util/ai-gateway/coding-agents/agents/claude-code';
 import { codex } from '../../../../src/util/ai-gateway/coding-agents/agents/codex';
+import { goose } from '../../../../src/util/ai-gateway/coding-agents/agents/goose';
 import { deepseek } from '../../../../src/util/ai-gateway/coding-agents/agents/deepseek';
 import { copilot } from '../../../../src/util/ai-gateway/coding-agents/agents/copilot';
 import { omp } from '../../../../src/util/ai-gateway/coding-agents/agents/omp';
@@ -1491,7 +1492,67 @@ describe('ai-gateway coding-agents setup', () => {
       expect(lastCreateBody).toBeDefined();
     });
 
-    // zcode is the only agent with warnings(), so it exercises the consent-skip path.
+    it.each([
+      ['codex', '.codex', 'auth.json', '{"token":"private-sentinel"}'],
+      [
+        'codex',
+        '.codex',
+        'config.toml',
+        'model_provider = "private-sentinel"\n',
+      ],
+      [
+        'goose',
+        '.config/goose',
+        'config.yaml',
+        'GOOSE_PROVIDER: ollama\nGOOSE_MODEL: private-sentinel\n',
+      ],
+    ])(
+      'requires consent before switching an auto-detected %s provider (%s/%s)',
+      async (agent, dir, name, contents) => {
+        useUser();
+        client.nonInteractive = true;
+        mkdirSync(join(home, dir), { recursive: true });
+        const file = join(home, dir, name);
+        writeFileSync(file, contents);
+        client.setArgv(
+          'ai-gateway',
+          'coding-agents',
+          'setup',
+          '--key',
+          'vck_DummyKey0002',
+          '--yes'
+        );
+
+        expect(await aiGateway(client)).toBe(1);
+        const stdout = client.stdout.getFullOutput();
+        const out = JSON.parse(stdout);
+        expect(out.reason).toBe('requires_consent');
+        expect(out.skipped[0].target).toBe(agent);
+        expect(stdout).not.toContain('private-sentinel');
+        expect(client.stderr.getFullOutput()).not.toContain('private-sentinel');
+        expect(readFileSync(file, 'utf8')).toBe(contents);
+        if (name === 'auth.json')
+          expect(existsSync(codexConfigPath())).toBe(false);
+        expect(existsSync(gooseProviderPath())).toBe(false);
+      }
+    );
+
+    it('does not request a provider switch for Codex already using the gateway', async () => {
+      mkdirSync(join(home, '.codex'), { recursive: true });
+      writeFileSync(join(home, '.codex', 'auth.json'), '{}');
+      writeFileSync(codexConfigPath(), 'model_provider = "vercel"\n');
+      expect(await codex.warnings?.({ home })).toEqual([]);
+    });
+
+    it('checks the selected Goose config and skips warnings for a gateway rerun', async () => {
+      const config = join(home, 'custom.yaml');
+      const ctx = { home, overrides: { goose: config } };
+      writeFileSync(config, 'GOOSE_PROVIDER: ollama\n');
+      expect(await goose.warnings?.(ctx)).toHaveLength(1);
+      writeFileSync(config, 'GOOSE_PROVIDER: vercel_ai_gateway\n');
+      expect(await goose.warnings?.(ctx)).toEqual([]);
+    });
+
     it('consent-skips auto-selected ZCode instead of writing the key unattended', async () => {
       useUser();
       client.nonInteractive = true;
