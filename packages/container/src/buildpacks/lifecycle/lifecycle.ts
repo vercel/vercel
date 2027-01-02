@@ -28,7 +28,7 @@ import {
   win32,
 } from 'node:path';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
-import { extract as extractTar } from 'tar';
+import { extract as extractTar, extractSync as extractTarSync } from 'tar';
 import type { RegistryCredentials } from '../../engines/types';
 import { DIGEST_RE } from '../../engines/types';
 import {
@@ -639,7 +639,7 @@ export async function fetchPinnedArchive(
     await downloadPinnedArchive(archive, archivePath);
     // Async tar extraction deadlocks on the lifecycle's creator -> lifecycle
     // symlink: its target name collides with a parent path reservation.
-    extractTar({ file: archivePath, cwd: destinationDir, sync: true });
+    extractTarSync({ file: archivePath, cwd: destinationDir });
   } finally {
     rmSync(archivePath, { force: true });
   }

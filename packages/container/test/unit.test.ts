@@ -23,7 +23,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
-import { create as createTar } from 'tar';
+import { create as createTar, createSync as createTarSync } from 'tar';
 import {
   afterEach,
   beforeAll,
@@ -1623,8 +1623,8 @@ describe('@vercel/container', () => {
                 directory: dirname(archive),
               };
             }
-            createTar(
-              { cwd: source, file: archive, sync: true },
+            createTarSync(
+              { cwd: source, file: archive },
               readdirSync(source)
             );
           } finally {
