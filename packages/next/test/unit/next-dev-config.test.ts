@@ -80,6 +80,60 @@ describe('loadNextDevRoutingConfig', () => {
     expect(env.NODE_ENV).toBeUndefined();
   });
 
+  it('lets config dependencies resolve from their module URL without an eval filename', async () => {
+    await write(
+      join(cwd, 'plugin.mjs'),
+      `
+        import { createRequire } from 'node:module';
+        const require = createRequire(globalThis.__filename ?? import.meta.url);
+        export const basePath = require('./paths.json').basePath;
+      `
+    );
+    await write(join(cwd, 'paths.json'), '{"basePath":"/workspace"}');
+    await write(
+      join(cwd, 'next.config.mjs'),
+      "import { basePath } from './plugin.mjs'; export default { basePath };"
+    );
+
+    await expect(
+      loadNextDevRoutingConfig(cwd, process.env)
+    ).resolves.toMatchObject({
+      basePath: '/workspace',
+    });
+  });
+
+  it('resolves a hoisted plugin from its own directory in a CommonJS project', async () => {
+    const plugin = join(root, 'node_modules', 'config-plugin');
+    await write(join(cwd, 'package.json'), '{"type":"commonjs"}');
+    await write(join(cwd, 'paths.json'), '{"basePath":"/wrong"}');
+    await write(join(plugin, 'package.json'), '{"exports":"./index.mjs"}');
+    await write(join(plugin, 'paths.json'), '{"basePath":"/plugin"}');
+    await write(
+      join(plugin, 'index.mjs'),
+      `
+        import { createRequire } from 'node:module';
+        const require = createRequire(globalThis.__filename ?? import.meta.url);
+        export default require('./paths.json');
+      `
+    );
+    await write(
+      join(cwd, 'next.config.mjs'),
+      "export { default } from 'config-plugin';"
+    );
+
+    await expect(
+      loadNextDevRoutingConfig(cwd, process.env)
+    ).resolves.toMatchObject({
+      basePath: '/plugin',
+    });
+    await write(join(plugin, 'paths.json'), '{"basePath":"/changed"}');
+    await expect(
+      loadNextDevRoutingConfig(cwd, process.env)
+    ).resolves.toMatchObject({
+      basePath: '/changed',
+    });
+  });
+
   it('uses defaults returned by Next for an empty config', async () => {
     await write(join(cwd, 'next.config.mjs'), 'export default {};');
     expect(await loadNextDevRoutingConfig(cwd, process.env)).toEqual({
