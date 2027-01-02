@@ -1199,6 +1199,40 @@ describe('DevServer chained middleware rewrites', () => {
     }
   );
 
+  it('keeps concurrent bodies separate across rewrites and skipped middleware', async () => {
+    const middleware = await listen(async (req, res) => {
+      const body = await buffer(req);
+      res.writeHead(200, {
+        'x-middleware-rewrite': '/received/' + body.toString('hex'),
+      });
+      res.end();
+    });
+    const app = await listen(async (req, res) => {
+      res.end(req.url + ':' + (await buffer(req)).toString('hex'));
+    });
+    const { origin } = await createHarness((_origin, server) => {
+      (server as any).devProcessOrigin = app.origin;
+      (server as any).buildMatches.set(
+        'mw',
+        makeMiddlewareMatch('mw.ts', middleware.port, {
+          matcher: url => url === '/submit',
+        })
+      );
+    });
+
+    const send = async (path: string, body: string) => {
+      const response = await fetch(origin + path, { method: 'POST', body });
+      return response.text();
+    };
+    expect(
+      await Promise.all([
+        send('/submit', 'a'),
+        send('/submit', 'bc'),
+        send('/skip', 'd'),
+      ])
+    ).toEqual(['/received/61:61', '/received/6263:6263', '/skip:64']);
+  });
+
   it('reuses the middleware body when invoking a built function', async () => {
     const middleware = await listen(async (req, res) => {
       await buffer(req);
