@@ -1,5 +1,6 @@
 import url, { URL } from 'url';
 import http from 'http';
+import { Readable } from 'node:stream';
 import { Socket } from 'net';
 import fs from 'fs-extra';
 import ms from 'ms';
@@ -203,6 +204,9 @@ const DEV_COMMAND_PORT_RELEASE_TIMEOUT = ms('10s');
 const DEV_QUEUES_DEFAULT_VISIBILITY_TIMEOUT_SECONDS = 60;
 const DEV_RUNTIME_CACHE_MAX_ITEM_SIZE = 2 * 1024 * 1024;
 const DEV_RUNTIME_CACHE_ONE_YEAR_SECONDS = 31_536_000;
+// Middleware and the destination share a one-shot stream. Cache only for
+// requests that actually matched middleware, including across rewrites.
+const middlewareRequestBodies = new WeakMap<http.IncomingMessage, Buffer>();
 const HOP_BY_HOP_REQUEST_HEADERS = [
   'connection',
   'expect',
@@ -4022,9 +4026,9 @@ export default class DevServer {
           debug(`Invoking middleware "${middleware.src}" (port=${port})`);
 
           const middlewareReqHeaders = nodeHeadersToFetchHeaders(req.headers);
-          // The middleware request carries no body, and `fetch()` rejects
-          // hop-by-hop headers such as `transfer-encoding: chunked`. The
-          // original headers still go to whatever serves the request.
+          // Let fetch compute the framing for the middleware request. Preserve
+          // the original headers for the downstream proxy.
+          middlewareReqHeaders.delete('content-length');
           for (const name of HOP_BY_HOP_REQUEST_HEADERS) {
             middlewareReqHeaders.delete(name);
           }
@@ -4040,10 +4044,22 @@ export default class DevServer {
           // must see that rewritten path.
           const middlewareReqPath = url.parse(currentUrl).path || '/';
 
+          let body = middlewareRequestBodies.get(req);
+          if (
+            !body &&
+            req.method !== 'GET' &&
+            req.method !== 'HEAD' &&
+            (req.headers['content-length'] || req.headers['transfer-encoding'])
+          ) {
+            body = await rawBody(req);
+            middlewareRequestBodies.set(req, body);
+          }
+
           const middlewareRes = await directFetch(
             `http://127.0.0.1:${port}${middlewareReqPath}`,
             {
               headers: middlewareReqHeaders,
+              body,
               method: req.method,
               redirect: 'manual',
             }
@@ -4717,7 +4733,7 @@ export default class DevServer {
         applyRequestTransforms(req, requestTransforms);
         const path = req.url || '/';
 
-        const body = await rawBody(req);
+        const body = middlewareRequestBodies.get(req) ?? (await rawBody(req));
         debug(`Invoking lambda: "${assetKey}" with ${path}`);
 
         let result: InvokeResult;
@@ -5087,10 +5103,11 @@ function proxyPass(
   requestId: string,
   ignorePath: boolean = true
 ): void {
+  const body = middlewareRequestBodies.get(req);
   devServer.proxy.web(
     req,
     res,
-    { target: dest, ignorePath },
+    { target: dest, ignorePath, buffer: body && Readable.from(body) },
     (error: NodeJS.ErrnoException) => {
       // response transforms for this request would never be applied
       // so clear the stored transforms
