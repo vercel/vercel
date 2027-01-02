@@ -1941,8 +1941,8 @@ importers:
         specifier: workspace:*
         version: link:../error-utils
       js-yaml:
-        specifier: 3.13.1
-        version: 3.13.1
+        specifier: 3.15.3
+        version: 3.15.3
       smol-toml:
         specifier: 1.5.2
         version: 1.5.2
@@ -10818,6 +10818,10 @@ packages:
 
   js-yaml@3.14.1:
     resolution: {integrity: sha512-okMH7OXXJ7YrN9Ok3/SXrnu4iX9yOk+25nqX4imS2npuvTYDmo/QEZoqwZkYaIDk3jVvBOTOIEgEhaLOynBS9g==}
+    hasBin: true
+
+  js-yaml@3.15.3:
+    resolution: {integrity: sha512-QsPdBRWuIiRWy9ig+QjZEKaDTc89F1q8fvfiT2ZKPEm0iZbIxsL3zeivFQY0qyGNIartbFz2UEm8RGgMU5mVBQ==}
     hasBin: true
 
   js-yaml@4.1.0:
@@ -22497,6 +22501,11 @@ snapshots:
       esprima: 4.0.1
 
   js-yaml@3.14.1:
+    dependencies:
+      argparse: 1.0.10
+      esprima: 4.0.1
+
+  js-yaml@3.15.3:
     dependencies:
       argparse: 1.0.10
       esprima: 4.0.1
