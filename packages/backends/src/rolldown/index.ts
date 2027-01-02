@@ -1,3 +1,4 @@
+import { createCjsShim } from '../cjs-shim.js';
 import { BuildOptions, Span } from '@vercel/build-utils';
 import type { Plugin, ResolvedId } from 'rolldown';
 import { Colors as c } from '../cervel/utils.js';
@@ -272,19 +273,7 @@ export const rolldown = async (
 
             const { pkgDir, pkgName } = meta;
 
-            // pkgDir can be empty string if package.json is at repoRootPath
-            const relativePathToPkgJson = pkgDir
-              ? join('..', pkgDir, 'package.json')
-              : '../package.json';
-            const code = `
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
-
-const requireFromContext = createRequire(join(dirname(fileURLToPath(import.meta.url)), '${relativePathToPkgJson}'));
-module.exports = requireFromContext('${pkgName}');
-`.trim();
-            return { code };
+            return { code: createCjsShim(pkgDir, pkgName) };
           }
 
           return null;
