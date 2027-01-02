@@ -1,6 +1,7 @@
+import { createCjsShim } from '../cjs-shim.js';
 import { readFile } from 'node:fs/promises';
 import { builtinModules } from 'node:module';
-import { extname, dirname, relative, join } from 'node:path';
+import { extname, dirname, relative } from 'node:path';
 import type { Plugin } from 'rolldown';
 import { exports as resolveExports } from 'resolve.exports';
 import type { PluginOptions } from './types.js';
@@ -254,21 +255,7 @@ export const plugin = (args: PluginOptions): Plugin => {
           const { pkgDir, pkgName } = meta;
 
           if (pkgDir) {
-            // Shim is at _virtual/_cjs-shim_namespace_pkgname.js (flat)
-            // Package.json is at {pkgDir}/package.json
-            // Relative path: ../{pkgDir}/package.json
-            const relativePathToPkgJson = join('..', pkgDir, 'package.json');
-
-            const code = `
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
-
-const requireFromContext = createRequire(join(dirname(fileURLToPath(import.meta.url)), '${relativePathToPkgJson}'));
-module.exports = requireFromContext('${pkgName}');
-`.trim();
-
-            return { code };
+            return { code: createCjsShim(pkgDir, pkgName) };
           }
 
           // Fallback to simple require (may not resolve correctly)
