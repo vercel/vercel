@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path';
 import { dump, load } from 'js-yaml';
-import type { CodingAgent, SetupContext } from '../types';
-import { mergeJson, pathExists } from '../config-files';
+import type { CodingAgent, SetupContext, WarningContext } from '../types';
+import { mergeJson, pathExists, readFileOrNull } from '../config-files';
 import {
   GATEWAY_API_KEY_ENV,
   GATEWAY_CODING_AGENT_BASE_URL,
@@ -36,6 +36,12 @@ function gooseConfigDir(home: string): string {
   return join(base, 'goose');
 }
 
+function gooseConfigPath(ctx: WarningContext): string {
+  return (
+    ctx.overrides?.['goose'] ?? join(gooseConfigDir(ctx.home), 'config.yaml')
+  );
+}
+
 // Goose reads ~/.config/goose/config.yaml plus provider JSONs in custom_providers/;
 // ours shadows the built-in vercel_ai_gateway definition to repoint it, key resolved
 // from AI_GATEWAY_API_KEY. The models array only supplies context sizes. Goose
@@ -53,10 +59,29 @@ export const goose: CodingAgent = {
     return pathExists(gooseConfigDir(home));
   },
 
-  configPath(ctx) {
-    return (
-      ctx.overrides?.['goose'] ?? join(gooseConfigDir(ctx.home), 'config.yaml')
-    );
+  configPath: gooseConfigPath,
+
+  async warnings(ctx) {
+    try {
+      const current = await readFileOrNull(gooseConfigPath(ctx));
+      const provider = current && asObject(load(current)).GOOSE_PROVIDER;
+      if (!provider || provider === PROVIDER_ID) return [];
+    } catch {
+      // Leave unreadable or malformed files to the normal planning errors.
+      return [];
+    }
+    return [
+      {
+        code: 'goose-existing-provider',
+        impact:
+          'Setup will switch the Goose provider and model to Vercel AI Gateway.',
+        why: [
+          'Requests will go to the gateway and may incur charges, even if your current model runs locally.',
+        ],
+        undo: 'restore GOOSE_PROVIDER and GOOSE_MODEL from the backup of your Goose config',
+        confirm: 'Switch Goose to Vercel AI Gateway?',
+      },
+    ];
   },
 
   buildPlan(ctx) {

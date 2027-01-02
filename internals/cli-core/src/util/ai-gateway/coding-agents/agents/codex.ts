@@ -1,8 +1,8 @@
 import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
-import type { CodingAgent } from '../types';
-import { mergeToml, pathExists } from '../config-files';
+import type { CodingAgent, WarningContext } from '../types';
+import { mergeToml, pathExists, readFileOrNull } from '../config-files';
 import {
   GATEWAY_CODEX_BASE_URL,
   GATEWAY_API_KEY_ENV,
@@ -100,6 +100,10 @@ function removeDesktopProxyAuth(current: string | null): string | null {
   return `${stringifyToml(config)}\n`;
 }
 
+function codexConfigPath(ctx: WarningContext): string {
+  return ctx.overrides?.['codex'] ?? join(codexDir(ctx.home), 'config.toml');
+}
+
 export const codex: CodingAgent = {
   id: 'codex',
   displayName: 'Codex',
@@ -109,8 +113,35 @@ export const codex: CodingAgent = {
     return pathExists(codexDir(home));
   },
 
-  configPath(ctx) {
-    return ctx.overrides?.['codex'] ?? join(codexDir(ctx.home), 'config.toml');
+  configPath: codexConfigPath,
+
+  async warnings(ctx) {
+    const path = codexConfigPath(ctx);
+    try {
+      const current = await readFileOrNull(path);
+      const provider = current && parseToml(current).model_provider;
+      // The presence of auth.json is enough. Never read sign-in credentials.
+      if (
+        provider === 'vercel' ||
+        (!provider && !(await pathExists(join(dirname(path), 'auth.json'))))
+      ) {
+        return [];
+      }
+    } catch {
+      // Leave unreadable or malformed files to the normal planning errors.
+      return [];
+    }
+    return [
+      {
+        code: 'codex-existing-provider',
+        impact: 'Setup will switch Codex to Vercel AI Gateway.',
+        why: [
+          'Codex already has a provider or sign-in file. Requests may be billed through the gateway instead of your current provider.',
+        ],
+        undo: 'restore the previous model_provider in your Codex config or remove it if it was unset',
+        confirm: 'Switch Codex to Vercel AI Gateway?',
+      },
+    ];
   },
 
   buildPlan(ctx) {
